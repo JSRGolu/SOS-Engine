@@ -130,6 +130,11 @@ struct Mat4 {
                 m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
                 m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]};
     }
+    Vec3 transformVector(Vec3 v) const {
+        return {m[0] * v.x + m[4] * v.y + m[8] * v.z,
+                m[1] * v.x + m[5] * v.y + m[9] * v.z,
+                m[2] * v.x + m[6] * v.y + m[10] * v.z};
+    }
     /// Exact inverse for any invertible affine transform [M t; 0 1].
     Mat4 inverseAffine() const {
         Vec3 c0{m[0], m[1], m[2]}, c1{m[4], m[5], m[6]}, c2{m[8], m[9], m[10]},

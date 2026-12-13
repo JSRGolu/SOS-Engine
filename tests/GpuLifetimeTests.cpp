@@ -1656,6 +1656,72 @@ int main() {
             if (std::none_of(depth.begin(), depth.end(), [](float d) { return d < 1.f; }))
                 throw std::runtime_error("No visible scene geometry");
         }
+        // 3b. Milestone 1 Studio GPU checks: PresentPass::runToTexture alpha (FXAA off & on),
+        //     HudOverlay non-owning ExternalTexture composite, Renderer::projectionOverride & DebugDraw.
+        {
+            struct EditorStage : Scene {
+                void build() override {}
+            } edStage;
+            edStage.lighting.sunIntensity = 0.f;
+            edStage.lighting.ambient = {0, 0, 0};
+            edStage.lighting.groundFill = {0, 0, 0};
+            edStage.lighting.horizonColor = {0, 0, 0};
+            edStage.lighting.zenithColor = {0, 0, 0};
+            edStage.rig.camera.position = {0, 0, 0};
+            edStage.rig.camera.yaw = 0;
+            edStage.rig.camera.pitch = 0;
+            auto &cube = edStage.spawn("ProbeCube", {0, 0, -4});
+            cube.mesh = MeshComponent{PrimitiveFactory::createCube(), {0.2, 0.8, 0.3}, 2.f};
+
+            Renderer edRenderer(gl);
+            edRenderer.linearOutput = true;
+            RenderTarget edTarget(gl);
+            PresentPass edPresent(gl);
+            HudOverlay edHud(gl);
+            DebugDraw dbg;
+            dbg.line({-1, 0, -3}, {1, 0, -3}, {1, 0, 0}, 1.f, false);
+            dbg.solidQuad({-0.2, -0.2, -2}, {0.2, -0.2, -2}, {0.2, 0.2, -2}, {-0.2, 0.2, -2},
+                          {1, 1, 0}, 1.f);
+
+            FrameSize vpFrame = FrameSize::make({128, 128}, {128, 128}, 1.f);
+            Projection customProj = Projection::perspective(1.2, 0.1, 500.0);
+            edTarget.resize(vpFrame.scene, 1, true);
+            edRenderer.projectionOverride = &customProj;
+            edRenderer.debugDraw = &dbg;
+
+            for (bool fxaa : {false, true}) {
+                edTarget.bind();
+                edRenderer.render(edStage.rig.camera, {}, vpFrame, 2, false, &edStage);
+                edTarget.resolve(false);
+                GLuint tex = edPresent.runToTexture(edTarget, vpFrame, customProj,
+                                                    edStage.lighting.post, fxaa);
+                if (tex == 0)
+                    throw std::runtime_error("PresentPass::runToTexture returned 0");
+
+                // Composite into FBO 0 via HudOverlay ExternalTexture and verify opaque alpha on dark sky.
+                gl.BindFramebuffer(DrawFramebuffer, 0);
+                glViewport(0, 0, 128, 128);
+                glClearColor(1.f, 0.f, 1.f, 1.f); // Magenta sentinel behind viewport
+                glClear(GL_COLOR_BUFFER_BIT);
+
+                HudCanvas cv;
+                cv.externalTexture(0.f, 0.f, 128.f, 128.f, 1);
+                edHud.bindExternalTexture(1, tex);
+                edHud.draw(cv, vpFrame);
+
+                std::array<GLubyte, 4> corner{};
+                gl.BindFramebuffer(ReadFramebuffer, 0);
+                glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, corner.data());
+                // Corner is dark sky from offscreen FBO (NOT magenta sentinel behind it!)
+                if (corner[0] > 40 || corner[2] > 40)
+                    throw std::runtime_error(
+                        "PresentPass::runToTexture alpha leaked background through dark sky");
+            }
+            edHud.clearExternalTextures();
+            edPresent.releaseOutput();
+            std::cout << "PASS Studio M1 GPU check: PresentPass::runToTexture opaque alpha (FXAA "
+                         "off/on), HudOverlay ExternalTexture, projectionOverride & DebugDraw\n";
+        }
         gl.UseProgram(0);
         gl.BindVertexArray(0);
         gl.BindBuffer(ArrayBuffer, 0);

@@ -34,6 +34,10 @@ class CameraRig {
 
     void follow(Vec3 position, double dt);
     void follow(Vec3 position, double dt, const Scene *scene, const Entity *ignore = nullptr);
+    void resetFollowState() {
+        initialized = false;
+        activeDistance = -1.0;
+    }
     /// x and y are window coordinates from the top left; width and height are the window size.
     Ray screenToWorldRay(double x, double y, unsigned width, unsigned height) const;
     /// Window coordinates, with the aspect ratio taken from the frame's drawable size.

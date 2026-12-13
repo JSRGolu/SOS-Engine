@@ -19,7 +19,7 @@ class PresentPass {
     GlFunctions &gl;
     GpuMesh fullscreen;
     ShaderProgram composite, fxaaProg, bloomExtract, bloomBlur, aoProg, aoBlur;
-    Surface ldrSurface, bloomA, bloomB, aoA, aoB;
+    Surface ldrSurface, displaySurface, bloomA, bloomB, aoA, aoB;
     void ensureSurface(Surface &, PixelSize, bool hdr);
     void releaseSurface(Surface &);
 
@@ -31,6 +31,11 @@ class PresentPass {
     /// Presents a resolved linear HDR RenderTarget into `destination` at `frame.drawable` pixels.
     void run(const RenderTarget &source, GLuint destination, const FrameSize &frame,
              const Projection &projection, const PostSettings &post, bool fxaa);
+    /// Presents into an owned offscreen RGBA8 texture (display-encoded, alpha = 1.0) and returns its GL handle.
+    GLuint runToTexture(const RenderTarget &source, const FrameSize &frame,
+                        const Projection &projection, const PostSettings &post, bool fxaa);
+    /// Releases the offscreen texture allocated by runToTexture().
+    void releaseOutput();
     /// GPU memory held by optional post-processing surfaces (bloom / AO / FXAA intermediate).
     std::size_t bytes() const;
 };

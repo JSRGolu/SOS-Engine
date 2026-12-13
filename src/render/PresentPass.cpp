@@ -16,7 +16,7 @@ in vec2 uv;
 out vec4 pixel;
 uniform sampler2D sceneColor, bloomTex, aoTex;
 uniform float exposure, bloomIntensity, saturation;
-uniform int toneMapMode, bloomEnabled, aoEnabled;
+uniform int toneMapMode, bloomEnabled, aoEnabled, writeLumaAlpha;
 uniform vec3 colorGain, colorLift;
 
 // Khronos PBR Neutral tone mapper: preserves linear mid-tones faithfully while compressing HDR.
@@ -57,7 +57,7 @@ void main() {
     mapped = mix(vec3(lum), mapped, saturation) * colorGain + colorLift;
     vec3 srgb = toDisplay(mapped);
     float luma = dot(srgb, vec3(0.299, 0.587, 0.114));
-    pixel = vec4(srgb, luma);
+    pixel = vec4(srgb, writeLumaAlpha != 0 ? luma : 1.0);
 })";
 
 constexpr auto fxaaFS = R"(#version 330 core
@@ -205,6 +205,7 @@ PresentPass::PresentPass(GlFunctions &api)
 }
 PresentPass::~PresentPass() {
     releaseSurface(ldrSurface);
+    releaseSurface(displaySurface);
     releaseSurface(bloomA);
     releaseSurface(bloomB);
     releaseSurface(aoA);
@@ -358,6 +359,7 @@ void PresentPass::run(const RenderTarget &source, GLuint destination, const Fram
     composite.integer("toneMapMode", int(post.toneMap));
     composite.integer("bloomEnabled", useBloom ? 1 : 0);
     composite.integer("aoEnabled", useAo ? 1 : 0);
+    composite.integer("writeLumaAlpha", fxaa ? 1 : 0);
     composite.uniform("colorGain", post.colorGain);
     composite.uniform("colorLift", post.colorLift);
     fullscreen.draw();
@@ -378,10 +380,21 @@ void PresentPass::run(const RenderTarget &source, GLuint destination, const Fram
     glBindTexture(GL_TEXTURE_2D, 0);
     glEnable(GL_DEPTH_TEST);
 }
+GLuint PresentPass::runToTexture(const RenderTarget &source, const FrameSize &frame,
+                                 const Projection &projection, const PostSettings &post,
+                                 bool fxaa) {
+    if (!source.colorTexture() || frame.drawable.empty())
+        return 0;
+    ensureSurface(displaySurface, frame.drawable, false);
+    run(source, displaySurface.fbo, frame, projection, post, fxaa);
+    return displaySurface.tex;
+}
+void PresentPass::releaseOutput() { releaseSurface(displaySurface); }
 std::size_t PresentPass::bytes() const {
     auto sizeOf = [](const Surface &s) {
         return std::size_t(s.size.x) * s.size.y * (s.hdr ? 8 : 4);
     };
-    return sizeOf(ldrSurface) + sizeOf(bloomA) + sizeOf(bloomB) + sizeOf(aoA) + sizeOf(aoB);
+    return sizeOf(ldrSurface) + sizeOf(displaySurface) + sizeOf(bloomA) + sizeOf(bloomB) +
+           sizeOf(aoA) + sizeOf(aoB);
 }
 } // namespace sos

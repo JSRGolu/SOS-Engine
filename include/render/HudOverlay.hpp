@@ -59,6 +59,7 @@ class HudOverlay {
 
     std::unordered_map<const TextureImage *, CachedImageTex> imageCache;
     std::unordered_map<std::uint64_t, CachedFontTex> fontCache;
+    std::unordered_map<std::uint32_t, GLuint> externalTextures; // Non-owning GL handles
 
     std::vector<UiVertex> vertices;
     std::vector<Batch> batches;
@@ -85,6 +86,8 @@ class HudOverlay {
                    float sweepAngle, Vec3 color, float alpha);
     void imageQuad(float x, float y, float w, float h, const TextureImagePtr &tex, Vec3 tint,
                    float alpha, float radius, float u0, float v0, float u1, float v1);
+    void externalTextureQuad(float x, float y, float w, float h, std::uint32_t slotId, float radius,
+                             float u0, float v0, float u1, float v1);
     void line(float x0, float y0, float x1, float y1, float thickness, Vec3 color, float alpha);
     void glyphQuad(float x, float y, int slot, float scale, Vec3 color, float alpha);
     void text(float x, float y, const std::string &, float scale, Vec3 color, float alpha,
@@ -97,6 +100,10 @@ class HudOverlay {
     ~HudOverlay();
     HudOverlay(const HudOverlay &) = delete;
     HudOverlay &operator=(const HudOverlay &) = delete;
+
+    /// Binds a non-owning external OpenGL 2D texture handle (e.g. PresentPass::runToTexture) to a slot.
+    void bindExternalTexture(std::uint32_t slotId, GLuint glHandle);
+    void clearExternalTextures();
 
     /// Canvas coordinates are in window units; width and height are both window and pixel size.
     void draw(const HudCanvas &, unsigned width, unsigned height);

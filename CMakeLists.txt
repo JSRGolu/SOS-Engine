@@ -11,6 +11,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 option(SOS_BUILD_TESTS "Build regression suites" ${PROJECT_IS_TOP_LEVEL})
+option(SOS_BUILD_EDITOR "Build SOS Studio desktop editor" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_WARNINGS "Enable compiler warnings on SOS targets" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_IPO "Enable Link-Time Optimization (IPO/LTO) for Release builds" OFF)
 option(SOS_ENABLE_ASAN "Enable AddressSanitizer on SOS targets" OFF)
@@ -103,7 +104,8 @@ target_sources(SosCore PRIVATE
     src/assets/TextureLoader.cpp src/assets/FontLoader.cpp src/assets/ModelAsset.cpp src/assets/ObjLoader.cpp src/assets/GltfLoader.cpp
     src/audio/AudioLoader.cpp src/audio/SoundSynth.cpp src/audio/AudioMixer.cpp
     src/mesh/PrimitiveFactory.cpp
-    src/render/CameraRig.cpp src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDocument.cpp
+    src/render/CameraRig.cpp src/render/DebugDraw.cpp
+    src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDockLayout.cpp src/game/UiDocument.cpp
     src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp
     src/game/CharacterMotor.cpp src/physics/Raycast.cpp src/physics/Sweep.cpp)
 target_compile_features(SosCore PUBLIC cxx_std_20)
@@ -138,6 +140,36 @@ else()
     endif()
 endif()
 
+if(SOS_BUILD_EDITOR)
+    add_library(SosEditorLib STATIC
+        editor/src/EditorState.cpp
+        editor/src/UndoStack.cpp
+        editor/src/EditorCamera.cpp
+        editor/src/ViewportPicker.cpp
+        editor/src/GizmoController.cpp
+        editor/src/PieController.cpp
+        editor/src/EditorPanels.cpp)
+    target_include_directories(SosEditorLib PUBLIC editor/include)
+    target_link_libraries(SosEditorLib PUBLIC SosCore)
+    sos_apply_build_options(SosEditorLib)
+
+    add_executable(SosEditor
+        editor/src/main.cpp
+        editor/src/EditorApp.cpp)
+    if(WIN32)
+        target_sources(SosEditor PRIVATE editor/src/FileDialogWin.cpp)
+        target_link_libraries(SosEditor PRIVATE comdlg32)
+    elseif(APPLE)
+        set_source_files_properties(editor/src/FileDialogMac.mm PROPERTIES
+            COMPILE_OPTIONS "-fobjc-arc")
+        target_sources(SosEditor PRIVATE editor/src/FileDialogMac.mm)
+    else()
+        target_sources(SosEditor PRIVATE editor/src/FileDialogFallback.cpp)
+    endif()
+    target_link_libraries(SosEditor PRIVATE SosEditorLib SosEngineLib)
+    sos_apply_build_options(SosEditor)
+endif()
+
 if(SOS_BUILD_TESTS)
     enable_testing()
     add_executable(SosTests tests/DeterminismTests.cpp)
@@ -164,6 +196,13 @@ if(SOS_BUILD_TESTS)
     target_link_libraries(SosEngineLinkTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosEngineLinkTests)
     add_test(NAME SosEngineLink COMMAND SosEngineLinkTests)
+
+    if(SOS_BUILD_EDITOR)
+        add_executable(SosEditorTests tests/EditorTests.cpp)
+        target_link_libraries(SosEditorTests PRIVATE SosEditorLib)
+        sos_apply_build_options(SosEditorTests)
+        add_test(NAME SosEditor COMMAND SosEditorTests)
+    endif()
 
     add_executable(SosGpuTests EXCLUDE_FROM_ALL tests/GpuLifetimeTests.cpp)
     target_link_libraries(SosGpuTests PRIVATE SosEngineLib)

@@ -28,6 +28,30 @@ Entity &Scene::spawn(std::string name, Vec3 position) {
     objects.push_back(std::move(e));
     return *objects.back();
 }
+Entity &Scene::spawnWithId(std::uint64_t id, std::string name, Vec3 position) {
+    if (id == 0)
+        throw std::invalid_argument("Entity ID must be non-zero");
+    if (idIndex.find(id) != idIndex.end())
+        throw std::invalid_argument("Duplicate entity ID");
+    auto e = std::unique_ptr<Entity>(new Entity(*this, id, std::move(name)));
+    e->transform.position = position;
+    idIndex.emplace(id, objects.size());
+    objects.push_back(std::move(e));
+    if (next <= id)
+        next = id + 1;
+    return *objects.back();
+}
+void Scene::setNextEntityId(std::uint64_t nextId) {
+    std::uint64_t minAllowed = 1;
+    for (const auto &obj : objects)
+        if (obj->id >= minAllowed)
+            minAllowed = obj->id + 1;
+    next = std::max(nextId, minAllowed);
+}
+void Scene::flushDestroyed() {
+    if (dispatchDepth == 0)
+        compactDead();
+}
 Entity *Scene::find(std::uint64_t id) const {
     auto it = idIndex.find(id);
     if (it == idIndex.end())

@@ -250,6 +250,27 @@ void HudCanvas::image(float x, float y, float w, float h, TextureImagePtr textur
     activeItems().push_back(std::move(it));
 }
 
+void HudCanvas::externalTexture(float x, float y, float w, float h, std::uint32_t slotId,
+                                float radius, float u0, float v0, float u1, float v1) {
+    if (slotId == 0 || w <= 0.f || h <= 0.f)
+        return;
+    Item it;
+    it.kind = HudItemKind::ExternalTexture;
+    it.x = x;
+    it.y = y;
+    it.w = w;
+    it.h = h;
+    it.color = {1, 1, 1};
+    it.alpha = 1.f;
+    it.radius = std::max(0.f, radius);
+    it.externalSlot = slotId;
+    it.u0 = u0;
+    it.v0 = v0;
+    it.u1 = u1;
+    it.v1 = v1;
+    activeItems().push_back(std::move(it));
+}
+
 void HudCanvas::nineSlice(float x, float y, float w, float h, TextureImagePtr texture, float leftPx,
                           float topPx, float rightPx, float bottomPx, Vec3 tint, float alpha) {
     if (!texture || !texture->valid() || w <= 0.f || h <= 0.f || alpha <= 0.f)

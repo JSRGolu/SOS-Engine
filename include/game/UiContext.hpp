@@ -79,6 +79,19 @@ struct UiInput {
     bool keySelectAll = false;
     std::string clipboardText;
     std::function<void(std::string_view)> onSetClipboard;
+
+    // Editor / desktop modifiers:
+    bool modShift = false;
+    bool modCtrl = false;
+    bool modAlt = false;
+    bool mouseDoubleClick = false;
+};
+
+struct UiTreeNodeResult {
+    bool open = false;
+    bool clicked = false;
+    bool rightClicked = false;
+    bool doubleClicked = false;
 };
 
 enum class UiSoundEvent : std::uint8_t { Hover = 0, Click, Toggle, Slider };
@@ -188,6 +201,22 @@ class UiContext {
     UiId openDropdownId_ = 0;
     UiRect openDropdownRect_{};
 
+    // Editor widget state across frames:
+    bool lastEditStarted_ = false;
+    bool lastEditFinished_ = false;
+    UiId dragFloatEditId_ = 0;
+    std::string dragFloatBuf_;
+    float dragFloatOrig_ = 0.f;
+    float dragAccumDist_ = 0.f;
+    UiId openColorPickerId_ = 0;
+    Vec3 colorPickerOrig_{};
+    UiId openMenuId_ = 0;
+    bool inMenuBar_ = false;
+    bool menuOpenedThisFrame_ = false;
+    float menuBarX_ = 0.f, menuBarY_ = 0.f, menuBarH_ = 28.f;
+    UiRect activeMenuPopupRect_{};
+    float activeMenuItemY_ = 0.f;
+
     std::vector<UiId> idStack_;
     std::vector<ContainerFrame> containers_;
     std::vector<RowFrame> rows_;
@@ -222,6 +251,8 @@ class UiContext {
     bool wantsEscape() const { return wantsEscape_; }
     bool hasActiveModal() const { return modalActiveThisFrame_ || modalActivePrevFrame_; }
     bool isTextInputCommitted() const { return lastTextCommitted_; }
+    bool lastItemEditStarted() const { return lastEditStarted_; }
+    bool lastItemEditFinished() const { return lastEditFinished_; }
     void setKeyboardCaptured(bool captured) { wantKeyboard_ = captured; }
     /// Used by GameHost while host-level SettingsMenu is open so scene UI stays passive underneath.
     void setHostBlocked(bool blocked) { hostBlocked_ = blocked; }
@@ -328,6 +359,26 @@ class UiContext {
                      Vec3 fillColor = {.22, .86, .62}, std::string_view centerText = {});
 
     bool collapsingHeader(std::string_view id, std::string_view label, bool &open);
+
+    // Editor / Studio widgets (100% native SOS UI v2):
+    bool beginMenuBar(float height = 28.f);
+    void endMenuBar();
+    bool beginMenu(std::string_view id, std::string_view label);
+    void endMenu();
+    bool menuItem(std::string_view label, std::string_view shortcut = {}, bool enabled = true,
+                  bool checked = false);
+
+    UiTreeNodeResult treeNode(std::string_view id, std::string_view label, int depth,
+                              bool hasChildren, bool &expanded, bool selected);
+
+    bool dragFloat(std::string_view id, std::string_view label, float &value, float speed = 0.05f,
+                   float minVal = -1e9f, float maxVal = 1e9f, const char *fmt = "%.3f");
+    bool dragFloatAt(std::string_view id, UiRect r, float &value, float speed = 0.05f,
+                     float minVal = -1e9f, float maxVal = 1e9f, const char *fmt = "%.3f",
+                     Vec3 chipColor = {}, bool hasChip = false, std::string_view chipText = {});
+    bool vec3Field(std::string_view id, std::string_view label, Vec3 &value, float speed = 0.05f,
+                   float resetValue = 0.f);
+    bool colorPicker(std::string_view id, std::string_view label, Vec3 &rgb);
 
     bool keyBindButton(std::string_view id, std::string_view label, const InputBinding &binding,
                        bool listening);

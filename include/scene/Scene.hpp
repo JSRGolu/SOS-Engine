@@ -60,6 +60,12 @@ class Scene {
     GameInput input;
     double interpolationAlpha() const { return clock.alpha(); }
     Entity &spawn(std::string name, Vec3 position = {});
+    /// Spawns an entity with an explicit non-zero ID (for ID-preserving snapshots & Undo).
+    Entity &spawnWithId(std::uint64_t id, std::string name, Vec3 position = {});
+    std::uint64_t nextEntityId() const { return next; }
+    void setNextEntityId(std::uint64_t nextId);
+    /// Immediately compacts entities marked destroyed (safe outside tick(), e.g. Edit Mode).
+    void flushDestroyed();
     /// O(1) lookup by entity ID. Returns nullptr if destroyed or unknown.
     Entity *find(std::uint64_t) const;
     /// Resolves and caches the entity's world transform across any parent-child hierarchy.

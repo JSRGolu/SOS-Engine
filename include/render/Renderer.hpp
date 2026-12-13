@@ -3,6 +3,7 @@
 #include "mesh/ChunkMesher.hpp"
 #include "physics/RigidBody.hpp"
 #include "render/Camera.hpp"
+#include "render/DebugDraw.hpp"
 #include "render/FrameSize.hpp"
 #include "render/FrameStats.hpp"
 #include "render/Frustum.hpp"
@@ -158,14 +159,15 @@ class Renderer {
     EventQueue retirements;
     std::vector<Subscription> connections;
     GlFunctions &gl;
-    ShaderProgram scene, sky, depthOnly, particleProg, trailProg;
+    ShaderProgram scene, sky, depthOnly, particleProg, trailProg, debugProg;
     SceneLocs sceneLocs{};
     DepthLocs depthLocs{};
     SkyLocs skyLocs{};
     ParticleLocs particleLocs{};
     GLuint frameUbo = 0, boneUbo = 0, instanceVbo = 0;
     GLuint particleQuadVao = 0, particleQuadVbo = 0, particleInstanceVbo = 0;
-    std::size_t instanceVboCapacity = 0, particleVboCapacity = 0;
+    GLuint debugVao = 0, debugVbo = 0;
+    std::size_t instanceVboCapacity = 0, particleVboCapacity = 0, debugVboCapacity = 0;
     ShadowMap shadowMap;
     SkyProbe skyProbe;
     TextureCache textures;
@@ -215,6 +217,7 @@ class Renderer {
                          const SkyProbe *activeLocalProbe, Vec3 localProbePos,
                          float localProbeRadius, float localProbeIntensity);
     void drawParticlesAndTrails(const Camera &, const Scene *, const Frustum *, bool recordStats);
+    void drawDebugGeometry(const Camera &, const DebugDraw &, bool outputLinear);
     void renderPass(const Camera &, Vec3 forward, Vec3 right, std::span<const RigidBody>,
                     PixelSize viewport, double aspect, const Projection &, int radius, bool wire,
                     const Scene *, bool outputLinear, bool allowPbr, bool skipPlanar,
@@ -229,7 +232,11 @@ class Renderer {
   public:
     SceneLighting defaultLighting; // Used by direct renderer clients without a Scene.
     Projection defaultProjection;  // Likewise; a Scene supplies rig.projection.
-    FrameStats *stats = nullptr;   // Optional pass timing and draw/cull telemetry.
+    FrameStats *stats = nullptr; // Optional pass timing and draw/cull telemetry.
+    /// Optional projection override (e.g. Edit Mode viewport camera) taking precedence over Scene::rig.projection.
+    const Projection *projectionOverride = nullptr;
+    /// Optional 3D debug geometry (grids, gizmos, bounds) drawn only on the main pass (never in probes/planar reflections).
+    const DebugDraw *debugDraw = nullptr;
     /// When true, sky and geometry output linear HDR values (for PresentPass) and enable PBR.
     /// Defaults to false so direct Renderer::render() callers remain display-encoded.
     bool linearOutput = false;

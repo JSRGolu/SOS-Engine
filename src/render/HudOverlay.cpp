@@ -627,6 +627,34 @@ void HudOverlay::text(float x, float y, const std::string &s, float scale, Vec3 
     }
 }
 
+void HudOverlay::bindExternalTexture(std::uint32_t slotId, GLuint glHandle) {
+    if (slotId == 0)
+        return;
+    if (glHandle == 0)
+        externalTextures.erase(slotId);
+    else
+        externalTextures[slotId] = glHandle;
+}
+
+void HudOverlay::clearExternalTextures() { externalTextures.clear(); }
+
+void HudOverlay::externalTextureQuad(float x, float y, float w, float h, std::uint32_t slotId,
+                                     float radius, float u0, float v0, float u1, float v1) {
+    if (w <= 0.f || h <= 0.f)
+        return;
+    auto it = externalTextures.find(slotId);
+    if (it == externalTextures.end() || it->second == 0)
+        return;
+    useTexture(it->second);
+    float r = std::clamp(radius, 0.f, std::min(w, h) * 0.5f);
+    // OpenGL FBO textures are bottom-up: flip V so top-left canvas maps to top of FBO.
+    float vTop = 1.f - v0;
+    float vBot = 1.f - v1;
+    // flag = 0.0f: display-encoded sRGB passthrough (PresentPass already ran toDisplay()).
+    pushQuad(x, y, x + w, y + h, u0, vTop, u1, vBot, -w * 0.5f, -h * 0.5f, w * 0.5f, h * 0.5f,
+             {1, 1, 1}, 1.f, w * 0.5f, h * 0.5f, r, 0.f, 2.f, 0.f);
+}
+
 void HudOverlay::emitItems(const std::vector<HudCanvas::Item> &list) {
     clipStack.clear();
     beginBatch();
@@ -666,6 +694,10 @@ void HudOverlay::emitItems(const std::vector<HudCanvas::Item> &list) {
         case HudItemKind::ShadowRect:
             shadowRect(item.x, item.y, item.w, item.h, item.radius, item.u0, item.alpha,
                        item.color);
+            break;
+        case HudItemKind::ExternalTexture:
+            externalTextureQuad(item.x, item.y, item.w, item.h, item.externalSlot, item.radius,
+                                item.u0, item.v0, item.u1, item.v1);
             break;
         case HudItemKind::PushClip: {
             ClipRect c{item.x, item.y, item.w, item.h};
@@ -766,6 +798,7 @@ void HudOverlay::flush(const FrameSize &frame) {
 
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_2D, 0);
     gl.BindVertexArray(0);
 }
 

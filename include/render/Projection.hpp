@@ -11,13 +11,23 @@ struct Projection {
     /// Clip depth = depthScale * viewDepth + depthBias. The defaults place the near plane at
     /// 0.08 and the far plane at 1000 world units.
     float depthScale = 1.00016f, depthBias = -.160013f;
+    double nearPlane = 0.08, farPlane = 1000.0;
 
     static Projection perspective(double focal, double nearPlane, double farPlane) {
         Projection p;
         p.focal = focal;
+        p.nearPlane = nearPlane;
+        p.farPlane = farPlane;
         p.depthScale = float((farPlane + nearPlane) / (farPlane - nearPlane));
         p.depthBias = float(-2 * farPlane * nearPlane / (farPlane - nearPlane));
         return p;
+    }
+    double verticalFovDegrees() const {
+        return 2.0 * std::atan(1.0 / std::max(focal, 1e-4)) * (180.0 / pi);
+    }
+    static double focalFromFovDegrees(double degrees) {
+        double rad = std::clamp(degrees, 10.0, 150.0) * (pi / 180.0);
+        return 1.0 / std::tan(rad * 0.5);
     }
     /// World-space ray through a normalized device coordinate.
     Ray ray(const Camera &camera, double ndcX, double ndcY, double aspect) const {

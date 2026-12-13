@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace sos {
 namespace {
@@ -162,9 +163,15 @@ void UiContext::beginFrame(HudCanvas &canvas, const UiInput &input) {
     activeModalDepth_ = 0;
     activePopupDepth_ = 0;
 
-    wantMouse_ = (activeId_ != 0) || (rightActiveId_ != 0) || (openDropdownId_ != 0);
+    wantMouse_ = (activeId_ != 0) || (rightActiveId_ != 0) || (openDropdownId_ != 0) ||
+                 (openMenuId_ != 0) || (openColorPickerId_ != 0);
     wantKeyboard_ = false;
-    wantsEscape_ = (openDropdownId_ != 0);
+    wantsEscape_ = (openDropdownId_ != 0) || (openMenuId_ != 0) || (openColorPickerId_ != 0) ||
+                   (dragFloatEditId_ != 0);
+    lastEditStarted_ = false;
+    lastEditFinished_ = false;
+    inMenuBar_ = false;
+    menuOpenedThisFrame_ = false;
 
     containers_.clear();
     rows_.clear();
@@ -206,7 +213,8 @@ void UiContext::endFrame() {
     if (hotId_ != 0 && hotId_ != prevHotId_ && activeId_ == 0)
         emitSound(UiSoundEvent::Hover);
 
-    if (modalActiveThisFrame_ || popupActiveThisFrame_ || openDropdownId_ != 0)
+    if (modalActiveThisFrame_ || popupActiveThisFrame_ || openDropdownId_ != 0 ||
+        openMenuId_ != 0 || openColorPickerId_ != 0)
         wantsEscape_ = true;
     if (modalActiveThisFrame_) {
         wantMouse_ = true;
@@ -227,7 +235,8 @@ void UiContext::endFrame() {
 }
 
 bool UiContext::wantsMouseAt(float x, float y) const {
-    if (activeId_ != 0 || rightActiveId_ != 0 || modalActiveThisFrame_ || openDropdownId_ != 0)
+    if (activeId_ != 0 || rightActiveId_ != 0 || modalActiveThisFrame_ || openDropdownId_ != 0 ||
+        openMenuId_ != 0 || openColorPickerId_ != 0)
         return true;
     for (const auto &r : prevHitRects_) {
         if (r.contains(x, y))
@@ -1056,6 +1065,8 @@ bool UiContext::sliderAt(std::string_view idStr, UiRect r, std::string_view labe
                          thumbR, 1.2f, theme_.accentDark, 0.9f);
 
     const bool changed = std::abs(value - oldVal) > 1e-6f;
+    lastEditStarted_ = st.pressed || (changed && !st.held);
+    lastEditFinished_ = st.released || (changed && !st.held);
     if (changed)
         emitSound(UiSoundEvent::Slider);
     return changed;
@@ -1575,6 +1586,503 @@ void UiContext::tooltip(std::string_view text) {
         tooltipX_ = in_.mouseX;
         tooltipY_ = in_.mouseY;
     }
+}
+
+bool UiContext::beginMenuBar(float height) {
+    if (!canvas_)
+        return false;
+    inMenuBar_ = true;
+    menuBarX_ = 8.f;
+    menuBarY_ = 0.f;
+    menuBarH_ = std::max(22.f, height);
+    UiRect bar{0.f, 0.f, in_.windowWidth, menuBarH_};
+    registerHitRect(bar);
+    canvas_->rect(bar.x, bar.y, bar.w, bar.h, theme_.headerBg, 0.98f);
+    canvas_->rect(bar.x, bar.y + bar.h - 1.f, bar.w, 1.f, theme_.border,
+                  std::max(0.22f, theme_.borderAlpha));
+    return true;
+}
+
+void UiContext::endMenuBar() {
+    if (!inMenuBar_)
+        return;
+    if (openMenuId_ != 0 && !menuOpenedThisFrame_) {
+        if (in_.keyEscape ||
+            (in_.mousePressed && in_.mouseY > menuBarH_ &&
+             !activeMenuPopupRect_.contains(in_.mouseX, in_.mouseY))) {
+            openMenuId_ = 0;
+        }
+    }
+    inMenuBar_ = false;
+}
+
+bool UiContext::beginMenu(std::string_view idStr, std::string_view label) {
+    if (!canvas_ || !inMenuBar_)
+        return false;
+    const float sc = activeTextScale(1.30f);
+    const float tw = HudCanvas::measureTextWidth(label, sc, theme_.font);
+    const float w = tw + 18.f;
+    UiRect hdr{menuBarX_, menuBarY_ + 2.f, w, menuBarH_ - 4.f};
+    menuBarX_ += w + 2.f;
+
+    UiId mid = makeId(idStr);
+    bool isOpen = (openMenuId_ == mid);
+    auto st = interact(idStr, hdr, false);
+    if (st.clicked) {
+        openMenuId_ = isOpen ? 0 : mid;
+        isOpen = (openMenuId_ == mid);
+        menuOpenedThisFrame_ = isOpen;
+        emitSound(UiSoundEvent::Click);
+    } else if (openMenuId_ != 0 && !isOpen && st.hovered) {
+        openMenuId_ = mid;
+        isOpen = true;
+        menuOpenedThisFrame_ = true;
+    }
+
+    if (isOpen || st.hovered) {
+        canvas_->roundedRect(hdr.x, hdr.y, hdr.w, hdr.h,
+                             isOpen ? theme_.controlActive : theme_.controlHover, 0.95f, 4.f);
+    }
+    canvas_->textAligned(hdr.x, hdr.y, hdr.w, hdr.h, std::string(label), sc,
+                         isOpen ? theme_.accent : theme_.text, TextAlign::Center,
+                         TextAlign::Center, 1.f, theme_.font);
+
+    if (!isOpen)
+        return false;
+
+    wantsEscape_ = true;
+    activeMenuPopupRect_ = {hdr.x, menuBarH_ + 1.f, 224.f, 8.f};
+    activeMenuItemY_ = activeMenuPopupRect_.y + 4.f;
+    canvas_->pushLayer(kPopupLayer);
+    ++activePopupDepth_;
+    pushId(idStr);
+    // Reserve background slot in active layer; endMenu() updates final height.
+    canvas_->roundedRect(activeMenuPopupRect_.x, activeMenuPopupRect_.y, activeMenuPopupRect_.w,
+                         24.f, theme_.panelBg, 0.98f, theme_.cornerRadius, 1.1f, theme_.accent,
+                         0.60f);
+    return true;
+}
+
+bool UiContext::menuItem(std::string_view label, std::string_view shortcut, bool enabled,
+                         bool checked) {
+    if (!canvas_ || activePopupDepth_ == 0)
+        return false;
+    const float itemH = 26.f;
+    UiRect ir{activeMenuPopupRect_.x + 4.f, activeMenuItemY_, activeMenuPopupRect_.w - 8.f, itemH};
+    activeMenuItemY_ += itemH;
+    activeMenuPopupRect_.h = (activeMenuItemY_ - activeMenuPopupRect_.y) + 4.f;
+
+    bool clicked = false;
+    bool hovered = false;
+    if (enabled) {
+        auto st = interact(label, ir, false);
+        hovered = st.hovered;
+        if (st.clicked) {
+            clicked = true;
+            openMenuId_ = 0;
+            emitSound(UiSoundEvent::Click);
+        }
+    }
+    if (hovered)
+        canvas_->roundedRect(ir.x, ir.y, ir.w, ir.h, theme_.controlHover, 0.95f, 4.f);
+    if (checked)
+        canvas_->icon(ir.x + 6.f, ir.y + (ir.h - 9.f) * 0.5f, UiIcon::Check, 1.25f, theme_.accent,
+                      1.f);
+
+    const float sc = activeTextScale(1.25f);
+    Vec3 fg = enabled ? (hovered ? theme_.accent : theme_.text) : theme_.muted;
+    float alpha = enabled ? 1.f : 0.55f;
+    canvas_->textAligned(ir.x + 22.f, ir.y, ir.w - 86.f, ir.h, std::string(label),
+                         fitScale(label, sc, ir.w - 86.f), fg, TextAlign::Start, TextAlign::Center,
+                         alpha, theme_.font);
+    if (!shortcut.empty()) {
+        canvas_->textAligned(ir.x + ir.w - 78.f, ir.y, 70.f, ir.h, std::string(shortcut),
+                             fitScale(shortcut, activeTextScale(1.1f), 70.f), theme_.muted,
+                             TextAlign::End, TextAlign::Center, alpha * 0.85f, theme_.font);
+    }
+    return clicked;
+}
+
+void UiContext::endMenu() {
+    if (!canvas_ || activePopupDepth_ == 0)
+        return;
+    // Patch the popup background item's height now that all menuItems have been emitted.
+    auto &layerItems = canvas_->overlayLayers[kPopupLayer];
+    for (auto it = layerItems.rbegin(); it != layerItems.rend(); ++it) {
+        if (it->kind == HudItemKind::RoundedRect &&
+            std::abs(it->x - activeMenuPopupRect_.x) < 0.5f &&
+            std::abs(it->y - activeMenuPopupRect_.y) < 0.5f &&
+            std::abs(it->w - activeMenuPopupRect_.w) < 0.5f) {
+            it->h = activeMenuPopupRect_.h;
+            break;
+        }
+    }
+    registerHitRect(activeMenuPopupRect_);
+    popId();
+    --activePopupDepth_;
+    canvas_->popLayer();
+}
+
+UiTreeNodeResult UiContext::treeNode(std::string_view idStr, std::string_view label, int depth,
+                                     bool hasChildren, bool &expanded, bool selected) {
+    UiTreeNodeResult res{};
+    if (!canvas_)
+        return res;
+    const float rowH = effectiveRowHeight(24.f);
+    UiRect r = nextRect(rowH);
+    const float indent = float(std::max(0, depth)) * 14.f;
+    UiRect chevRect{r.x + indent + 2.f, r.y + 2.f, 18.f, r.h - 4.f};
+
+    bool toggledChevron = false;
+    if (hasChildren) {
+        pushId(idStr);
+        auto cst = interact("chev", chevRect, false);
+        popId();
+        if (cst.clicked) {
+            expanded = !expanded;
+            toggledChevron = true;
+            emitSound(UiSoundEvent::Toggle);
+        }
+    }
+
+    auto st = interact(idStr, r, true);
+    if (st.clicked && !toggledChevron) {
+        res.clicked = true;
+        if (in_.mouseDoubleClick)
+            res.doubleClicked = true;
+    }
+    if (st.rightClicked)
+        res.rightClicked = true;
+
+    if (selected || st.hovered) {
+        canvas_->roundedRect(r.x, r.y + 1.f, r.w, r.h - 2.f,
+                             selected ? theme_.accentDark : theme_.controlHover,
+                             selected ? 0.65f : 0.72f, 4.f, selected ? 1.f : 0.f, theme_.accent,
+                             selected ? 0.75f : 0.f);
+    }
+    if (hasChildren) {
+        canvas_->icon(chevRect.x + 4.f, chevRect.y + (chevRect.h - 9.f) * 0.5f,
+                      expanded ? UiIcon::ChevronDown : UiIcon::ChevronRight, 1.2f,
+                      selected ? theme_.text : theme_.muted, 0.95f);
+    }
+    const float textX = r.x + indent + 22.f;
+    const float textW = std::max(12.f, r.x + r.w - textX - 6.f);
+    const float sc = activeTextScale(1.25f);
+    canvas_->pushClip(textX, r.y, textW, r.h);
+    canvas_->textAligned(textX, r.y, textW, r.h, std::string(label), fitScale(label, sc, textW),
+                         selected ? theme_.text : theme_.text, TextAlign::Start, TextAlign::Center,
+                         1.f, theme_.font);
+    canvas_->popClip();
+
+    res.open = hasChildren && expanded;
+    return res;
+}
+
+bool UiContext::dragFloatAt(std::string_view idStr, UiRect r, float &value, float speed,
+                            float minVal, float maxVal, const char *fmt, Vec3 chipColor,
+                            bool hasChip, std::string_view chipText) {
+    if (!canvas_)
+        return false;
+    lastEditStarted_ = false;
+    lastEditFinished_ = false;
+    const UiId id = makeId(idStr);
+    const float chipW = hasChip ? 16.f : 0.f;
+    const UiRect fieldR{r.x + chipW, r.y, std::max(16.f, r.w - chipW), r.h};
+
+    if (hasChip) {
+        canvas_->roundedRect(r.x, r.y, chipW + 2.f, r.h, chipColor, 0.92f, 3.f);
+        if (!chipText.empty()) {
+            canvas_->textAligned(r.x, r.y, chipW, r.h, std::string(chipText),
+                                 activeTextScale(1.1f), {0.98, 0.98, 0.98}, TextAlign::Center,
+                                 TextAlign::Center, 1.f, theme_.font);
+        }
+    }
+
+    bool changed = false;
+    if (dragFloatEditId_ == id) {
+        // Inline numeric text editing mode.
+        if (in_.mousePressed && !fieldR.contains(in_.mouseX, in_.mouseY)) {
+            char *endPtr = nullptr;
+            float parsed = std::strtof(dragFloatBuf_.c_str(), &endPtr);
+            if (endPtr && endPtr != dragFloatBuf_.c_str() && std::isfinite(parsed)) {
+                float clamped = std::clamp(parsed, minVal, maxVal);
+                if (clamped != value) {
+                    value = clamped;
+                    changed = true;
+                }
+            }
+            dragFloatEditId_ = 0;
+            focusedTextId_ = 0;
+            lastEditFinished_ = true;
+        } else {
+            wantKeyboard_ = true;
+            wantsEscape_ = true;
+            for (char c : in_.textEntered) {
+                if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+') {
+                    if (textSelectAll_) {
+                        dragFloatBuf_.clear();
+                        textSelectAll_ = false;
+                    }
+                    if (dragFloatBuf_.size() < 24)
+                        dragFloatBuf_.push_back(c);
+                }
+            }
+            if (in_.keyBackspace && !dragFloatBuf_.empty()) {
+                if (textSelectAll_) {
+                    dragFloatBuf_.clear();
+                    textSelectAll_ = false;
+                } else {
+                    dragFloatBuf_.pop_back();
+                }
+            }
+            if (in_.keyEscape) {
+                value = dragFloatOrig_;
+                dragFloatEditId_ = 0;
+                focusedTextId_ = 0;
+                textSelectAll_ = false;
+            } else if (in_.keyEnter) {
+                char *endPtr = nullptr;
+                float parsed = std::strtof(dragFloatBuf_.c_str(), &endPtr);
+                if (endPtr && endPtr != dragFloatBuf_.c_str() && std::isfinite(parsed)) {
+                    float clamped = std::clamp(parsed, minVal, maxVal);
+                    if (clamped != value) {
+                        value = clamped;
+                        changed = true;
+                    }
+                }
+                dragFloatEditId_ = 0;
+                focusedTextId_ = 0;
+                textSelectAll_ = false;
+                lastEditFinished_ = true;
+            }
+        }
+        canvas_->roundedRect(fieldR.x, fieldR.y, fieldR.w, fieldR.h, theme_.controlActive, 0.98f,
+                             3.f, 1.3f, theme_.accent, 0.95f);
+        const float sc = activeTextScale(1.2f);
+        canvas_->pushClip(fieldR.x + 4.f, fieldR.y, std::max(4.f, fieldR.w - 8.f), fieldR.h);
+        canvas_->textAligned(fieldR.x + 5.f, fieldR.y, std::max(4.f, fieldR.w - 10.f), fieldR.h,
+                             dragFloatBuf_, sc, theme_.text, TextAlign::Start, TextAlign::Center,
+                             1.f, theme_.font);
+        canvas_->popClip();
+        return changed;
+    }
+
+    auto st = interact(idStr, fieldR, true);
+    if (st.pressed) {
+        dragFloatOrig_ = value;
+        dragAccumDist_ = 0.f;
+        lastEditStarted_ = true;
+    }
+    if (st.held && std::abs(st.dragDeltaX) > 0.f) {
+        dragAccumDist_ += std::abs(st.dragDeltaX);
+        if (dragAccumDist_ > 2.5f) {
+            float mult = in_.modShift ? 0.1f : 1.f;
+            float nextVal = std::clamp(value + st.dragDeltaX * speed * mult, minVal, maxVal);
+            if (nextVal != value) {
+                value = nextVal;
+                changed = true;
+            }
+        }
+    }
+    if (st.released) {
+        if (dragAccumDist_ <= 2.5f && st.hovered) {
+            // Click without drag -> enter inline numeric typing.
+            char buf[64]{};
+            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.3f", value);
+            dragFloatEditId_ = id;
+            focusedTextId_ = id;
+            dragFloatBuf_ = buf;
+            textSelectAll_ = true;
+            wantKeyboard_ = true;
+            wantsEscape_ = true;
+        } else {
+            lastEditFinished_ = true;
+        }
+    }
+
+    char buf[64]{};
+    std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.3f", value);
+    canvas_->roundedRect(fieldR.x, fieldR.y, fieldR.w, fieldR.h,
+                         st.held ? theme_.controlActive
+                                 : (st.hovered ? theme_.controlHover : theme_.controlBg),
+                         0.94f, 3.f, 1.f,
+                         (st.hovered || st.held) ? theme_.accent : theme_.border,
+                         (st.hovered || st.held) ? 0.80f : theme_.borderAlpha);
+    const float sc = activeTextScale(1.2f);
+    canvas_->pushClip(fieldR.x + 3.f, fieldR.y, std::max(4.f, fieldR.w - 6.f), fieldR.h);
+    canvas_->textAligned(fieldR.x + 4.f, fieldR.y, std::max(4.f, fieldR.w - 8.f), fieldR.h, buf,
+                         fitScale(buf, sc, fieldR.w - 8.f), theme_.text, TextAlign::Center,
+                         TextAlign::Center, 1.f, theme_.font);
+    canvas_->popClip();
+    return changed;
+}
+
+bool UiContext::dragFloat(std::string_view idStr, std::string_view label, float &value, float speed,
+                          float minVal, float maxVal, const char *fmt) {
+    if (!canvas_)
+        return false;
+    UiRect r = nextRect(effectiveRowHeight(24.f));
+    const float ctrlW = label.empty() ? r.w : std::min(150.f, r.w * 0.52f);
+    if (!label.empty()) {
+        const float lw = std::max(12.f, r.w - ctrlW - 6.f);
+        canvas_->textAligned(r.x, r.y, lw, r.h, std::string(label),
+                             fitScale(label, activeTextScale(1.25f), lw), theme_.text,
+                             TextAlign::Start, TextAlign::Center, 1.f, theme_.font);
+    }
+    return dragFloatAt(idStr, {r.x + r.w - ctrlW, r.y + 1.f, ctrlW, r.h - 2.f}, value, speed,
+                       minVal, maxVal, fmt);
+}
+
+bool UiContext::vec3Field(std::string_view idStr, std::string_view label, Vec3 &value, float speed,
+                          float resetValue) {
+    if (!canvas_)
+        return false;
+    bool changed = false;
+    bool anyStarted = false;
+    bool anyFinished = false;
+    if (!label.empty()) {
+        UiRect lr = nextRect(18.f);
+        canvas_->textAligned(lr.x, lr.y, lr.w, lr.h, std::string(label),
+                             fitScale(label, activeTextScale(1.2f), lr.w), theme_.muted,
+                             TextAlign::Start, TextAlign::Center, 1.f, theme_.font);
+    }
+    UiRect row = nextRect(effectiveRowHeight(24.f));
+    const float gap = 4.f;
+    const float cellW = std::max(24.f, (row.w - gap * 2.f) / 3.f);
+    const Vec3 chips[3] = {{.82, .24, .24}, {.22, .68, .36}, {.24, .48, .86}};
+    const char *names[3] = {"X", "Y", "Z"};
+    double *comps[3] = {&value.x, &value.y, &value.z};
+
+    pushId(idStr);
+    for (int i = 0; i < 3; ++i) {
+        UiRect cr{row.x + float(i) * (cellW + gap), row.y + 1.f, cellW, row.h - 2.f};
+        float f = float(*comps[i]);
+        if (dragFloatAt(names[i], cr, f, speed, -1e9f, 1e9f, "%.2f", chips[i], true, names[i])) {
+            *comps[i] = double(f);
+            changed = true;
+        }
+        anyStarted |= lastEditStarted_;
+        anyFinished |= lastEditFinished_;
+        // Right-click on the axis chip resets that component.
+        UiRect chipRect{cr.x, cr.y, 16.f, cr.h};
+        if (in_.mouseRightPressed && pointerAllowed(chipRect)) {
+            if (*comps[i] != double(resetValue)) {
+                *comps[i] = double(resetValue);
+                changed = true;
+                anyStarted = true;
+                anyFinished = true;
+            }
+        }
+    }
+    popId();
+    lastEditStarted_ = anyStarted;
+    lastEditFinished_ = anyFinished;
+    return changed;
+}
+
+bool UiContext::colorPicker(std::string_view idStr, std::string_view label, Vec3 &rgb) {
+    if (!canvas_)
+        return false;
+    lastEditStarted_ = false;
+    lastEditFinished_ = false;
+    UiRect r = nextRect(effectiveRowHeight(24.f));
+    const float swatchW = std::min(120.f, r.w * 0.45f);
+    UiRect sw{r.x + r.w - swatchW, r.y + 2.f, swatchW, r.h - 4.f};
+    if (!label.empty()) {
+        const float lw = std::max(12.f, r.w - swatchW - 6.f);
+        canvas_->textAligned(r.x, r.y, lw, r.h, std::string(label),
+                             fitScale(label, activeTextScale(1.25f), lw), theme_.text,
+                             TextAlign::Start, TextAlign::Center, 1.f, theme_.font);
+    }
+
+    UiId pid = makeId(idStr);
+    bool isOpen = (openColorPickerId_ == pid);
+    auto st = interact(idStr, sw, true);
+    if (st.clicked) {
+        if (isOpen) {
+            openColorPickerId_ = 0;
+            lastEditFinished_ = true;
+        } else {
+            openColorPickerId_ = pid;
+            colorPickerOrig_ = rgb;
+            lastEditStarted_ = true;
+        }
+        isOpen = (openColorPickerId_ == pid);
+        emitSound(UiSoundEvent::Click);
+    }
+
+    Vec3 c{std::clamp(rgb.x, 0.0, 1.0), std::clamp(rgb.y, 0.0, 1.0), std::clamp(rgb.z, 0.0, 1.0)};
+    canvas_->roundedRect(sw.x, sw.y, sw.w, sw.h, c, 1.f, 4.f, 1.2f,
+                         (st.hovered || isOpen) ? theme_.accent : theme_.border,
+                         (st.hovered || isOpen) ? 0.9f : 0.45f);
+    char hex[16]{};
+    std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", int(std::lround(c.x * 255.0)),
+                  int(std::lround(c.y * 255.0)), int(std::lround(c.z * 255.0)));
+    double lum = 0.299 * c.x + 0.587 * c.y + 0.114 * c.z;
+    Vec3 txtCol = lum > 0.55 ? Vec3{0.08, 0.09, 0.10} : Vec3{0.96, 0.97, 0.98};
+    canvas_->textAligned(sw.x, sw.y, sw.w, sw.h, hex, activeTextScale(1.1f), txtCol,
+                         TextAlign::Center, TextAlign::Center, 1.f, theme_.font);
+
+    bool changed = false;
+    if (openColorPickerId_ == pid) {
+        wantsEscape_ = true;
+        const float popW = 220.f, popH = 136.f;
+        float px = std::clamp(sw.x + sw.w - popW, 8.f, std::max(8.f, in_.windowWidth - popW - 8.f));
+        float py = sw.y + sw.h + 4.f;
+        if (py + popH > in_.windowHeight - 8.f)
+            py = std::max(8.f, sw.y - popH - 4.f);
+        UiRect pop{px, py, popW, popH};
+
+        if (!hostBlocked_ &&
+            (in_.keyEscape ||
+             (in_.mousePressed && !pop.contains(in_.mouseX, in_.mouseY) &&
+              !sw.contains(in_.mouseX, in_.mouseY)))) {
+            openColorPickerId_ = 0;
+            lastEditFinished_ = true;
+            return false;
+        }
+
+        canvas_->pushLayer(kPopupLayer);
+        ++activePopupDepth_;
+        registerHitRect(pop);
+        canvas_->shadowRect(pop.x, pop.y, pop.w, pop.h, 6.f, 10.f, 0.42f);
+        canvas_->roundedRect(pop.x, pop.y, pop.w, pop.h, theme_.panelBg, 0.98f,
+                             theme_.cornerRadius, 1.2f, theme_.accent, 0.72f);
+        canvas_->roundedRect(pop.x + 10.f, pop.y + 10.f, pop.w - 20.f, 22.f, c, 1.f, 4.f, 1.f,
+                             theme_.border, 0.3f);
+
+        pushId(idStr);
+        bool pickerStarted = lastEditStarted_;
+        bool pickerFinished = lastEditFinished_;
+        float cr = float(rgb.x), cg = float(rgb.y), cb = float(rgb.z);
+        if (sliderAt("R", {pop.x + 10.f, pop.y + 40.f, pop.w - 20.f, 24.f}, "R", cr, 0.f, 1.f,
+                     "%.2f")) {
+            rgb.x = double(cr);
+            changed = true;
+        }
+        pickerStarted |= lastEditStarted_;
+        pickerFinished |= lastEditFinished_;
+        if (sliderAt("G", {pop.x + 10.f, pop.y + 70.f, pop.w - 20.f, 24.f}, "G", cg, 0.f, 1.f,
+                     "%.2f")) {
+            rgb.y = double(cg);
+            changed = true;
+        }
+        pickerStarted |= lastEditStarted_;
+        pickerFinished |= lastEditFinished_;
+        if (sliderAt("B", {pop.x + 10.f, pop.y + 100.f, pop.w - 20.f, 24.f}, "B", cb, 0.f, 1.f,
+                     "%.2f")) {
+            rgb.z = double(cb);
+            changed = true;
+        }
+        pickerStarted |= lastEditStarted_;
+        pickerFinished |= lastEditFinished_;
+        lastEditStarted_ = pickerStarted;
+        lastEditFinished_ = pickerFinished;
+        popId();
+        --activePopupDepth_;
+        canvas_->popLayer();
+    }
+    return changed;
 }
 
 void UiToastQueue::push(std::string message, float durationSec, Vec3 accent) {

@@ -35,7 +35,8 @@ enum class HudItemKind : std::uint8_t {
     Circle,
     RadialArc,
     GradientRect,
-    ShadowRect
+    ShadowRect,
+    ExternalTexture
 };
 
 /// Screen-space drawing commands collected each frame. Coordinates are window units from top-left.
@@ -62,6 +63,7 @@ class HudCanvas {
         Vec3 color2{1, 1, 1};
         float alpha2 = 1.f;
         bool horizontal = false;
+        std::uint32_t externalSlot = 0; // Non-owning external GPU texture slot (e.g. docked viewport)
     };
 
     std::vector<Item> items;                    // Layer 0 draw commands
@@ -116,6 +118,10 @@ class HudCanvas {
                       float alphaB, bool horizontal = false, float radius = 0.f);
     void shadowRect(float x, float y, float w, float h, float radius = 6.f, float blur = 12.f,
                     float alpha = 0.35f, Vec3 color = {0, 0, 0});
+    /// Draws a host-bound external GPU texture (e.g. offscreen 3D viewport) bound via HudOverlay::bindExternalTexture.
+    void externalTexture(float x, float y, float w, float h, std::uint32_t slotId,
+                         float radius = 0.f, float u0 = 0.f, float v0 = 0.f, float u1 = 1.f,
+                         float v1 = 1.f);
 
     void pushClip(float x, float y, float w, float h);
     void popClip();

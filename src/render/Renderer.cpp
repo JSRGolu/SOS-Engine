@@ -32,6 +32,60 @@ float srgbChToLinear(double c) {
 Vec3 srgbVecToLinear(Vec3 c) {
     return {srgbChToLinear(c.x), srgbChToLinear(c.y), srgbChToLinear(c.z)};
 }
+
+constexpr auto kDebugVS = R"(#version 330 core
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aColor;
+layout(std140) uniform FrameBlock {
+    vec4 forwardAspect;
+    vec4 rightFocal;
+    vec4 projParams;
+    vec4 sunDirTime;
+    vec4 sunlightHorizon;
+    vec4 ambientEnv;
+    vec4 groundFillFlags;
+    vec4 fogShadowFlags;
+    vec4 clipPlane;
+    vec4 lightX0SnapX;
+    vec4 lightY0SnapY;
+    vec4 lightZ0SnapZ;
+    vec4 lightX1SnapX;
+    vec4 lightY1SnapY;
+    vec4 lightZ1SnapZ;
+    vec4 lampPosRange[8];
+    vec4 lampColInner[8];
+    vec4 lampDirOuter[8];
+    vec4 lightMeta;
+    vec4 heightFogParams;
+    vec4 heightFogColorSun;
+    vec4 skyMeta;
+};
+uniform vec3 camPos;
+out vec4 vColor;
+void main() {
+    vec3 p = aPos - camPos;
+    vec3 forward = forwardAspect.xyz;
+    float aspect = forwardAspect.w;
+    vec3 right = rightFocal.xyz;
+    float focal = rightFocal.w;
+    float depth = dot(p, forward);
+    gl_Position = vec4(dot(p, right) * focal / aspect,
+                       dot(p, cross(right, forward)) * focal,
+                       projParams.x * depth + projParams.y,
+                       depth);
+    vColor = aColor;
+})";
+
+constexpr auto kDebugFS = R"(#version 330 core
+in vec4 vColor;
+uniform int outputLinear;
+out vec4 pixel;
+void main() {
+    vec3 c = vColor.rgb;
+    if (outputLinear != 0)
+        c = pow(max(c, vec3(0.0)), vec3(2.2));
+    pixel = vec4(c, vColor.a);
+})";
 } // namespace
 
 bool Renderer::AssetKey::operator<(const AssetKey &o) const {
@@ -66,7 +120,8 @@ Renderer::Renderer(GlFunctions &api)
       sky(api, shaders::skyVertex, shaders::skyFragment),
       depthOnly(api, shaders::vertex, shaders::depthFragment),
       particleProg(api, shaders::particleVertex, shaders::particleFragment),
-      trailProg(api, shaders::trailVertex, shaders::trailFragment), shadowMap(api), skyProbe(api),
+      trailProg(api, shaders::trailVertex, shaders::trailFragment),
+      debugProg(api, kDebugVS, kDebugFS), shadowMap(api), skyProbe(api),
       textures(api), planarTarget(api), sphere(api), box(api), skyTriangle(api), trailGpu(api) {
     resolveLocs();
     gl.GenBuffers(1, &frameUbo);
@@ -92,6 +147,20 @@ Renderer::Renderer(GlFunctions &api)
 
     initParticleQuad();
 
+    gl.GenVertexArrays(1, &debugVao);
+    gl.GenBuffers(1, &debugVbo);
+    gl.BindVertexArray(debugVao);
+    gl.BindBuffer(ArrayBuffer, debugVbo);
+    debugVboCapacity = 512 * sizeof(DebugVertex);
+    gl.BufferData(ArrayBuffer, std::ptrdiff_t(debugVboCapacity), nullptr, StreamDraw);
+    gl.EnableVertexAttribArray(0);
+    gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(DebugVertex), nullptr);
+    gl.EnableVertexAttribArray(1);
+    gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(DebugVertex),
+                           reinterpret_cast<const void *>(3 * sizeof(float)));
+    gl.BindVertexArray(0);
+    gl.BindBuffer(ArrayBuffer, 0);
+
     sphere.uploadWelded(ChunkMesher::sphere());
     Mesh cube;
     ChunkMesher::box(cube, {{}, {1, 1, 1}}, {.86, .48, .2});
@@ -101,6 +170,10 @@ Renderer::Renderer(GlFunctions &api)
                         {-1, 3, 0, 0, 0, 0, 0, 0, 0}});
 }
 Renderer::~Renderer() {
+    if (debugVbo)
+        gl.DeleteBuffers(1, &debugVbo);
+    if (debugVao)
+        gl.DeleteVertexArrays(1, &debugVao);
     if (particleInstanceVbo)
         gl.DeleteBuffers(1, &particleInstanceVbo);
     if (particleQuadVbo)
@@ -148,6 +221,7 @@ void Renderer::resolveLocs() {
     depthOnly.bindUniformBlock("FrameBlock", 0);
     particleProg.bindUniformBlock("FrameBlock", 0);
     trailProg.bindUniformBlock("FrameBlock", 0);
+    debugProg.bindUniformBlock("FrameBlock", 0);
     scene.bindUniformBlock("BoneBlock", 1);
     depthOnly.bindUniformBlock("BoneBlock", 1);
 
@@ -605,7 +679,8 @@ void Renderer::updatePlanarReflection(const Camera &cam, std::span<const RigidBo
 void Renderer::renderView(const Camera &cam, std::span<const RigidBody> bodies, PixelSize viewport,
                           double aspect, int radius, bool wire, const Scene *entities) {
     const auto &lighting = entities ? entities->lighting : defaultLighting;
-    const auto &lens = entities ? entities->rig.projection : defaultProjection;
+    const auto &lens =
+        projectionOverride ? *projectionOverride : (entities ? entities->rig.projection : defaultProjection);
     std::erase_if(assets, [](const auto &entry) {
         return entry.first.mesh.use_count() == 1 ||
                (entry.first.uvs && entry.first.uvs.use_count() == 1) ||
@@ -889,6 +964,11 @@ void Renderer::renderPass(const Camera &cam, Vec3 forward, Vec3 right,
         glDepthFunc(GL_LESS);
         glDepthMask(GL_FALSE);
         drawParticlesAndTrails(cam, entities, &frustum, !skipPlanar);
+    }
+
+    // 7. Editor 3D Debug Geometry (grids, bounds, gizmos) — strictly skipped in probes/planar water.
+    if (!skipPlanar && debugDraw && !debugDraw->empty()) {
+        drawDebugGeometry(cam, *debugDraw, outputLinear);
     }
 
     if (useClipPlane)
@@ -1771,5 +1851,54 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
             stats->renderedTriangles += unsigned(trailVertScratch.size() / 3);
         }
     }
+}
+
+void Renderer::drawDebugGeometry(const Camera &cam, const DebugDraw &dbg, bool outputLinear) {
+    if (dbg.empty() || !debugVao || !debugVbo)
+        return;
+
+    auto uploadAndDraw = [&](const std::vector<DebugVertex> &verts, GLenum mode) {
+        if (verts.empty())
+            return;
+        std::size_t bytes = verts.size() * sizeof(DebugVertex);
+        gl.BindBuffer(ArrayBuffer, debugVbo);
+        if (bytes > debugVboCapacity) {
+            debugVboCapacity = std::max(bytes, debugVboCapacity * 2);
+            gl.BufferData(ArrayBuffer, std::ptrdiff_t(debugVboCapacity), nullptr, StreamDraw);
+        }
+        gl.BufferSubData(ArrayBuffer, 0, std::ptrdiff_t(bytes), verts.data());
+        glDrawArrays(mode, 0, GLsizei(verts.size()));
+    };
+
+    debugProg.use();
+    debugProg.uniform("camPos", cam.position);
+    debugProg.integer("outputLinear", outputLinear ? 1 : 0);
+
+    gl.BindVertexArray(debugVao);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    glLineWidth(1.0f);
+
+    if (!dbg.depthLines.empty()) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        uploadAndDraw(dbg.depthLines, GL_LINES);
+    }
+    if (!dbg.xrayLines.empty() || !dbg.xrayTris.empty()) {
+        glDisable(GL_DEPTH_TEST);
+        if (!dbg.xrayLines.empty())
+            uploadAndDraw(dbg.xrayLines, GL_LINES);
+        if (!dbg.xrayTris.empty())
+            uploadAndDraw(dbg.xrayTris, GL_TRIANGLES);
+        glEnable(GL_DEPTH_TEST);
+    }
+
+    gl.BindBuffer(ArrayBuffer, 0);
+    gl.BindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_BLEND);
 }
 } // namespace sos
