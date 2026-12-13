@@ -1,6 +1,6 @@
 #include "core/WorldState.hpp"
 #include <bit>
-namespace starta {
+namespace sos {
 std::size_t CoordHash::operator()(Coord c) const noexcept {
     // Hash signed axes independently; rotation avoids x/z reflection collisions.
     return mix(static_cast<Seed>(c.x)) ^ std::rotl(mix(static_cast<Seed>(c.z)), 29);
@@ -102,4 +102,4 @@ void WorldState::regenerate(Seeds seeds) {
     ++invalidations;
     regenerated.notify({seeds});
 }
-} // namespace starta
+} // namespace sos

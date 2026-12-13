@@ -1,7 +1,7 @@
 #include "world/ChunkStreamer.hpp"
 #include "pcg/Compositor.hpp"
 #include <chrono>
-namespace starta {
+namespace sos {
 static auto distance(Coord a, Coord b) {
     return std::max(std::abs(a.x - b.x), std::abs(a.z - b.z));
 }
@@ -116,4 +116,4 @@ std::size_t ChunkStreamer::update(double) {
         requests.dispatch(std::size_t(budget) - jobs.size());
     return published;
 }
-} // namespace starta
+} // namespace sos

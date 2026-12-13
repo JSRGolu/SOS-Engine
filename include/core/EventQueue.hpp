@@ -2,7 +2,7 @@
 #include <deque>
 #include <mutex>
 #include <functional>
-namespace starta {
+namespace sos {
 /// Multi-producer FIFO. The owning consumer executes at most its frame budget, outside the lock.
 class EventQueue {
     mutable std::mutex mutex;
@@ -15,4 +15,4 @@ class EventQueue {
     std::size_t size() const;
     void clear();
 };
-} // namespace starta
+} // namespace sos

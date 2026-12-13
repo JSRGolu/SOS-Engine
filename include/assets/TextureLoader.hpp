@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
-namespace starta {
+namespace sos {
 /// Decodes PNG, JPEG, TGA, BMP, GIF and PSD images from disk or memory into TextureImage payloads.
-/// Enforces Starta's color contract: sRGB for Base Color & Emissive, linear for Normal/Height/MR/AO.
+/// Enforces SOS's color contract: sRGB for Base Color & Emissive, linear for Normal/Height/MR/AO.
 class TextureLoader {
   public:
     static LoadResult<TextureImagePtr> loadAlbedo(const std::filesystem::path &path,
@@ -17,8 +17,8 @@ class TextureLoader {
                                                         bool flipY = false);
     static LoadResult<TextureImagePtr> loadLinearMemory(std::span<const std::uint8_t> bytes,
                                                         bool flipY = false);
-    /// Swizzles a glTF metallicRoughnessTexture (G=roughness, B=metallic) into Starta's
+    /// Swizzles a glTF metallicRoughnessTexture (G=roughness, B=metallic) into SOS's
     /// packed linear layout (R=roughness, G=metallic, B=255, A=255).
     static TextureImagePtr swizzleGltfMetallicRoughness(const TextureImagePtr &gltfMr);
 };
-} // namespace starta
+} // namespace sos

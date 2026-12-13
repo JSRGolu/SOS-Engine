@@ -1,6 +1,6 @@
 #include "pcg/CaveGenerator.hpp"
 #include "pcg/Noise.hpp"
-namespace starta {
+namespace sos {
 Vec3 CaveGenerator::tunnelProfile(Seed seed,double x,double z) {
     const double phase=double(seed%1024)*.03;
     return {std::remainder(z-10*std::sin(x*.065+phase)-6*std::sin(x*.13+phase),36.),
@@ -38,4 +38,4 @@ void CaveGenerator::carve(Chunk &c, const Seeds &seeds, const StructureGenerator
         }
     }
 }
-} // namespace starta
+} // namespace sos

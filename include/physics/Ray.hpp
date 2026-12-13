@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Math.hpp"
-namespace starta {
+namespace sos {
 class Entity;
 struct Ray {
     Vec3 origin, direction;
@@ -16,4 +16,4 @@ struct SweepHit {
     double distance = 0;
     bool startedInside = false;
 };
-} // namespace starta
+} // namespace sos

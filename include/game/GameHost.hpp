@@ -3,7 +3,7 @@
 #include "render/GraphicsSettings.hpp"
 #include "scene/SceneManager.hpp"
 
-namespace starta {
+namespace sos {
 /// Runs registered scenes in one SFML window. Native resources remain on the calling thread.
 class GameHost {
     GraphicsSettings settings;
@@ -17,4 +17,4 @@ class GameHost {
     const InputMap &inputMap() const { return bindings; }
     int run(SceneManager &, bool smokeTest = false);
 };
-} // namespace starta
+} // namespace sos

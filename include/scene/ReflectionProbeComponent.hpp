@@ -1,5 +1,5 @@
 #pragma once
-namespace starta {
+namespace sos {
 /// Opt-in local environment cubemap captured from the entity's world position (Milestone E).
 /// Set dirty = true whenever surrounding static geometry or lighting changes significantly.
 struct ReflectionProbeComponent {
@@ -7,4 +7,4 @@ struct ReflectionProbeComponent {
     float intensity = 1.f;
     bool dirty = true;
 };
-} // namespace starta
+} // namespace sos

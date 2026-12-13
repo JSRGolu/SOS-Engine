@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 struct GlyphMetrics {
     float u0 = 0.f, v0 = 0.f, u1 = 0.f, v1 = 0.f; // Normalized top-down atlas UVs
@@ -18,7 +18,7 @@ struct GlyphMetrics {
     bool valid = false;
 };
 
-/// Immutable CPU-baked TrueType/OpenType font atlas (pure StartaCore, zero OpenGL dependency).
+/// Immutable CPU-baked TrueType/OpenType font atlas (pure SosCore, zero OpenGL dependency).
 /// Supports printable ASCII (0x20..0x7E) with antialiased R8 bitmap glyphs and headless layout math.
 struct FontAsset {
     std::uint64_t cacheId = 0;
@@ -67,7 +67,7 @@ struct FontAsset {
 
 using FontAssetPtr = std::shared_ptr<const FontAsset>;
 
-/// Zero-dependency TrueType/OpenType (.ttf / .otf) loader & glyph-atlas baker (pure StartaCore).
+/// Zero-dependency TrueType/OpenType (.ttf / .otf) loader & glyph-atlas baker (pure SosCore).
 class FontLoader {
   public:
     static LoadResult<FontAssetPtr> load(const std::filesystem::path &path,
@@ -76,4 +76,4 @@ class FontLoader {
                                                float pixelSize = 20.f);
 };
 
-} // namespace starta
+} // namespace sos

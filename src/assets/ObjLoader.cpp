@@ -17,7 +17,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::size_t kMaxObjFileBytes = 256ull * 1024ull * 1024ull;
@@ -653,4 +653,4 @@ LoadResult<ModelAssetPtr> ModelLoader::loadObjMemory(std::string_view objText,
     model->recomputeBounds();
     return LoadResult<ModelAssetPtr>::success(std::move(model));
 }
-} // namespace starta
+} // namespace sos

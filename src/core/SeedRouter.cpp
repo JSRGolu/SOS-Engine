@@ -1,6 +1,6 @@
 #include "core/SeedRouter.hpp"
 #include <random>
-namespace starta {
+namespace sos {
 Seed mix(Seed v) {
     // SplitMix64 finalizer: unsigned overflow and xor shifts diffuse every input bit.
     v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -33,4 +33,4 @@ void Seeds::randomize() {
         renew(seed);
     }
 }
-} // namespace starta
+} // namespace sos

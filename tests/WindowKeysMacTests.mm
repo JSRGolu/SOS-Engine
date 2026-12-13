@@ -4,7 +4,7 @@
 #include "input/GameWindowInput.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace starta;
+using namespace sos;
 
 namespace {
 struct Receiver final : CommandReceiver {
@@ -24,7 +24,7 @@ void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(mes
 }
 
 int main() { @autoreleasepool { try {
-    sf::Window window(sf::VideoMode(400, 250), "Starta focused keyboard check");
+    sf::Window window(sf::VideoMode(400, 250), "SOS focused keyboard check");
     NSWindow* native = (NSWindow*)window.getSystemHandle();
     [NSApp activateIgnoringOtherApps:YES];
     [native makeKeyAndOrderFront:nil];

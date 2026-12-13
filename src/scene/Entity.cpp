@@ -1,6 +1,6 @@
 #include "scene/Entity.hpp"
 #include "scene/Scene.hpp"
-namespace starta {
+namespace sos {
 Scene &Behavior::scene() const { return entity().scene(); }
 void Entity::destroy() { parent.destroySubtree(*this); }
 void Entity::setParent(std::uint64_t newParentId) { parent.reparent(*this, newParentId); }
@@ -35,4 +35,4 @@ RigidBody Entity::shape() const {
     }
     return b;
 }
-} // namespace starta
+} // namespace sos

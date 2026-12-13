@@ -6,7 +6,7 @@
 #include <array>
 #include <optional>
 
-namespace starta {
+namespace sos {
 
 struct WindowFrame {
     GameInput game;
@@ -53,4 +53,4 @@ class GameWindowInput {
     void release();
 };
 
-} // namespace starta
+} // namespace sos

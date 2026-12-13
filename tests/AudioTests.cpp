@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <vector>
 
-using namespace starta;
+using namespace sos;
 
 namespace {
 void check(bool ok, const char *msg) {
@@ -136,7 +136,7 @@ void testWavAndSynth() {
     check(!AudioLoader::load("foo.ogg"), "Unsupported extension rejected cleanly");
 
     // AssetCache::sound deduplication + prune
-    auto tmpWav = std::filesystem::temp_directory_path() / "starta_m2b_cache_test.wav";
+    auto tmpWav = std::filesystem::temp_directory_path() / "sos_m2b_cache_test.wav";
     {
         std::ofstream out(tmpWav, std::ios::binary);
         out.write(reinterpret_cast<const char *>(wav16.data()), std::streamsize(wav16.size()));

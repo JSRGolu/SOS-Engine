@@ -3,7 +3,7 @@
 #include <dlfcn.h>
 #include <thread>
 #include <vector>
-namespace starta {
+namespace sos {
 struct AudioDevice::Impl {
     std::atomic<bool> running{false};
     std::thread worker;
@@ -76,4 +76,4 @@ AudioDevice::AudioDevice(bool openOutput, std::uint32_t sampleRate) : mixer_(sam
 }
 
 AudioDevice::~AudioDevice() { impl_.reset(); }
-} // namespace starta
+} // namespace sos

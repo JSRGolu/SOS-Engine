@@ -2,7 +2,7 @@
 #include "core/WorldState.hpp"
 #include "physics/RigidBody.hpp"
 #include <optional>
-namespace starta {
+namespace sos {
 /// Queries resident chunks directly, so publication and eviction also update collision data.
 class CollisionWorld {
     const WorldState &world;
@@ -17,4 +17,4 @@ class CollisionWorld {
     std::optional<Contact> deepest(const RigidBody &) const;
     static std::optional<Contact> pair(const RigidBody &, const RigidBody &);
 };
-} // namespace starta
+} // namespace sos

@@ -2,7 +2,7 @@
 #import <AppKit/AppKit.h>
 #include <utility>
 
-namespace starta {
+namespace sos {
 RelativeMouse::~RelativeMouse() { capture(false); }
 
 void RelativeMouse::capture(bool active) {

@@ -2,7 +2,7 @@
 #include "core/Math.hpp"
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 namespace {
 struct Rng {
     std::uint64_t s;
@@ -212,4 +212,4 @@ AudioClipPtr SoundSynth::ambienceBed(float durationSec, float cutoffHz, float dr
     }
     return clip;
 }
-} // namespace starta
+} // namespace sos

@@ -1,5 +1,5 @@
 #include "scene/SceneManager.hpp"
-namespace starta {
+namespace sos {
 void SceneManager::add(std::string title, Factory make) {
     entries.emplace_back(std::move(title), std::move(make));
 }
@@ -17,4 +17,4 @@ Scene &SceneManager::scene() const {
         throw std::logic_error("No active scene");
     return *active;
 }
-} // namespace starta
+} // namespace sos

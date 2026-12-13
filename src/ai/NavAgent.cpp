@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 
 void NavAgent::setPath(NavPath path) {
     path_ = std::move(path);
@@ -119,4 +119,4 @@ void NavAgentBehavior::onFixedUpdate(double dt) {
     }
 }
 
-} // namespace starta
+} // namespace sos

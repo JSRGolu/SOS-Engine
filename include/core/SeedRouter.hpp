@@ -1,7 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
-namespace starta {
+namespace sos {
 using Seed = std::uint64_t;
 enum class Algorithm : unsigned { Biome, Terrain, Caves, Structures, Flora };
 struct Seeds {
@@ -33,4 +33,4 @@ class Random {
     explicit Random(Seed seed) : state(seed) {}
     double next();
 };
-} // namespace starta
+} // namespace sos

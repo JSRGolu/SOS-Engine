@@ -2,7 +2,7 @@
 #include <span>
 #include <vector>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 /// Active objects occupy a dense prefix. Releasing a slot swaps in the last live object.
 /// Inactive slots retain their vector capacity and are explicitly initialized on acquisition.
 template <class T> class ObjectPool {
@@ -47,4 +47,4 @@ template <class T> class ObjectPool {
         return {slots.data(), active};
     }
 };
-} // namespace starta
+} // namespace sos

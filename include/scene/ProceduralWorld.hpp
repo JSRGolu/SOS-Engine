@@ -1,6 +1,6 @@
 #pragma once
 #include "world/ChunkStreamer.hpp"
-namespace starta {
+namespace sos {
 /// Optional streaming service. Jobs finish before the scene's terrain store is destroyed.
 class ProceduralWorld {
     WorldState &world;
@@ -19,4 +19,4 @@ class ProceduralWorld {
     void nextEpoch() { time.next(); }
     unsigned epoch() const { return time.epoch(); }
 };
-} // namespace starta
+} // namespace sos

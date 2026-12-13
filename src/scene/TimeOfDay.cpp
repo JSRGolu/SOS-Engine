@@ -2,7 +2,7 @@
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 namespace {
 Vec3 lerp3(Vec3 a, Vec3 b, double t) {
     t = std::clamp(t, 0., 1.);
@@ -83,4 +83,4 @@ void TimeOfDayController::onUpdate(double dt) {
     }
     TimeOfDay::apply(scene().lighting, hour, azimuthTilt);
 }
-} // namespace starta
+} // namespace sos

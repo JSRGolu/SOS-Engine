@@ -4,7 +4,7 @@
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 void ModelAsset::recomputeBounds() {
     bool any = false;
     Vec3 lo{}, hi{};
@@ -235,4 +235,4 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position) con
     }
     return *scene.find(rootId);
 }
-} // namespace starta
+} // namespace sos

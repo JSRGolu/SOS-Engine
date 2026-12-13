@@ -6,7 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <new>
-namespace starta {
+namespace sos {
 namespace {
 constexpr std::size_t kMaxWavFileBytes = 256ull * 1024ull * 1024ull;
 constexpr std::size_t kMaxDecodedSamples = 64ull * 1024ull * 1024ull; // 256 MiB float32 max
@@ -208,4 +208,4 @@ LoadResult<AudioClipPtr> AudioLoader::loadWavMemory(std::span<const std::uint8_t
         return LoadResult<AudioClipPtr>::failure("AudioLoader: out of memory decoding WAV");
     }
 }
-} // namespace starta
+} // namespace sos

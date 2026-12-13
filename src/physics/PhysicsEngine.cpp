@@ -1,7 +1,7 @@
 #include "physics/PhysicsEngine.hpp"
 #include "physics/Solver.hpp"
 #include "physics/BodyPartition.hpp"
-namespace starta {
+namespace sos {
 PhysicsEngine::PhysicsEngine(WorldState &world) : collision(world) {
     connections.push_back(
         world.regenerated.observe([this](const OnSeedsRegenerated &) { slots.clear(); }));
@@ -58,4 +58,4 @@ void PhysicsEngine::fixedUpdate(double dt) {
         }
     }
 }
-} // namespace starta
+} // namespace sos

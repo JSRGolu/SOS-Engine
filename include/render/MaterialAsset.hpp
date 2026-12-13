@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
-namespace starta {
+namespace sos {
 /// Built-in seed-driven procedural surface patterns generated on CPU and cached on GPU.
 enum class ProceduralTexture { None, Stone, DirtRoad, Grass, CliffRock, Brick, Metal, Checker };
 
@@ -147,4 +147,4 @@ struct MaterialAsset {
     }
 };
 using MaterialPtr = std::shared_ptr<const MaterialAsset>;
-} // namespace starta
+} // namespace sos

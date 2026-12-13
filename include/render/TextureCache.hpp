@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <utility>
-namespace starta {
+namespace sos {
 /// Owns GPU 2D textures with mipmaps, optional anisotropic filtering and an sRGB/linear color
 /// contract. Generates deterministic tileable procedural albedo, height and tangent-space normal
 /// textures on demand and caches authored TextureImage payloads by weak ownership.
@@ -52,4 +52,4 @@ class TextureCache {
                particleSprites.size() + custom.size();
     }
 };
-} // namespace starta
+} // namespace sos

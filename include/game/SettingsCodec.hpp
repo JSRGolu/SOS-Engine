@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 
-namespace starta {
+namespace sos {
 
 /// Zero-dependency human-readable INI/key-value persistence for Graphics, Audio, and Controls.
 namespace SettingsCodec {
@@ -21,4 +21,4 @@ bool saveFile(const std::string &path, const GraphicsSettings &gfx, const Settin
               const InputMap &bindings);
 
 } // namespace SettingsCodec
-} // namespace starta
+} // namespace sos

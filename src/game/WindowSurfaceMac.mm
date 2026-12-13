@@ -1,7 +1,7 @@
 #include "game/WindowSurface.hpp"
 #import <AppKit/AppKit.h>
 #include <cmath>
-namespace starta {
+namespace sos {
 namespace {
 NSOpenGLView *glView(const sf::Window &window) {
     NSWindow *native = (NSWindow *)window.getSystemHandle();
@@ -31,4 +31,4 @@ PixelSize drawablePixels(const sf::Window &window) {
     NSRect backing = [view convertRectToBacking:[view bounds]];
     return {unsigned(std::lround(backing.size.width)), unsigned(std::lround(backing.size.height))};
 }
-} // namespace starta
+} // namespace sos

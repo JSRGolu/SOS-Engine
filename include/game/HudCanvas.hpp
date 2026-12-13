@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 enum class UiIcon : std::uint8_t {
     Check = 0,
@@ -128,4 +128,4 @@ class HudCanvas {
     }
 };
 
-} // namespace starta
+} // namespace sos

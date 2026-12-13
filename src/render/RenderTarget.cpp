@@ -1,7 +1,7 @@
 #include "render/RenderTarget.hpp"
 #include <algorithm>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 RenderTarget::RenderTarget(GlFunctions &api) : gl(api) {}
 RenderTarget::~RenderTarget() { release(); }
 int RenderTarget::maxSupportedSamples() {
@@ -162,4 +162,4 @@ std::size_t RenderTarget::bytes() const {
         total += px * (colorBpp + 4) * std::size_t(sampleCount);
     return total;
 }
-} // namespace starta
+} // namespace sos

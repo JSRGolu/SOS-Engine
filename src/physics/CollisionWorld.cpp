@@ -1,7 +1,7 @@
 #include "physics/CollisionWorld.hpp"
 #include <array>
 
-namespace starta {
+namespace sos {
 namespace {
 
 std::optional<Contact> boxContact(Vec3 delta, Vec3 ext, double radius) {
@@ -353,4 +353,4 @@ std::optional<Contact> CollisionWorld::deepest(const RigidBody &b) const {
     return best;
 }
 
-} // namespace starta
+} // namespace sos

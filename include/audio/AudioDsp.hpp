@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
-namespace starta {
+namespace sos {
 enum class AudioBus : std::uint8_t { Master = 0, Sfx = 1, Music = 2, Ambience = 3, Ui = 4 };
 inline constexpr std::size_t audioBusCount = 5;
 
@@ -291,4 +291,4 @@ class SoftLimiter {
         r = std::clamp(r, -0.999f, 0.999f);
     }
 };
-} // namespace starta
+} // namespace sos

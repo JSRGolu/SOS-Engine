@@ -5,7 +5,7 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace starta {
+namespace sos {
 struct GameInput {
     Movement movement;
     bool jump = false, interact = false, fire = false, epoch = false, cameraToggle = false,
@@ -33,4 +33,4 @@ struct GameInput {
     bool actionPressed(std::string_view name) const { return actionState(name).pressed; }
     bool actionReleased(std::string_view name) const { return actionState(name).released; }
 };
-} // namespace starta
+} // namespace sos

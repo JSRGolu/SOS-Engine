@@ -6,7 +6,7 @@
 #include <limits>
 #include <queue>
 
-namespace starta {
+namespace sos {
 
 NavGrid::NavGrid(double originX, double originZ, int width, int height, double cellSize,
                  std::uint8_t defaultCost)
@@ -326,4 +326,4 @@ NavPath NavGrid::findPath(Vec3 startPos, Vec3 goalPos, const NavQuery &q) const 
     return out;
 }
 
-} // namespace starta
+} // namespace sos

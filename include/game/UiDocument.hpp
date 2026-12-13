@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 enum class UiNodeType : std::uint8_t {
     Panel = 0,
@@ -205,7 +205,7 @@ struct UiDocumentLoadResult {
     explicit operator bool() const { return ok && document != nullptr; }
 };
 
-/// Declarative data-driven JSON UI document rendered directly through `UiContext` (pure StartaCore).
+/// Declarative data-driven JSON UI document rendered directly through `UiContext` (pure SosCore).
 /// Supports round-trip serialization, AssetPaths-sandboxed fonts/textures, C++ `UiBindings`,
 /// embedded `custom` immediate-mode slots, and atomic `reloadIfModified()`.
 class UiDocument {
@@ -255,4 +255,4 @@ class UiDocument {
     void drawNode(UiContext &ui, const UiNode &node, const UiBindings &bindings, int siblingIndex);
 };
 
-} // namespace starta
+} // namespace sos

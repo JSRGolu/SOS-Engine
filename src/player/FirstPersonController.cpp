@@ -1,5 +1,5 @@
 #include "player/FirstPersonController.hpp"
-namespace starta {
+namespace sos {
 FirstPersonController::FirstPersonController(PhysicsEngine &p, const WorldState &w)
     : physics(p), world(w), state(&PlayerState::get(MotionMode::Airborne)) {}
 void FirstPersonController::spawn() {
@@ -91,4 +91,4 @@ void FirstPersonController::fixedUpdate(double dt) {
 void FirstPersonController::afterPhysics() {
     state->afterPhysics(*this);
 }
-} // namespace starta
+} // namespace sos

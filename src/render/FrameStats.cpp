@@ -1,7 +1,7 @@
 #include "render/FrameStats.hpp"
 #include <algorithm>
 #include <vector>
-namespace starta {
+namespace sos {
 FrameStats::FrameStats(GlFunctions &api) : gl(api) {
     for (auto &set : queries)
         gl.GenQueries(GLsizei(set.size()), set.data());
@@ -67,4 +67,4 @@ double FrameStats::percentile(double q) const {
     std::nth_element(sorted.begin(), sorted.begin() + std::ptrdiff_t(k), sorted.end());
     return sorted[k];
 }
-} // namespace starta
+} // namespace sos

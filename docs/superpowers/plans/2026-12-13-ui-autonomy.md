@@ -1,14 +1,14 @@
-# Starta Engine Core — UI v2 Implementation Plan
+# SOS Engine Core — UI v2 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Upgrade `Starta-Engine-Core`'s UI system with player-facing visual/layout/widget autonomy (TrueType fonts, images, 9-slice, SDF circles/arcs/gradients/shadows, Z-layers, anchors, stacks/grids/scrollAreas, modals/popups/toasts, `interact()`, `textInput`, `dropdown`, `worldToScreen`, `showHostBar`) plus an optional data-driven JSON `UiDocument` + `UiBindings` layer, keeping 100% backward compatibility with M4 tests and `SettingsMenu`.
+**Goal:** Upgrade `SOS-Engine-Core`'s UI system with player-facing visual/layout/widget autonomy (TrueType fonts, images, 9-slice, SDF circles/arcs/gradients/shadows, Z-layers, anchors, stacks/grids/scrollAreas, modals/popups/toasts, `interact()`, `textInput`, `dropdown`, `worldToScreen`, `showHostBar`) plus an optional data-driven JSON `UiDocument` + `UiBindings` layer, keeping 100% backward compatibility with M4 tests and `SettingsMenu`.
 
-**Architecture:** Clean `StartaCore` (headless: `FontAsset`, `FontLoader`, `HudCanvas`, `UiContext`, `UiDocument`, `CameraRig::worldToScreen`) vs. `StartaEngineLib` (OpenGL/SFML: `HudOverlay`, `GameWindowInput`, `GameHost`). `UiDocument` renders directly through `UiContext` so immediate-mode and JSON layouts share one theme, focus, clip, and GPU batching pipeline.
+**Architecture:** Clean `SosCore` (headless: `FontAsset`, `FontLoader`, `HudCanvas`, `UiContext`, `UiDocument`, `CameraRig::worldToScreen`) vs. `SosEngineLib` (OpenGL/SFML: `HudOverlay`, `GameWindowInput`, `GameHost`). `UiDocument` renders directly through `UiContext` so immediate-mode and JSON layouts share one theme, focus, clip, and GPU batching pipeline.
 
 **Tech Stack:** C++20, CMake 3.24+, OpenGL 3.3 Core, SFML 2.6, privately vendored `third_party/stb/stb_truetype.h`.
 
-**Spec:** `D:\Work\Starta-Engine-Core\docs\superpowers\specs\2026-12-13-ui-autonomy-design.md`
+**Spec:** `D:\Work\SOS-Engine-Core\docs\superpowers\specs\2026-12-13-ui-autonomy-design.md`
 
 ## Global Constraints
 - `stb_truetype.h` stays privately vendored in `third_party/stb/` — never included by any public header in `include/`.
@@ -40,4 +40,4 @@
 
 ### Task 5: Comprehensive Tests, Documentation & Full Verification
 - **Files:** Modify `tests/SceneTests.cpp`, `tests/GpuLifetimeTests.cpp`, `README.md`.
-- **Verification:** Rebuild Release + `StartaGpuTests`, run all 5 headless CTest suites (`StartaDeterminism`, `StartaSimulation`, `StartaScenes`, `StartaAudio`, `StartaEngineLink`) and `StartaGpuTests.exe` (including 0 live GL objects check).
+- **Verification:** Rebuild Release + `SosGpuTests`, run all 5 headless CTest suites (`SosDeterminism`, `SosSimulation`, `SosScenes`, `SosAudio`, `SosEngineLink`) and `SosGpuTests.exe` (including 0 live GL objects check).

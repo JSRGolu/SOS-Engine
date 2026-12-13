@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-namespace starta {
+namespace sos {
 namespace {
 std::uint64_t mix64(std::uint64_t x) {
     x += 0x9e3779b97f4a7c15ull;
@@ -452,4 +452,4 @@ void TextureCache::evictProceduralExcept(std::uint64_t activeSeed) {
     evict(proceduralNormal);
     evict(proceduralHeight);
 }
-} // namespace starta
+} // namespace sos

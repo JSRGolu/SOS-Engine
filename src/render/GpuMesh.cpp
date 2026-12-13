@@ -3,7 +3,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
-namespace starta {
+namespace sos {
 namespace {
 struct FullVertexKey {
     Vertex v;
@@ -248,4 +248,4 @@ void GpuMesh::drawInstanced(GLsizei instances) const {
     else
         gl.DrawArraysInstanced(GL_TRIANGLES, 0, count, instances);
 }
-} // namespace starta
+} // namespace sos

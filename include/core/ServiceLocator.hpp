@@ -2,7 +2,7 @@
 #include <typeindex>
 #include <unordered_map>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 /// Registry scoped to one engine. Services are borrowed and can be supplied by tests.
 class ServiceLocator {
     std::unordered_map<std::type_index, void *> services;
@@ -19,4 +19,4 @@ class ServiceLocator {
         return *static_cast<T *>(it->second);
     }
 };
-} // namespace starta
+} // namespace sos

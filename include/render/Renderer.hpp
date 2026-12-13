@@ -22,7 +22,7 @@
 #include <map>
 #include <memory>
 #include <vector>
-namespace starta {
+namespace sos {
 /// High-throughput OpenGL 3.3 Core renderer with 6-plane frustum culling, automatic and explicit
 /// GPU instancing, 6-channel PBR texture mapping, 128-bone GPU skeletal skinning, alpha-cutout
 /// shadows, sorted translucent PBR glass/additive blending, GPU-instanced HDR particles, 3D ribbon
@@ -256,4 +256,4 @@ class Renderer {
     /// Approximate GPU memory owned by shadow maps, probes and planar reflection targets.
     std::size_t auxTargetBytes() const;
 };
-} // namespace starta
+} // namespace sos

@@ -7,7 +7,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-namespace starta {
+namespace sos {
 /// Unity-style animation controller for spawned ModelAssets. Evaluates hierarchical node channels
 /// with SLERP cross-fading and updates GPU skinning bone palettes every frame.
 class AnimationPlayer final : public Behavior {
@@ -52,4 +52,4 @@ class AnimationPlayer final : public Behavior {
     void onStart() override;
     void onUpdate(double dt) override;
 };
-} // namespace starta
+} // namespace sos

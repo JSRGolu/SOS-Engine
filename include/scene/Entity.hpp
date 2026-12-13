@@ -17,7 +17,7 @@
 #include <span>
 #include <string>
 #include <vector>
-namespace starta {
+namespace sos {
 /// Stable address until the end of its destruction frame. Persist IDs across frames.
 class Entity {
     friend class Scene;
@@ -91,4 +91,4 @@ class Entity {
     std::size_t behaviorCount() const { return scripts.size(); }
     RigidBody shape() const;
 };
-} // namespace starta
+} // namespace sos

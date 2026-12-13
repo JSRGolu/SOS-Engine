@@ -1,7 +1,7 @@
 #pragma once
 #include "core/Math.hpp"
 #include "render/PostSettings.hpp"
-namespace starta {
+namespace sos {
 /// Direction points from a surface toward the sun. Shadow range is the half-width in world units.
 struct SceneLighting {
     Vec3 sunDirection{-.6, .82, .35};
@@ -34,4 +34,4 @@ struct SceneLighting {
     // Milestone B/D/E: exposure, tone mapping, optional bloom, AO and color grading.
     PostSettings post;
 };
-} // namespace starta
+} // namespace sos

@@ -3,7 +3,7 @@
 #include "audio/AudioDsp.hpp"
 #include "core/Math.hpp"
 #include <cstdint>
-namespace starta {
+namespace sos {
 /// Attachable 2D or 3D positional audio emitter on any Entity.
 /// Follows the entity's WorldTransform (including parent hierarchies and animated bones)
 /// and automatically computes velocity for Doppler shift.
@@ -50,4 +50,4 @@ struct AudioSourceComponent {
     bool hasPrevPos = false;
     Vec3 prevWorldPos{};
 };
-} // namespace starta
+} // namespace sos

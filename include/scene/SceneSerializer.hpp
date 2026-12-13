@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 
-namespace starta {
+namespace sos {
 class Scene;
 
 struct SceneLoadResult {
@@ -13,7 +13,7 @@ struct SceneLoadResult {
     explicit operator bool() const { return ok; }
 };
 
-/// Zero-dependency human-readable JSON snapshot serializer for Starta Scenes (pure StartaCore).
+/// Zero-dependency human-readable JSON snapshot serializer for SOS Scenes (pure SosCore).
 /// Preserves lighting, PostSettings, CameraRig, entity hierarchies, transforms, primitive meshes,
 /// PBR/transparent materials, colliders (with layers/masks), rigid bodies, lights, probes,
 /// particle emitters, and 3D ribbon trails.
@@ -28,4 +28,4 @@ bool saveFile(const std::string &path, const Scene &scene);
 SceneLoadResult loadFile(const std::string &path, Scene &scene, bool clearExisting = true);
 
 } // namespace SceneSerializer
-} // namespace starta
+} // namespace sos

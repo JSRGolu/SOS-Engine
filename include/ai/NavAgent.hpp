@@ -5,9 +5,9 @@
 #include <span>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
-/// Pure waypoint-following & crowd-separation steering helper (headless StartaCore).
+/// Pure waypoint-following & crowd-separation steering helper (headless SosCore).
 class NavAgent {
     NavPath path_;
     std::size_t cursor_ = 0;
@@ -54,4 +54,4 @@ class NavAgentBehavior final : public Behavior {
     void onFixedUpdate(double dt) override;
 };
 
-} // namespace starta
+} // namespace sos

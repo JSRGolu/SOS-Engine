@@ -5,7 +5,7 @@
 #include <optional>
 #include <vector>
 
-namespace starta {
+namespace sos {
 class Scene;
 
 struct NavCell {
@@ -79,4 +79,4 @@ class NavGrid {
     NavPath findPath(Vec3 start, Vec3 goal, const NavQuery &query = {}) const;
 };
 
-} // namespace starta
+} // namespace sos

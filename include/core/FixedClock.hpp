@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-namespace starta {
+namespace sos {
 /// A stalled render frame may contribute at most twelve 60 Hz simulation steps.
 class FixedClock {
     double accumulated = 0;
@@ -20,4 +20,4 @@ class FixedClock {
         }
     }
 };
-} // namespace starta
+} // namespace sos

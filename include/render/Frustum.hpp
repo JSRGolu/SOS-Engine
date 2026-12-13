@@ -3,8 +3,8 @@
 #include "render/Projection.hpp"
 #include <array>
 #include <cmath>
-namespace starta {
-/// Six camera-relative frustum planes derived directly from Starta's Projection and camera basis.
+namespace sos {
+/// Six camera-relative frustum planes derived directly from SOS's Projection and camera basis.
 /// Every plane points inward: dot(normal, relPos) + d >= 0 means inside the frustum.
 struct Frustum {
     struct Plane {
@@ -65,4 +65,4 @@ struct Frustum {
         return radius * focal / std::max(depth, .05);
     }
 };
-} // namespace starta
+} // namespace sos

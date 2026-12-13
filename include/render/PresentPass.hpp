@@ -6,7 +6,7 @@
 #include "render/Projection.hpp"
 #include "render/RenderTarget.hpp"
 #include "render/ShaderProgram.hpp"
-namespace starta {
+namespace sos {
 /// Fullscreen post-processing and display presentation pass.
 /// Runs optional half-res SSAO, optional half-res bloom, exposure, tone mapping,
 /// single-point sRGB display encoding, optional FXAA, and upscaling to drawable size.
@@ -34,4 +34,4 @@ class PresentPass {
     /// GPU memory held by optional post-processing surfaces (bloom / AO / FXAA intermediate).
     std::size_t bytes() const;
 };
-} // namespace starta
+} // namespace sos

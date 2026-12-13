@@ -1,7 +1,7 @@
 #include "audio/AudioDevice.hpp"
 #include <AudioToolbox/AudioToolbox.h>
 #include <cstring>
-namespace starta {
+namespace sos {
 struct AudioDevice::Impl {
     AudioComponentInstance unit = nullptr;
     AudioMixer *mixer = nullptr;
@@ -80,4 +80,4 @@ AudioDevice::AudioDevice(bool openOutput, std::uint32_t sampleRate) : mixer_(sam
 }
 
 AudioDevice::~AudioDevice() { impl_.reset(); }
-} // namespace starta
+} // namespace sos

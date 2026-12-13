@@ -7,7 +7,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace starta::SettingsCodec {
+namespace sos::SettingsCodec {
 namespace {
 
 std::string_view trim(std::string_view s) {
@@ -204,4 +204,4 @@ bool saveFile(const std::string &path, const GraphicsSettings &gfx, const Settin
     return bool(out);
 }
 
-} // namespace starta::SettingsCodec
+} // namespace sos::SettingsCodec

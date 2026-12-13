@@ -21,7 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace starta {
+namespace sos {
 namespace {
 
 std::string fixed(double value, int digits) {
@@ -94,7 +94,7 @@ int GameHost::run(SceneManager &games, bool smoke) {
     const bool fullscreen = settings.mode == WindowMode::Fullscreen;
     sf::Window window(fullscreen ? sf::VideoMode::getDesktopMode()
                                  : sf::VideoMode(settings.width, settings.height),
-                      "Starta", fullscreen ? sf::Style::Fullscreen : sf::Style::Default,
+                      "SOS", fullscreen ? sf::Style::Fullscreen : sf::Style::Default,
                       sf::ContextSettings(24, 0, 0, 3, 3, sf::ContextSettings::Core));
     auto context = window.getSettings();
     if (!window.isOpen() || !(context.attributeFlags & sf::ContextSettings::Core) ||
@@ -164,7 +164,7 @@ int GameHost::run(SceneManager &games, bool smoke) {
         renderer->observe(s.terrain);
         for (auto &c : s.terrain.residents())
             renderer->upload(c.coord, ChunkMesher::build(c, s.terrain.router.seeds()));
-        window.setTitle("Starta  /  " + games.title());
+        window.setTitle("SOS  /  " + games.title());
     };
 
     std::string selector;
@@ -408,4 +408,4 @@ int GameHost::run(SceneManager &games, bool smoke) {
     return 0;
 }
 
-} // namespace starta
+} // namespace sos

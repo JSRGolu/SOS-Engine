@@ -5,7 +5,7 @@
 #include "render/GpuMesh.hpp"
 #include "render/ShaderProgram.hpp"
 #include <cstddef>
-namespace starta {
+namespace sos {
 /// Owns an HDR mipmapped cubemap (64x64 per face) for procedural sky environment reflections
 /// (Milestone D) and opt-in local reflection probes (Milestone E).
 class SkyProbe {
@@ -43,4 +43,4 @@ class SkyProbe {
         return std::size_t(size) * size * 6 * 11 + std::size_t(size) * size * 4;
     }
 };
-} // namespace starta
+} // namespace sos

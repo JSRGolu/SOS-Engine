@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
-namespace starta {
+namespace sos {
 /// Double-precision world translation plus 3x3 linear basis (rotation + scale columns).
 /// Handles arbitrarily nested parent-child rotations and non-uniform scales without Euler drift.
 struct WorldTransform {
@@ -67,4 +67,4 @@ struct TransformComponent {
         return {position, r * scale.x, u * scale.y, f * (-scale.z)};
     }
 };
-} // namespace starta
+} // namespace sos

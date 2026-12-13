@@ -15,7 +15,7 @@
 #include <iostream>
 #include <set>
 #include <thread>
-using namespace starta;
+using namespace sos;
 namespace {
 void require(bool value, const char *message) {
     if (!value) {

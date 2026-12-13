@@ -1,7 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 struct PixelSize {
     unsigned x = 0, y = 0;
     bool empty() const { return !x || !y; }
@@ -42,4 +42,4 @@ struct FrameSize {
     double ndcX(double windowX) const { return 2 * windowX / std::max(1u, window.x) - 1; }
     double ndcY(double windowY) const { return 1 - 2 * windowY / std::max(1u, window.y); }
 };
-} // namespace starta
+} // namespace sos

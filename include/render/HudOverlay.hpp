@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 /// Native-resolution OpenGL 3.3 Core 2D UI & HUD renderer supporting full-ASCII bitmap font,
 /// TrueType FontAsset atlases, textured images/9-slice, analytical SDF rounded rects/circles/
@@ -107,4 +107,4 @@ class HudOverlay {
               const char *biome, const SeedEditor &);
 };
 
-} // namespace starta
+} // namespace sos

@@ -1,6 +1,6 @@
 #include "scene/ProceduralWorld.hpp"
 #include "pcg/Compositor.hpp"
-namespace starta {
+namespace sos {
 ProceduralWorld::ProceduralWorld(WorldState &w, Seeds seeds, int radius, int budget)
     : world(w), stream(w, time, radius, budget) {
     w.regenerate(seeds);
@@ -20,4 +20,4 @@ const Mesh &ProceduralWorld::mesh(const ChunkData &c) const {
         return i->second;
     return queryMeshes.emplace(c.coord, ChunkMesher::build(c, world.router.seeds())).first->second;
 }
-} // namespace starta
+} // namespace sos

@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 struct UiRect {
     float x = 0, y = 0, w = 0, h = 0;
@@ -112,7 +112,7 @@ struct UiTheme {
     static UiTheme highContrast();
 };
 
-/// Lightweight immediate-mode UI context built on HudCanvas (pure StartaCore, headless-testable).
+/// Lightweight immediate-mode UI context built on HudCanvas (pure SosCore, headless-testable).
 class UiContext {
     using UiId = std::uint64_t;
 
@@ -354,4 +354,4 @@ class UiToastQueue {
     void clear() { toasts_.clear(); }
 };
 
-} // namespace starta
+} // namespace sos

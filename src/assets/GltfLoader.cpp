@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::size_t kMaxGltfFileBytes = 256ull * 1024ull * 1024ull;
@@ -512,7 +512,7 @@ struct GltfDoc {
 
         const Json &img = images->asArr()[src];
         TextureImagePtr result;
-        // All Starta textures use OpenGL bottom-up row order (flipY = true) and glTF UVs flip v=1-v.
+        // All SOS textures use OpenGL bottom-up row order (flipY = true) and glTF UVs flip v=1-v.
         if (const Json *bvIdxJ = img.get("bufferView")) {
             const Json *bvs = root.get("bufferViews");
             int bvIdx = bvIdxJ->asInt(-1);
@@ -1164,4 +1164,4 @@ LoadResult<ModelAssetPtr> ModelLoader::loadGltf(const std::filesystem::path &pat
         return LoadResult<ModelAssetPtr>::failure("GltfLoader: out of memory");
     }
 }
-} // namespace starta
+} // namespace sos

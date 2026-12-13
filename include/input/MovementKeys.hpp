@@ -3,7 +3,7 @@
 #include <SFML/Window/Keyboard.hpp>
 #include <bitset>
 
-namespace starta {
+namespace sos {
 /// Window-local physical keys stay held until a release, focus loss or capture change.
 class MovementKeys {
     using Scan = sf::Keyboard::Scan;

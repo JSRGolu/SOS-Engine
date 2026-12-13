@@ -1,6 +1,6 @@
 #include "mesh/PrimitiveFactory.hpp"
 #include "mesh/ChunkMesher.hpp"
-namespace starta {
+namespace sos {
 MeshAsset PrimitiveFactory::createCube() {
     static const auto mesh = [] {
         Mesh m;
@@ -51,4 +51,4 @@ MeshAsset PrimitiveFactory::createCylinder() {
 MeshAsset PrimitiveFactory::fromChunk(const ChunkData &c, const Seeds &seeds) {
     return std::make_shared<Mesh>(ChunkMesher::build(c, seeds));
 }
-} // namespace starta
+} // namespace sos

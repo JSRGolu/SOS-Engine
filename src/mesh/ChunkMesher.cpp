@@ -1,5 +1,5 @@
 #include "mesh/ChunkMesher.hpp"
-namespace starta {
+namespace sos {
 void ChunkMesher::box(Mesh &m, Box b, Vec3 color) {
     Vec3 p[8];
     for (int i = 0; i < 8; ++i) {
@@ -69,4 +69,4 @@ Mesh ChunkMesher::sphere() {
     }
     return m;
 }
-} // namespace starta
+} // namespace sos

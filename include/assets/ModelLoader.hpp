@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <span>
 #include <string_view>
-namespace starta {
+namespace sos {
 /// Imports 3D models, PBR materials, node hierarchies, skeletons and animations from
 /// Wavefront (.obj + .mtl) and glTF 2.0 (.glb / .gltf) files or in-memory buffers.
 class ModelLoader {
@@ -20,4 +20,4 @@ class ModelLoader {
     static LoadResult<ModelAssetPtr> loadGlbMemory(std::span<const std::uint8_t> bytes,
                                                    const std::filesystem::path &baseDir = {});
 };
-} // namespace starta
+} // namespace sos

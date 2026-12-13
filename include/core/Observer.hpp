@@ -4,7 +4,7 @@
 #include <memory>
 #include <vector>
 #include <utility>
-namespace starta {
+namespace sos {
 /// Move-only subscription disconnects safely even when the subject has already gone away.
 class Subscription {
     std::function<void()> disconnect;
@@ -63,4 +63,4 @@ template <class Event> class Signal {
         }
     }
 };
-} // namespace starta
+} // namespace sos

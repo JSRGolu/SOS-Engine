@@ -1,6 +1,6 @@
 #pragma once
 #include "core/SeedRouter.hpp"
-namespace starta {
+namespace sos {
 struct Movement {
     double forward = 0, right = 0, vertical = 0;
     bool sprint = false;
@@ -47,4 +47,4 @@ using RegenerateSeedsCommand = ActionCommand<&CommandReceiver::regenerateSeeds>;
 using CycleEpochCommand = ActionCommand<&CommandReceiver::cycleEpoch>;
 using SpawnBodyCommand = ActionCommand<&CommandReceiver::spawnBody>;
 using ToggleWireCommand = ActionCommand<&CommandReceiver::toggleWire>;
-} // namespace starta
+} // namespace sos

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 namespace {
 
 double &axisComp(Vec3 &v, int a) { return a == 0 ? v.x : (a == 1 ? v.y : v.z); }
@@ -530,4 +530,4 @@ std::vector<Entity *> PhysicsEngine::overlapBox(const Scene &s, Vec3 center, Vec
     return hits;
 }
 
-} // namespace starta
+} // namespace sos

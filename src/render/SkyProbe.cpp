@@ -2,7 +2,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 namespace {
 struct CubeBasis {
     Vec3 forward, right;
@@ -149,4 +149,4 @@ void SkyProbe::bind(GLenum textureUnit) const {
     gl.ActiveTexture(textureUnit);
     glBindTexture(TextureCubeMap, cubemap);
 }
-} // namespace starta
+} // namespace sos

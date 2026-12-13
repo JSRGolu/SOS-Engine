@@ -1,5 +1,5 @@
 #include "input/RelativeMouse.hpp"
-namespace starta {
+namespace sos {
 RelativeMouse::~RelativeMouse() = default;
 
 void RelativeMouse::capture(bool active) {

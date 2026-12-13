@@ -4,7 +4,7 @@
 #include "pcg/TemporalEngine.hpp"
 #include <future>
 #include <optional>
-namespace starta {
+namespace sos {
 /// Plans on focus/configuration changes. Workers own snapshots; publication happens on update().
 class ChunkStreamer {
     struct Product {
@@ -41,4 +41,4 @@ class ChunkStreamer {
         return radius;
     }
 };
-} // namespace starta
+} // namespace sos

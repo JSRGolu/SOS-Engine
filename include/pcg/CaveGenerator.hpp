@@ -1,6 +1,6 @@
 #pragma once
 #include "pcg/StructureGenerator.hpp"
-namespace starta {
+namespace sos {
 /// Carves continuous tunnels and reserves solid support beneath roads and masonry.
 class CaveGenerator {
   public:
@@ -8,4 +8,4 @@ class CaveGenerator {
     static Vec3 tunnelProfile(Seed seed, double x, double z);
     static void carve(Chunk &, const Seeds &, const StructureGenerator &);
 };
-} // namespace starta
+} // namespace sos

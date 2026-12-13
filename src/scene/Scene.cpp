@@ -1,7 +1,7 @@
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 Scene::~Scene() {
     objects.clear();
     deferredRelease.clear();
@@ -275,4 +275,4 @@ void Scene::tick(double dt, const GameInput &frame) {
     }
     compactDead();
 }
-} // namespace starta
+} // namespace sos

@@ -1,7 +1,7 @@
 #include "render/PresentPass.hpp"
 #include <algorithm>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 namespace {
 constexpr auto quadVS = R"(#version 330 core
 layout(location=0) in vec3 position;
@@ -384,4 +384,4 @@ std::size_t PresentPass::bytes() const {
     };
     return sizeOf(ldrSurface) + sizeOf(bloomA) + sizeOf(bloomB) + sizeOf(aoA) + sizeOf(aoB);
 }
-} // namespace starta
+} // namespace sos

@@ -2,7 +2,7 @@
 #include "render/GlFunctions.hpp"
 #include <array>
 #include <cstddef>
-namespace starta {
+namespace sos {
 enum class GpuPass { Shadow, Scene, Present, Hud, Count };
 /// CPU frame-time percentiles plus per-pass GPU times from double-buffered timer queries.
 /// Results are read a few frames late and only when available, so measuring never stalls.
@@ -44,4 +44,4 @@ class FrameStats {
     double gpuMs(GpuPass p) const { return gpu[std::size_t(p)]; }
     std::size_t sampleCount() const { return samples; }
 };
-} // namespace starta
+} // namespace sos

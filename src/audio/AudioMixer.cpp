@@ -7,7 +7,7 @@
 #include <xmmintrin.h>
 #include <pmmintrin.h>
 #endif
-namespace starta {
+namespace sos {
 namespace {
 constexpr double speedOfSound = 343.0;
 
@@ -624,4 +624,4 @@ AudioTelemetry AudioMixer::telemetry() const {
             statPeak_.load(std::memory_order_relaxed),
             statDspUs_.load(std::memory_order_relaxed)};
 }
-} // namespace starta
+} // namespace sos

@@ -1,5 +1,5 @@
 #include "input/InputHandler.hpp"
-namespace starta {
+namespace sos {
 void InputHandler::capture(bool value) {
     if (grabbed == value) return;
     keys.clear();
@@ -80,4 +80,4 @@ bool InputHandler::poll(CommandReceiver &receiver, SeedEditor &editor, const See
     MoveCommand(m).execute(receiver);
     return true;
 }
-} // namespace starta
+} // namespace sos

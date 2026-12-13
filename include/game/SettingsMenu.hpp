@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace starta {
+namespace sos {
 
 struct SettingsAudioState {
     std::array<float, audioBusCount> volumes{1.f, 1.f, 1.f, 1.f, 1.f};
@@ -30,7 +30,7 @@ struct SettingsActions {
     bool controlsChanged = false;
 };
 
-/// Built-in 4-tab live in-game Settings & Pause overlay (pure StartaCore, headless-testable).
+/// Built-in 4-tab live in-game Settings & Pause overlay (pure SosCore, headless-testable).
 class SettingsMenu {
   public:
     bool open = false;
@@ -52,4 +52,4 @@ class SettingsMenu {
                          std::string_view gamepadName);
 };
 
-} // namespace starta
+} // namespace sos

@@ -3,7 +3,7 @@
 #include "input/RelativeMouse.hpp"
 #include "render/SeedEditor.hpp"
 #include <SFML/Window.hpp>
-namespace starta {
+namespace sos {
 /// Platform adapter. All keyboard polling, focus and OS pointer capture live here.
 class InputHandler {
     sf::Window &window;
@@ -19,4 +19,4 @@ class InputHandler {
     }
     bool poll(CommandReceiver &, SeedEditor &, const Seeds &);
 };
-} // namespace starta
+} // namespace sos

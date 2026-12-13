@@ -2,7 +2,7 @@
 #include <array>
 #include <cctype>
 
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::array<std::pair<KeyCode, std::string_view>, 74> kKeyNames{{
@@ -223,4 +223,4 @@ std::string InputMap::findConflict(InputBinding binding, std::string_view ignore
     return {};
 }
 
-} // namespace starta
+} // namespace sos

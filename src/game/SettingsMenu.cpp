@@ -3,7 +3,7 @@
 #include <array>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::array<std::string_view, 4> kTabLabels{"Graphics", "Post", "Audio", "Controls"};
@@ -64,8 +64,8 @@ SettingsActions SettingsMenu::draw(UiContext &ui, GraphicsSettings &gfx,
     ui.setKeyboardCaptured(true);
 
     int clampedTab = std::clamp(activeTab, 0, 3);
-    if (ui.beginPanel("starta_settings_menu", px, py, panelW, panelH,
-                      "Starta Settings  (Live Preview)", 56.f, &tabScroll[size_t(clampedTab)])) {
+    if (ui.beginPanel("sos_settings_menu", px, py, panelW, panelH,
+                      "SOS Settings  (Live Preview)", 56.f, &tabScroll[size_t(clampedTab)])) {
         ui.tabs("settings_tabs", activeTab, kTabLabels);
         ui.spacing(4.f);
 
@@ -239,4 +239,4 @@ SettingsActions SettingsMenu::draw(UiContext &ui, GraphicsSettings &gfx,
     return act;
 }
 
-} // namespace starta
+} // namespace sos

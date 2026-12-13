@@ -10,7 +10,7 @@
 #include <sstream>
 #include <variant>
 
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::size_t kMaxUiJsonBytes = 8ull * 1024ull * 1024ull;
@@ -1186,4 +1186,4 @@ void UiDocument::drawNode(UiContext &ui, const UiNode &node, const UiBindings &b
         ui.popTheme();
 }
 
-} // namespace starta
+} // namespace sos

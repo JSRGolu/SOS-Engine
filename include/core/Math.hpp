@@ -4,7 +4,7 @@
 #include <cmath>
 #include <numbers>
 
-namespace starta {
+namespace sos {
 struct Vec3 {
     double x{}, y{}, z{};
     Vec3 operator+(Vec3 b) const { return {x + b.x, y + b.y, z + b.z}; }
@@ -153,4 +153,4 @@ struct Mat4 {
             dst[i] = float(m[i]);
     }
 };
-} // namespace starta
+} // namespace sos

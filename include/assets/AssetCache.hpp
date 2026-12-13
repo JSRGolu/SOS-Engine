@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-namespace starta {
+namespace sos {
 /// Non-owning weak cache for imported textures and 3D models keyed by canonical path.
 /// Repeated loads of the same file return the same shared_ptr (enabling automatic GPU instancing).
 class AssetCache {
@@ -96,4 +96,4 @@ class AssetCache {
     std::unordered_map<std::string, std::weak_ptr<const AudioClip>> sounds_;
     std::unordered_map<std::string, std::weak_ptr<const FontAsset>> fonts_;
 };
-} // namespace starta
+} // namespace sos

@@ -1,6 +1,6 @@
 #pragma once
 #include "core/WorldState.hpp"
-namespace starta {
+namespace sos {
 struct Vertex {
     float x, y, z, nx, ny, nz, r, g, b;
     bool operator==(const Vertex &) const = default;
@@ -13,4 +13,4 @@ class MarchingCubes {
     static void extractInto(Mesh &, const Chunk &, const Seeds &);
     static Mesh extract(const Chunk &, const Seeds &);
 };
-} // namespace starta
+} // namespace sos

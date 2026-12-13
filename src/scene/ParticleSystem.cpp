@@ -1,7 +1,7 @@
 #include "scene/ParticleEmitterComponent.hpp"
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 namespace {
 std::uint64_t nextU64(std::uint64_t &s) {
     s ^= s << 13;
@@ -299,4 +299,4 @@ ParticleEmitterComponent ParticleEmitterComponent::magicAura(Vec3 color) {
     e.emissionEnd = 0.5f;
     return e;
 }
-} // namespace starta
+} // namespace sos

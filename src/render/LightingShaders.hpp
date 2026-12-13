@@ -1,5 +1,5 @@
 #pragma once
-namespace starta::shaders {
+namespace sos::shaders {
 
 inline constexpr auto vertex = R"(#version 330 core
 layout(location=0) in vec3 position;
@@ -825,4 +825,4 @@ void main() {
     pixel = vec4(linearOut != 0 ? vColor : toDisplay(vColor), a);
 })";
 
-} // namespace starta::shaders
+} // namespace sos::shaders

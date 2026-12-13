@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/MeshComponent.hpp"
-namespace starta {
+namespace sos {
 /// Primitives extend one unit from their origin. Plane lies in XZ.
 class PrimitiveFactory {
   public:
@@ -10,4 +10,4 @@ class PrimitiveFactory {
     static MeshAsset createCylinder();
     static MeshAsset fromChunk(const ChunkData &, const Seeds &);
 };
-} // namespace starta
+} // namespace sos

@@ -4,7 +4,7 @@
 #include "pcg/TerrainGenerator.hpp"
 #include "mesh/MarchingCubes.hpp"
 #include "pcg/StructureGenerator.hpp"
-namespace starta {
+namespace sos {
 void triangle(Mesh &mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 color, Vec3 outward) {
     Vec3 n = cross(b - a, c - a);
     if (dot(n, n) < 1e-18) {
@@ -164,4 +164,4 @@ void MarchingCubes::extractInto(Mesh &mesh, const Chunk &c, const Seeds &seeds) 
         }
     }
 }
-} // namespace starta
+} // namespace sos

@@ -1,5 +1,5 @@
 #include "pcg/BiomeType.hpp"
-namespace starta {
+namespace sos {
 const std::array<BiomeType, 4> &biomeTypes() {
     static constexpr std::array<BiomeType, 4> types{
         {{"GRASSLAND", 5, 7, 0, 0, 0, {.32, .48, .25}, 0, .85, 1},
@@ -16,4 +16,4 @@ Vec3 BiomeType::surface(double snow) const {
     double t = snow * snowCover;
     return color * (1 - t) + Vec3{.92, .95, .94} * t;
 }
-} // namespace starta
+} // namespace sos

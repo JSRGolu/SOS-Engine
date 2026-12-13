@@ -2,7 +2,7 @@
 #include "physics/Ray.hpp"
 #include "render/Camera.hpp"
 #include <optional>
-namespace starta {
+namespace sos {
 /// The single perspective definition shared by the scene shaders, the sky and picking.
 /// Normalized device coordinates run from -1 to 1, with +Y up. Aspect is width over height.
 struct Projection {
@@ -37,4 +37,4 @@ struct Projection {
         return Projected{dot(p, r) * focal / aspect / depth, dot(p, u) * focal / depth, depth};
     }
 };
-} // namespace starta
+} // namespace sos

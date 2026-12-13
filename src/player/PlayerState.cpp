@@ -1,5 +1,5 @@
 #include "player/FirstPersonController.hpp"
-namespace starta {
+namespace sos {
 namespace {
 class GroundedState final : public PlayerState {
   public:
@@ -67,4 +67,4 @@ void PlayerState::toggleFly(FirstPersonController &p) const {
     p.consumeJump();
     p.transition(MotionMode::Fly);
 }
-} // namespace starta
+} // namespace sos

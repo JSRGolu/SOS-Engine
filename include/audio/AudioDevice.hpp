@@ -2,7 +2,7 @@
 #include "audio/AudioMixer.hpp"
 #include <cstdint>
 #include <memory>
-namespace starta {
+namespace sos {
 /// Thin native OS PCM output wrapper owning one AudioMixer.
 /// Pulls 48 kHz stereo float32 buffers directly from AudioMixer::renderFrames() on the OS
 /// real-time audio thread (macOS CoreAudio AudioUnit, Windows WASAPI, Linux ALSA/null fallback).
@@ -24,4 +24,4 @@ class AudioDevice {
     bool isOutputOpen() const { return outputOpen_; }
     std::uint32_t sampleRate() const { return mixer_.sampleRate(); }
 };
-} // namespace starta
+} // namespace sos

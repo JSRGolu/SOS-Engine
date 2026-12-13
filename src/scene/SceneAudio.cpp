@@ -2,7 +2,7 @@
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <unordered_set>
-namespace starta {
+namespace sos {
 void SceneAudio::attach(AudioMixer *mixer) {
     mixer_ = mixer;
     if (!mixer_)
@@ -250,4 +250,4 @@ void SceneAudio::sync(Scene &scene, double dt) {
         }
     }
 }
-} // namespace starta
+} // namespace sos

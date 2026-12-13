@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace starta {
+namespace sos {
 class Scene;
 class PhysicsEngine {
     ObjectPool<RigidBody> slots{129};
@@ -38,4 +38,4 @@ class PhysicsEngine {
                                      std::uint32_t layerMask = 0xFFFFFFFFu) const;
     void fixedUpdate(double dt);
 };
-} // namespace starta
+} // namespace sos

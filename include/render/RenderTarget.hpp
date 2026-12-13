@@ -1,7 +1,7 @@
 #pragma once
 #include "render/FrameSize.hpp"
 #include "render/GlFunctions.hpp"
-namespace starta {
+namespace sos {
 /// An off-screen color + depth framebuffer owned by the current graphics context.
 /// Supports linear HDR (RGBA16F) and hardware MSAA (resolved into single-sample textures).
 class RenderTarget {
@@ -40,4 +40,4 @@ class RenderTarget {
     /// Approximate GPU memory across single-sample and multisampled attachments.
     std::size_t bytes() const;
 };
-} // namespace starta
+} // namespace sos

@@ -1,6 +1,6 @@
 #pragma once
 #include "core/WorldState.hpp"
-namespace starta {
+namespace sos {
 /// Continuous arterial road with chunk-local BSP masonry and reserved occupancy.
 class StructureGenerator {
     Seed road;
@@ -11,4 +11,4 @@ class StructureGenerator {
     double roadDistance(double x, double z) const;
     void generate(Chunk &) const;
 };
-} // namespace starta
+} // namespace sos

@@ -2,7 +2,7 @@
 #include "render/GlFunctions.hpp"
 #include <array>
 #include <cstddef>
-namespace starta {
+namespace sos {
 /// Depth-only sun shadow target supporting configurable resolution and 1 or 2 stabilized cascades.
 class ShadowMap {
     GlFunctions &gl;
@@ -26,4 +26,4 @@ class ShadowMap {
     int cascadeCount() const { return cascades; }
     std::size_t bytes() const { return std::size_t(res) * res * 4 * std::size_t(cascades); }
 };
-} // namespace starta
+} // namespace sos

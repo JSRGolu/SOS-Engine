@@ -13,7 +13,7 @@
 #include "audio/AudioDevice.hpp"
 #include <atomic>
 #include <thread>
-namespace starta {
+namespace sos {
 namespace {
 // Local KSDATAFORMAT_SUBTYPE_IEEE_FLOAT avoids requiring ksguid.lib linkage across MSVC/MinGW.
 constexpr GUID kSubTypeIeeeFloat = {
@@ -155,4 +155,4 @@ AudioDevice::AudioDevice(bool openOutput, std::uint32_t sampleRate) : mixer_(sam
 }
 
 AudioDevice::~AudioDevice() { impl_.reset(); }
-} // namespace starta
+} // namespace sos

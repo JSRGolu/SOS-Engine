@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 
 void CameraRig::follow(Vec3 target, double dt) { follow(target, dt, nullptr, nullptr); }
 
@@ -95,4 +95,4 @@ CameraRig::ScreenPoint CameraRig::worldToScreen(Vec3 worldPos, const FrameSize &
     return out;
 }
 
-} // namespace starta
+} // namespace sos

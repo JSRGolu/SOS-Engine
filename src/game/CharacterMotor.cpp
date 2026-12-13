@@ -1,5 +1,5 @@
 #include "game/CharacterMotor.hpp"
-namespace starta {
+namespace sos {
 void CharacterMotor::step(Entity &e, Movement input, double yaw, double dt) {
     auto &b = e.body.value();
     Vec3 f{std::sin(yaw), 0, -std::cos(yaw)}, r{std::cos(yaw), 0, std::sin(yaw)};
@@ -14,4 +14,4 @@ void CharacterMotor::step(Entity &e, Movement input, double yaw, double dt) {
     }
     jumpBuffer = std::max(0., jumpBuffer - dt);
 }
-} // namespace starta
+} // namespace sos

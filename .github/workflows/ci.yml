@@ -1,4 +1,4 @@
-name: Starta Engine CI (macOS / Windows / Linux)
+name: SOS Engine CI (macOS / Windows / Linux)
 
 on:
   push:
@@ -18,15 +18,15 @@ jobs:
           - name: macOS Apple Silicon (Release)
             os: macos-15
             config: Release
-            extra_targets: "StartaGpuTests StartaMouseTests StartaWindowKeysTests"
+            extra_targets: "SosGpuTests SosMouseTests SosWindowKeysTests"
           - name: Windows x64 MSVC (Release)
             os: windows-2022
             config: Release
-            extra_targets: "StartaGpuTests"
+            extra_targets: "SosGpuTests"
           - name: Linux x64 GCC (Release)
             os: ubuntu-24.04
             config: Release
-            extra_targets: "StartaGpuTests"
+            extra_targets: "SosGpuTests"
 
     steps:
       - name: Checkout
@@ -44,8 +44,8 @@ jobs:
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
-            -DSTARTA_BUILD_TESTS=ON \
-            -DSTARTA_ENABLE_WARNINGS=ON
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_ENABLE_WARNINGS=ON
 
       - name: Build (Core, EngineLib & Tests)
         shell: bash
@@ -69,10 +69,10 @@ jobs:
         run: |
           cmake -S . -B build-asan \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DSTARTA_BUILD_TESTS=ON \
-            -DSTARTA_ENABLE_WARNINGS=ON \
-            -DSTARTA_ENABLE_ASAN=ON \
-            -DSTARTA_ENABLE_UBSAN=ON
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_ENABLE_WARNINGS=ON \
+            -DSOS_ENABLE_ASAN=ON \
+            -DSOS_ENABLE_UBSAN=ON
           cmake --build build-asan --parallel
           ctest --test-dir build-asan --output-on-failure
 
@@ -81,8 +81,8 @@ jobs:
         run: |
           cmake -S . -B build-tsan \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DSTARTA_BUILD_TESTS=ON \
-            -DSTARTA_ENABLE_WARNINGS=ON \
-            -DSTARTA_ENABLE_TSAN=ON
-          cmake --build build-tsan --target StartaAudioTests StartaSimulationTests StartaEngineLinkTests --parallel
-          ctest --test-dir build-tsan -R "StartaAudio|StartaSimulation|StartaEngineLink" --output-on-failure
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_ENABLE_WARNINGS=ON \
+            -DSOS_ENABLE_TSAN=ON
+          cmake --build build-tsan --target SosAudioTests SosSimulationTests SosEngineLinkTests --parallel
+          ctest --test-dir build-tsan -R "SosAudio|SosSimulation|SosEngineLink" --output-on-failure

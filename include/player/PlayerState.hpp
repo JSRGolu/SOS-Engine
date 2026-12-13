@@ -1,5 +1,5 @@
 #pragma once
-namespace starta {
+namespace sos {
 class FirstPersonController;
 enum class MotionMode { Grounded, Airborne, Fly };
 /// States are immutable; per-player input and jump buffering belong to the controller component.
@@ -14,4 +14,4 @@ class PlayerState {
     virtual void toggleFly(FirstPersonController &) const;
     static const PlayerState &get(MotionMode);
 };
-} // namespace starta
+} // namespace sos

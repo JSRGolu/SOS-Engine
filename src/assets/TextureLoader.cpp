@@ -17,7 +17,7 @@
 #include <fstream>
 #include <memory>
 #include <new>
-namespace starta {
+namespace sos {
 namespace {
 constexpr std::size_t kMaxImageFileBytes = 128ull * 1024ull * 1024ull;
 constexpr std::uint64_t kMaxImagePixels = 64ull * 1024ull * 1024ull; // 256 MiB RGBA max
@@ -122,4 +122,4 @@ TextureImagePtr TextureLoader::swizzleGltfMetallicRoughness(const TextureImagePt
     }
     return out;
 }
-} // namespace starta
+} // namespace sos

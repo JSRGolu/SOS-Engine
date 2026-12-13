@@ -9,7 +9,7 @@
 #include <fstream>
 #include <new>
 
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr std::size_t kMaxFontFileBytes = 32ull * 1024ull * 1024ull;
@@ -187,4 +187,4 @@ LoadResult<FontAssetPtr> FontLoader::load(const std::filesystem::path &path, flo
     }
 }
 
-} // namespace starta
+} // namespace sos

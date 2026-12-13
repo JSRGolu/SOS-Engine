@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
-namespace starta {
+namespace sos {
 /// Resolves asset roots cleanly across macOS .app bundles, standalone executables and dev builds.
 class AssetPaths {
   public:
@@ -141,4 +141,4 @@ class AssetPaths {
         return canonCandidate;
     }
 };
-} // namespace starta
+} // namespace sos

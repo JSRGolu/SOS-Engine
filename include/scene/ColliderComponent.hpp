@@ -2,7 +2,7 @@
 #include "physics/RigidBody.hpp"
 #include <cstdint>
 
-namespace starta {
+namespace sos {
 
 /// Common collision layer bitmask presets (games may define additional bits 1u << 7..31).
 namespace PhysicsLayer {
@@ -31,4 +31,4 @@ struct ColliderComponent {
     }
 };
 
-} // namespace starta
+} // namespace sos

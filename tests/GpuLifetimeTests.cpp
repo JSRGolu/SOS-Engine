@@ -21,7 +21,7 @@
 #include <iostream>
 #include <set>
 
-using namespace starta;
+using namespace sos;
 namespace {
 /// Record the actual driver names allocated by the engine while forwarding every call.
 GlFunctions *driver;
@@ -1576,7 +1576,7 @@ void verifyDeleted(const char *query, const std::set<GLuint> &ids) {
 } // namespace
 int main() {
     try {
-        sf::Window window(sf::VideoMode(320, 240), "Starta GPU lifetime check", sf::Style::Default,
+        sf::Window window(sf::VideoMode(320, 240), "SOS GPU lifetime check", sf::Style::Default,
                           sf::ContextSettings(24, 0, 0, 3, 3, sf::ContextSettings::Core));
         GlFunctions original;
         driver = &original;

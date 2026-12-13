@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-namespace starta {
+namespace sos {
 class Entity;
 class Scene;
 
@@ -70,4 +70,4 @@ struct ModelAsset {
     Entity &spawnInto(Scene &scene, std::string name, Vec3 position = {}) const;
 };
 using ModelAssetPtr = std::shared_ptr<const ModelAsset>;
-} // namespace starta
+} // namespace sos

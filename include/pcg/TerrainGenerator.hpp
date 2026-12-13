@@ -1,6 +1,6 @@
 #pragma once
 #include "pcg/BiomeGenerator.hpp"
-namespace starta {
+namespace sos {
 /// Builds the biome-weighted global height lattice, including an erosion halo.
 class TerrainGenerator {
     Seed seed;
@@ -12,4 +12,4 @@ class TerrainGenerator {
     double heightAt(double worldX, double worldZ) const;
     void generate(Chunk &) const;
 };
-} // namespace starta
+} // namespace sos

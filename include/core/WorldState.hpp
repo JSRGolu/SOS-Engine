@@ -6,7 +6,7 @@
 #include <vector>
 #include "core/ObjectPool.hpp"
 #include "core/Observer.hpp"
-namespace starta {
+namespace sos {
 constexpr int Cells = 16, Step = 2, Side = Cells * Step, Bottom = -24, Levels = 44,
               Width = Cells + 1;
 struct Coord {
@@ -87,4 +87,4 @@ class WorldState {
     void evict(Coord);
     void regenerate(Seeds);
 };
-} // namespace starta
+} // namespace sos

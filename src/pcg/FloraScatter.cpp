@@ -1,6 +1,6 @@
 #include "pcg/BiomeType.hpp"
 #include "pcg/FloraScatter.hpp"
-namespace starta {
+namespace sos {
 void FloraScatter::scatter(Chunk &c, const Seeds &s) {
     Random rng(SeedRouter::derive(s, Algorithm::Flora, 0, c.coord.x, c.coord.z, c.epoch == 2));
     auto base = origin(c.coord);
@@ -42,4 +42,4 @@ void FloraScatter::scatter(Chunk &c, const Seeds &s) {
         }
     }
 }
-} // namespace starta
+} // namespace sos

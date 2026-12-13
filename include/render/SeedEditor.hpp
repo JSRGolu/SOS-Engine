@@ -2,7 +2,7 @@
 #include "core/SeedRouter.hpp"
 #include <SFML/Window/Event.hpp>
 #include <string>
-namespace starta {
+namespace sos {
 /// Keyboard editor for the six independent hexadecimal seed values.
 class SeedEditor {
     bool visible = false;
@@ -22,4 +22,4 @@ class SeedEditor {
     void toggle();
     bool edit(const sf::Event &, Seeds &); // True when a new value was committed.
 };
-} // namespace starta
+} // namespace sos

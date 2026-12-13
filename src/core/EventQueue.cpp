@@ -1,7 +1,7 @@
 #include "core/EventQueue.hpp"
 #include <algorithm>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 void EventQueue::post(std::function<void()> fn) {
     std::lock_guard lock(mutex);
     if (pending.size() == Capacity) throw std::length_error("Event queue full");
@@ -35,4 +35,4 @@ std::size_t EventQueue::dispatch(std::size_t budget) {
     }
     return done;
 }
-} // namespace starta
+} // namespace sos

@@ -2,7 +2,7 @@
 #include "scene/MeshComponent.hpp"
 #include "scene/TransformComponent.hpp"
 #include <vector>
-namespace starta {
+namespace sos {
 /// One static or semi-static instance inside an InstancedMeshComponent.
 struct MeshInstance {
     Vec3 position{}, rotation{}, scale{1, 1, 1};
@@ -35,4 +35,4 @@ struct InstancedMeshComponent {
         dirty = true;
     }
 };
-} // namespace starta
+} // namespace sos

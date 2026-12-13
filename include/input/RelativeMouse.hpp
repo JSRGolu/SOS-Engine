@@ -1,7 +1,7 @@
 #pragma once
 #include <SFML/Window.hpp>
 
-namespace starta {
+namespace sos {
 /// A captured window consumes mouse displacement once; an idle frame returns zero.
 class RelativeMouse {
 public:

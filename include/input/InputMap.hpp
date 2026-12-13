@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace starta {
+namespace sos {
 
 struct ActionBindings {
     InputBinding primary;
@@ -20,7 +20,7 @@ struct ActionBindings {
     }
 };
 
-/// Rebindable action-to-input mapping plus control preferences (pure StartaCore).
+/// Rebindable action-to-input mapping plus control preferences (pure SosCore).
 class InputMap {
     std::vector<std::string> order;
     std::unordered_map<std::string, ActionBindings> map;
@@ -42,4 +42,4 @@ class InputMap {
     void resetDefaults() { *this = defaults(); }
 };
 
-} // namespace starta
+} // namespace sos

@@ -1,6 +1,6 @@
 #include "render/ShaderProgram.hpp"
 #include <array>
-namespace starta {
+namespace sos {
 namespace {
 class Shader {
     GlFunctions &gl;
@@ -70,4 +70,4 @@ void ShaderProgram::uniform(const char *key, float x, float y) const {
 void ShaderProgram::uniform(const char *key, float x, float y, float z, float w) const {
     gl.Uniform4f(location(key), x, y, z, w);
 }
-} // namespace starta
+} // namespace sos

@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <tuple>
-namespace starta {
+namespace sos {
 namespace {
 constexpr double texturePeriod = 64.0;
 constexpr std::size_t boneUboBytes = Skeleton::maxBones * 16 * sizeof(float);
@@ -1772,4 +1772,4 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
         }
     }
 }
-} // namespace starta
+} // namespace sos

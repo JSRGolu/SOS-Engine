@@ -3,7 +3,7 @@
 #include "render/MaterialAsset.hpp"
 #include <cstdint>
 #include <deque>
-namespace starta {
+namespace sos {
 /// Camera-facing glowing 3D ribbon trail attached to any moving Entity (projectiles, comets,
 /// animated glTF weapon/hand bones). Updated automatically inside Scene::tick().
 struct TrailComponent {
@@ -54,4 +54,4 @@ struct TrailComponent {
         }
     }
 };
-} // namespace starta
+} // namespace sos

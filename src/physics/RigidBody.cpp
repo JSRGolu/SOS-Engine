@@ -1,7 +1,7 @@
 #include "physics/RigidBody.hpp"
 #include <cmath>
 
-namespace starta {
+namespace sos {
 RigidBody RigidBody::player(Vec3 p) {
     RigidBody b;
     b.shape = Shape::Capsule;
@@ -25,4 +25,4 @@ Vec3 RigidBody::extent() const {
         std::abs(c0.z) * half.x + std::abs(c1.z) * half.y + std::abs(c2.z) * half.z,
     };
 }
-} // namespace starta
+} // namespace sos

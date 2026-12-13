@@ -1,7 +1,7 @@
 #pragma once
 #include "scene/Scene.hpp"
 #include <functional>
-namespace starta {
+namespace sos {
 class SceneManager {
   public:
     using Factory = std::function<std::unique_ptr<Scene>()>;
@@ -21,4 +21,4 @@ class SceneManager {
     std::size_t selected = 0;
     std::uint64_t generation = 0;
 };
-} // namespace starta
+} // namespace sos

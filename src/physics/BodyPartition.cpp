@@ -1,5 +1,5 @@
 #include "physics/BodyPartition.hpp"
-namespace starta {
+namespace sos {
 std::vector<BodyPartition::Pair> BodyPartition::candidates(std::span<const RigidBody> bodies) {
     if (bodies.size() < 2) return {};
     std::unordered_map<Coord, std::vector<std::size_t>, CoordHash> buckets;
@@ -32,4 +32,4 @@ std::vector<BodyPartition::Pair> BodyPartition::candidates(std::span<const Rigid
     }
     return result;
 }
-} // namespace starta
+} // namespace sos

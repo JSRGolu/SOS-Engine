@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 
 void HudCanvas::pushLayer(int zOrder) { layerStack_.push_back(zOrder); }
 
@@ -380,4 +380,4 @@ void HudCanvas::popClip() {
     activeItems().push_back(std::move(it));
 }
 
-} // namespace starta
+} // namespace sos

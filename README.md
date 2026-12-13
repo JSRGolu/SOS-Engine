@@ -1,8 +1,8 @@
-# Starta Engine Core
+# SOS Engine Core
 
-**Starta Engine Core** is a self-contained, reusable **C++20** 3D game and application engine for desktop platforms (**macOS**, **Windows**, and **Linux**). Embed it into any project via CMake, link a single static library target, and author your scenes, behaviors, assets, and executable cleanly outside the engine tree.
+**SOS Engine Core** is a self-contained, reusable **C++20** 3D game and application engine for desktop platforms (**macOS**, **Windows**, and **Linux**). Embed it into any project via CMake, link a single static library target, and author your scenes, behaviors, assets, and executable cleanly outside the engine tree.
 
-Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (OpenGL 3.3 Core), transparency pipeline, GPU-instanced HDR particle system, 3D ribbon trails, dynamic 24-hour atmosphere & height fog, a hybrid **UI v2** system (TrueType `.ttf` fonts, textured images & 9-slice panels, SDF circles/radial gauges/gradients/shadows, responsive anchors, composable immediate-mode `UiContext` + optional data-driven JSON `UiDocument`, custom-widget `interact()` primitives, and a built-in live 4-tab Settings menu), rebindable keyboard/mouse/gamepad input (`InputMap`), `.obj`/`.mtl` and glTF 2.0 (`.glb`/`.gltf`) model & skeletal animation importing, a 100% in-house 3D spatial audio & DSP engine (CoreAudio / WASAPI / ALSA), physics & raycasting, and streamed procedural terrain.
+SOS provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (OpenGL 3.3 Core), transparency pipeline, GPU-instanced HDR particle system, 3D ribbon trails, dynamic 24-hour atmosphere & height fog, a hybrid **UI v2** system (TrueType `.ttf` fonts, textured images & 9-slice panels, SDF circles/radial gauges/gradients/shadows, responsive anchors, composable immediate-mode `UiContext` + optional data-driven JSON `UiDocument`, custom-widget `interact()` primitives, and a built-in live 4-tab Settings menu), rebindable keyboard/mouse/gamepad input (`InputMap`), `.obj`/`.mtl` and glTF 2.0 (`.glb`/`.gltf`) model & skeletal animation importing, a 100% in-house 3D spatial audio & DSP engine (CoreAudio / WASAPI / ALSA), physics & raycasting, and streamed procedural terrain.
 
 > **Note:** This engine is developed using generative AI.
 
@@ -34,8 +34,8 @@ Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer 
 
 | Target | Purpose | Includes |
 | --- | --- | --- |
-| **`StartaEngineLib`** | Full desktop application target | `StartaCore`, SFML 2.6 window/input, OpenGL 3.3 Core renderer, native OS audio output (CoreAudio / WASAPI / ALSA), and native-resolution HUD |
-| **`StartaCore`** | Headless simulation, tooling, or server target | Scene graph, behaviors, physics, raycasting, asset loaders, skeletal animation, particle simulation, audio mixer/DSP/WAV loader, and procedural world generation (no OpenGL or window required) |
+| **`SosEngineLib`** | Full desktop application target | `SosCore`, SFML 2.6 window/input, OpenGL 3.3 Core renderer, native OS audio output (CoreAudio / WASAPI / ALSA), and native-resolution HUD |
+| **`SosCore`** | Headless simulation, tooling, or server target | Scene graph, behaviors, physics, raycasting, asset loaders, skeletal animation, particle simulation, audio mixer/DSP/WAV loader, and procedural world generation (no OpenGL or window required) |
 
 ---
 
@@ -88,7 +88,7 @@ Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer 
 ### 1. Prerequisites
 
 - **CMake 3.24+** and a **C++20** compiler (AppleClang / Clang / GCC / MSVC)
-- Desktop **OpenGL 3.3 Core** driver (for windowed apps; headless `StartaCore` needs no GPU)
+- Desktop **OpenGL 3.3 Core** driver (for windowed apps; headless `SosCore` needs no GPU)
 - **SFML 2.6** (`window` and `system` components) — automatically fetched (checksum-verified `2.6.2`) if not already installed on the system. For offline builds, pass `-DFETCHCONTENT_SOURCE_DIR_SFML=/path/to/SFML-2.6.2`.
 
 Platform notes:
@@ -98,14 +98,14 @@ Platform notes:
 
 ### 2. Project Layout
 
-Keep your application code outside `Starta Engine Core/` so the engine can be updated cleanly:
+Keep your application code outside `SOS Engine Core/` so the engine can be updated cleanly:
 
 ```text
 MyGame/
 ├── CMakeLists.txt
 ├── main.cpp
 ├── Assets/                  # Your .glb, .obj, .png, .wav files
-└── Starta Engine Core/      # Copied or submoduled engine directory
+└── SOS Engine Core/      # Copied or submoduled engine directory
 ```
 
 ### 3. `CMakeLists.txt`
@@ -114,13 +114,13 @@ MyGame/
 cmake_minimum_required(VERSION 3.24)
 project(MyGame LANGUAGES CXX)
 
-add_subdirectory("Starta Engine Core" starta)
+add_subdirectory("SOS Engine Core" sos)
 
 add_executable(MyGame main.cpp)
-target_link_libraries(MyGame PRIVATE StartaEngineLib)
+target_link_libraries(MyGame PRIVATE SosEngineLib)
 ```
 
-Engine unit tests default to `OFF` when `Starta Engine Core` is included via `add_subdirectory`.
+Engine unit tests default to `OFF` when `SOS Engine Core` is included via `add_subdirectory`.
 
 ### 4. Minimal Application (`main.cpp`)
 
@@ -133,15 +133,15 @@ Engine unit tests default to `OFF` when `Starta Engine Core` is included via `ad
 #include <array>
 #include <string_view>
 
-class Spin final : public starta::Behavior {
+class Spin final : public sos::Behavior {
     void onUpdate(double dt) override {
         entity().transform.rotation.y += dt;
     }
 };
 
-class Workshop final : public starta::Scene {
+class Workshop final : public sos::Scene {
     void build() override {
-        using namespace starta;
+        using namespace sos;
 
         // Textured stone floor with procedural normal/height relief
         auto& floor = spawn("Floor", {0, -0.5, 0});
@@ -173,24 +173,24 @@ class Workshop final : public starta::Scene {
         rig.follow(cube.transform.position, 0);
     }
 
-    void drawHud(starta::HudCanvas& hud) const override {
-        hud.text(24, 24, "MY STARTA APP", 2, {1.0, 0.94, 0.82});
+    void drawHud(sos::HudCanvas& hud) const override {
+        hud.text(24, 24, "MY SOS APP", 2, {1.0, 0.94, 0.82});
     }
 };
 
 int main(int argc, char** argv) {
-    starta::SceneManager scenes;
+    sos::SceneManager scenes;
     scenes.add("Workshop", [] { return std::make_unique<Workshop>(); });
 
-    starta::GraphicsSettings graphics;
+    sos::GraphicsSettings graphics;
     graphics.width = 1280;
     graphics.height = 720;
     graphics.highDpi = true;
-    graphics.antialiasing = starta::Antialiasing::Msaa4;
+    graphics.antialiasing = sos::Antialiasing::Msaa4;
     graphics.debugOverlay = true;
 
     bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke-test";
-    return starta::GameHost{graphics}.run(scenes, smoke);
+    return sos::GameHost{graphics}.run(scenes, smoke);
 }
 ```
 
@@ -246,7 +246,7 @@ Headers: [`GameHost.hpp`](include/game/GameHost.hpp) · [`GraphicsSettings.hpp`]
 ```cpp
 constexpr double mouseSensitivity = 0.003;
 auto& cam = scene().rig.camera;
-cam.yaw = std::remainder(cam.yaw + scene().input.lookX * mouseSensitivity, 2.0 * starta::pi);
+cam.yaw = std::remainder(cam.yaw + scene().input.lookX * mouseSensitivity, 2.0 * sos::pi);
 cam.pitch = std::clamp(cam.pitch - scene().input.lookY * mouseSensitivity, -1.42, 1.42);
 ```
 
@@ -425,9 +425,9 @@ Headers: [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`Rig
   ```
 - **Immediate-Mode UI (`Scene::drawUi(UiContext&)`):** Build responsive anchored HUDs, nested stacks/grids, custom TrueType fonts, textured buttons, modals, dropdowns, text inputs, radial gauges, or your own custom widgets via `ui.allocateRect` + `ui.interact`:
   ```cpp
-  void drawUi(starta::UiContext& ui) override {
-      if (ui.beginAnchoredPanel("Hud", starta::UiAnchor::TopLeft, 280, 130, 16, 16, "HERO",
-                                starta::UiPanelMode::Passive)) {
+  void drawUi(sos::UiContext& ui) override {
+      if (ui.beginAnchoredPanel("Hud", sos::UiAnchor::TopLeft, 280, 130, 16, 16, "HERO",
+                                sos::UiPanelMode::Passive)) {
           ui.progressBar("HP", hp / maxHp, {0.90, 0.26, 0.24}, "85 / 100");
           if (ui.beginHStack("Bar", 30.f)) {
               if (ui.button("INVENTORY", 0.f, true)) showBag = !showBag;
@@ -444,11 +444,11 @@ Headers: [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`Rig
   ```
 - **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load declarative `.ui.json` screens/HUDs and bind C++ callbacks, live values, and embedded `"custom"` immediate-mode slots:
   ```cpp
-  auto loaded = starta::UiDocument::loadFile("Assets/ui/hud.ui.json", &cache);
-  starta::UiBindings bindings;
+  auto loaded = sos::UiDocument::loadFile("Assets/ui/hud.ui.json", &cache);
+  sos::UiBindings bindings;
   bindings.bindFloat("hp_bar", &hpFraction);
   bindings.onClick("play_btn", [&] { startMatch(); });
-  bindings.bindCustom("minimap_slot", [&](starta::UiContext& ui, starta::UiRect r) {
+  bindings.bindCustom("minimap_slot", [&](sos::UiContext& ui, sos::UiRect r) {
       drawMinimap(ui.canvas(), r);
   });
   // Inside Scene::drawUi(UiContext& ui):
@@ -489,10 +489,10 @@ Call `enableWorld(seeds, radiusChunks, budgetPerTick)` inside `Scene::build()` t
 
 ## Building & Running Engine Tests
 
-When building `Starta Engine Core` as a top-level CMake project, headless regression suites are enabled automatically (`STARTA_BUILD_TESTS=ON`):
+When building `SOS Engine Core` as a top-level CMake project, headless regression suites are enabled automatically (`SOS_BUILD_TESTS=ON`):
 
 ```sh
-cmake -S "Starta Engine Core" -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S "SOS Engine Core" -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -501,58 +501,58 @@ ctest --test-dir build --output-on-failure
 
 | Suite | Coverage |
 | --- | --- |
-| **`StartaDeterminism`** | Bit-exact seed isolation, repeatable terrain/biome/cave generation, chunk seam parity, physics stability, camera basis, fixed clock, and temporal replay |
-| **`StartaSimulation`** | Repeated multi-chunk movement, streaming/eviction budgets, physics impulses, and pool/queue bounds stress tests |
-| **`StartaScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `FontLoader` (TrueType `.ttf` baking & `wrapText`), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `CameraRig::worldToScreen`, `UiContext` anchors/stacks/grids/modals/dropdowns/`textInput`/`interact()`, `UiDocument` JSON parse/serialize/bindings/security/`reloadIfModified`, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
-| **`StartaAudio`** | Offline WAV (8/16/24/32-bit float + malformed-chunk/NaN safety) decoding, `SoundSynth`, `AssetCache::sound`, 44.1→48 kHz Hermite resampling, 3D panning/attenuation/air-absorption, Doppler shifts, Cave & 96 kHz reverb tails, per-voice Biquad filtering, bus mute isolation, 64-voice stealing, Master soft limiter, SPSC RT-safety, and `SceneAudio`/`AudioSourceComponent` lifecycle |
-| **`StartaEngineLink`** | Headless compile/link smoke test for `StartaEngineLib` platform backends (`AudioDevice`, `GameHost`, `FrameSize`, `NOMINMAX` hygiene, and stack-footprint bounds) |
+| **`SosDeterminism`** | Bit-exact seed isolation, repeatable terrain/biome/cave generation, chunk seam parity, physics stability, camera basis, fixed clock, and temporal replay |
+| **`SosSimulation`** | Repeated multi-chunk movement, streaming/eviction budgets, physics impulses, and pool/queue bounds stress tests |
+| **`SosScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `FontLoader` (TrueType `.ttf` baking & `wrapText`), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `CameraRig::worldToScreen`, `UiContext` anchors/stacks/grids/modals/dropdowns/`textInput`/`interact()`, `UiDocument` JSON parse/serialize/bindings/security/`reloadIfModified`, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
+| **`SosAudio`** | Offline WAV (8/16/24/32-bit float + malformed-chunk/NaN safety) decoding, `SoundSynth`, `AssetCache::sound`, 44.1→48 kHz Hermite resampling, 3D panning/attenuation/air-absorption, Doppler shifts, Cave & 96 kHz reverb tails, per-voice Biquad filtering, bus mute isolation, 64-voice stealing, Master soft limiter, SPSC RT-safety, and `SceneAudio`/`AudioSourceComponent` lifecycle |
+| **`SosEngineLink`** | Headless compile/link smoke test for `SosEngineLib` platform backends (`AudioDevice`, `GameHost`, `FrameSize`, `NOMINMAX` hygiene, and stack-footprint bounds) |
 
 ### CMake Build Options & Sanitizers
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `STARTA_BUILD_TESTS` | `ON` (top-level) | Build headless CTest suites and optional native GPU/input targets |
-| `STARTA_ENABLE_WARNINGS` | `ON` (top-level) | Enable `-Wall -Wextra` (Clang/GCC) or `/W4 /permissive- /Zc:__cplusplus /utf-8` (MSVC) |
-| `STARTA_ENABLE_IPO` | `OFF` | Enable Link-Time Optimization (IPO/LTO) for `Release`/`RelWithDebInfo` builds |
-| `STARTA_ENABLE_ASAN` | `OFF` | Enable AddressSanitizer (Clang/GCC) |
-| `STARTA_ENABLE_UBSAN` | `OFF` | Enable UndefinedBehaviorSanitizer (Clang/GCC) |
-| `STARTA_ENABLE_TSAN` | `OFF` | Enable ThreadSanitizer (Clang/GCC; mutually exclusive with ASan/UBSan) |
-| `STARTA_NATIVE_CPU` | `OFF` | Tune for local CPU (`-mcpu=native` on ARM64, `-march=native` on x86) |
+| `SOS_BUILD_TESTS` | `ON` (top-level) | Build headless CTest suites and optional native GPU/input targets |
+| `SOS_ENABLE_WARNINGS` | `ON` (top-level) | Enable `-Wall -Wextra` (Clang/GCC) or `/W4 /permissive- /Zc:__cplusplus /utf-8` (MSVC) |
+| `SOS_ENABLE_IPO` | `OFF` | Enable Link-Time Optimization (IPO/LTO) for `Release`/`RelWithDebInfo` builds |
+| `SOS_ENABLE_ASAN` | `OFF` | Enable AddressSanitizer (Clang/GCC) |
+| `SOS_ENABLE_UBSAN` | `OFF` | Enable UndefinedBehaviorSanitizer (Clang/GCC) |
+| `SOS_ENABLE_TSAN` | `OFF` | Enable ThreadSanitizer (Clang/GCC; mutually exclusive with ASan/UBSan) |
+| `SOS_NATIVE_CPU` | `OFF` | Tune for local CPU (`-mcpu=native` on ARM64, `-march=native` on x86) |
 
 Example sanitizer verification on macOS Apple Silicon:
 
 ```sh
-cmake -S "Starta Engine Core" -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DSTARTA_ENABLE_ASAN=ON -DSTARTA_ENABLE_UBSAN=ON
+cmake -S "SOS Engine Core" -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DSOS_ENABLE_ASAN=ON -DSOS_ENABLE_UBSAN=ON
 cmake --build build-asan --parallel
 ctest --test-dir build-asan --output-on-failure
 ```
 
 ### Continuous Integration (3-OS Matrix)
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) automatically builds `StartaCore`, `StartaEngineLib`, and all test targets and runs the headless CTest suites on **macOS Apple Silicon (`macos-15`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 GCC (`ubuntu-24.04`)**, plus dedicated macOS **ASan + UBSan** and **TSan** jobs.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) automatically builds `SosCore`, `SosEngineLib`, and all test targets and runs the headless CTest suites on **macOS Apple Silicon (`macos-15`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 GCC (`ubuntu-24.04`)**, plus dedicated macOS **ASan + UBSan** and **TSan** jobs.
 
 ### Optional Native GPU & Input Suites
 
-Build and run `StartaGpuTests` explicitly on a desktop with an OpenGL 3.3 Core driver:
+Build and run `SosGpuTests` explicitly on a desktop with an OpenGL 3.3 Core driver:
 
 ```sh
-cmake --build build --target StartaGpuTests --parallel
-./build/StartaGpuTests
+cmake --build build --target SosGpuTests --parallel
+./build/SosGpuTests
 ```
 
-`StartaGpuTests` verifies framebuffer readbacks for shadows, moving lights, picking across `100/85/75/50%` scales & 2× DPI, native HUD sharpness, 200-resize churn, HDR/sRGB ramp, MSAA/FXAA, procedural PBR, bloom, 2-cascade shadows, reflection probes, planar water, SSAO, frustum culling, auto-instancing, culling/winding, depth pre-pass, UV-mapped OBJ, Normal/Parallax/Emissive maps, GPU skeletal skinning & skinned shadows, Alpha-Cutout perforated shadows, back-to-front sorted glass, 2,000 instanced HDR particles in 1 batch, 3D ribbon trails, analytic height fog & dynamic sky, UI v2 textured images & 9-slice (sRGB passthrough & `topDown` orientation), TrueType `FontAsset` rendering, SDF circles/radial arcs/gradients/shadows, Z-layer isolation, **0 live GL objects after shutdown** (`glIs*` driver queries), native audio output lifecycle, and a 90-frame `GameHost` smoke test.
+`SosGpuTests` verifies framebuffer readbacks for shadows, moving lights, picking across `100/85/75/50%` scales & 2× DPI, native HUD sharpness, 200-resize churn, HDR/sRGB ramp, MSAA/FXAA, procedural PBR, bloom, 2-cascade shadows, reflection probes, planar water, SSAO, frustum culling, auto-instancing, culling/winding, depth pre-pass, UV-mapped OBJ, Normal/Parallax/Emissive maps, GPU skeletal skinning & skinned shadows, Alpha-Cutout perforated shadows, back-to-front sorted glass, 2,000 instanced HDR particles in 1 batch, 3D ribbon trails, analytic height fog & dynamic sky, UI v2 textured images & 9-slice (sRGB passthrough & `topDown` orientation), TrueType `FontAsset` rendering, SDF circles/radial arcs/gradients/shadows, Z-layer isolation, **0 live GL objects after shutdown** (`glIs*` driver queries), native audio output lifecycle, and a 90-frame `GameHost` smoke test.
 
-On macOS, `StartaMouseTests` and `StartaWindowKeysTests` are also available as optional targets.
+On macOS, `SosMouseTests` and `SosWindowKeysTests` are also available as optional targets.
 
 ---
 
 ## Repository Layout
 
 ```text
-Starta Engine Core/
+SOS Engine Core/
 ├── .github/workflows/ci.yml # 3-OS CI matrix (macOS ARM64, Windows MSVC, Linux GCC + Sanitizers)
-├── CMakeLists.txt           # StartaCore, StartaEngineLib, sanitizer/LTO options, and test targets
+├── CMakeLists.txt           # SosCore, SosEngineLib, sanitizer/LTO options, and test targets
 ├── include/
 │   ├── assets/              # AssetCache, AssetPaths, FontAsset/FontLoader, ModelAsset, ModelLoader, TextureLoader
 │   ├── audio/               # AudioClip, AudioDevice, AudioDsp, AudioLoader, AudioMixer, SoundSynth
@@ -568,7 +568,7 @@ Starta Engine Core/
 │   └── world/               # ChunkStreamer
 ├── src/                     # Implementations matching include/ (plus platform AudioDevice/Mouse/Surface)
 ├── third_party/             # Privately vendored stb_image.h & stb_truetype.h (internal only, never in public headers)
-├── tests/                   # Headless CTests + StartaGpuTests + macOS input suites
+├── tests/                   # Headless CTests + SosGpuTests + macOS input suites
 └── docs/                    # Lighting comparisons (docs/lighting/) and Apple M4 benchmarks (docs/perf/)
 ```
 
@@ -576,4 +576,4 @@ Starta Engine Core/
 
 ## License
 
-Starta Engine Core is distributed under the [MIT License](LICENSE). Retain the copyright and license notice when redistributing the engine. SFML carries its own license.
+SOS Engine Core is distributed under the [MIT License](LICENSE). Retain the copyright and license notice when redistributing the engine. SFML carries its own license.

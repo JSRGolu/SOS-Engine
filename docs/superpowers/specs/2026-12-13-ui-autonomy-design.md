@@ -1,14 +1,14 @@
-# Starta Engine Core — Player-Facing UI v2 (Hybrid Immediate-Mode + JSON) Design Specification
+# SOS Engine Core — Player-Facing UI v2 (Hybrid Immediate-Mode + JSON) Design Specification
 
 **Date:** 2026-12-13  
-**Repository:** `D:\Work\Starta-Engine-Core`  
+**Repository:** `D:\Work\SOS-Engine-Core`  
 **Scope:** Player-facing game UI autonomy on a shared core ready for future editor tools, using a **Hybrid authoring model** (supercharged C++ immediate-mode `UiContext` + optional data-driven JSON `UiDocument`).
 
 ---
 
 ## 1. Intent & Why
 
-Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` SDF rounded rects, 5×8 ASCII bitmap font, scissor clipping, `UiContext` panels/rows with 7 basic controls, and the built-in `SettingsMenu`), but five bottlenecks prevent developers from building full, polished, custom game UIs:
+SOS Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` SDF rounded rects, 5×8 ASCII bitmap font, scissor clipping, `UiContext` panels/rows with 7 basic controls, and the built-in `SettingsMenu`), but five bottlenecks prevent developers from building full, polished, custom game UIs:
 1. No image/sprite/9-slice rendering, no TrueType (`.ttf`) fonts, and no circles, radial arcs, gradients, or drop shadows in `HudOverlay`.
 2. Fixed pixel positioning only (`beginPanel(x, y, w, h)`), no responsive screen anchors, no nested stack/grid/scroll containers, no scoped style overrides, and no deferred overlay/modal/popup Z-layer (clipping prevents dropdowns and modals).
 3. `GameHost` unconditionally draws the bottom scene-selector bar over every app, and `GameWindowInput` does not forward `TextEntered`, right-click, clipboard, or `dt` to `UiInput`.
@@ -23,7 +23,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
 
 ### Goals
 - **Full Visual Autonomy (`HudCanvas` + `HudOverlay` + `FontLoader`):**
-  - Custom TrueType (`.ttf`/`.otf`) font loading & glyph-atlas baking in `StartaCore` (privately vendoring `third_party/stb/stb_truetype.h`, never exposed in public headers), preserving the built-in 5×8 bitmap font as zero-config fallback.
+  - Custom TrueType (`.ttf`/`.otf`) font loading & glyph-atlas baking in `SosCore` (privately vendoring `third_party/stb/stb_truetype.h`, never exposed in public headers), preserving the built-in 5×8 bitmap font as zero-config fallback.
   - Textured images, UV sub-rects, rounded image masking, and pixel-crisp 9-slice panels reusing `TextureImagePtr` / `TextureLoader`.
   - Analytical SDF circles/rings, radial arcs (cooldowns, circular health bars), linear gradients, and soft drop shadows in `HudOverlay`'s unified OpenGL 3.3 Core shader.
   - Z-ordered draw layers on `HudCanvas` so popups, dropdowns, modals, and tooltips always render above clipped panels without breaking `canvas.items` layer-0 compatibility.
@@ -39,7 +39,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
   - `GameWindowInput` forwards `sf::Event::TextEntered`, editing/nav keys, right mouse button, clipboard, and `dt` to `UiInput`; suppresses gameplay hotkeys while `ui.wantCaptureKeyboard()` is true.
   - `CameraRig::worldToScreen(...)` for 3D floating health bars, nameplates, and quest markers.
 - **Hybrid Data-Driven JSON Layer (`UiDocument` + `UiBindings`):**
-  - Zero-dependency `.ui.json` loader/serializer in `StartaCore` that renders directly through `UiContext` (single renderer, single focus/clipping/style pipeline).
+  - Zero-dependency `.ui.json` loader/serializer in `SosCore` that renders directly through `UiContext` (single renderer, single focus/clipping/style pipeline).
   - Clean C++ `UiBindings` for callbacks (`onClick`), live data getters/pointers (`bindText`, `bindFloat`, `bindBool`, `bindInt`, `bindString`, `bindVisible`), and `bindCustom(id, fn)` slots so immediate-mode custom C++ widgets embed seamlessly inside JSON layouts.
   - Optional `reloadIfModified()` for rapid live UI iteration.
 
@@ -59,7 +59,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
 
 ## 3. Constraints
 
-- **Headless / GPU Split:** `FontAsset`, `FontLoader`, `HudCanvas`, `UiContext`, `UiDocument`, `UiBindings`, and `CameraRig::worldToScreen` live strictly inside **`StartaCore`** (zero OpenGL or SFML dependency; 100% unit-testable in headless CI across Windows MSVC, macOS ARM64, and Linux GCC). Only `HudOverlay`, `GameWindowInput`, and `GameHost` live in **`StartaEngineLib`**.
+- **Headless / GPU Split:** `FontAsset`, `FontLoader`, `HudCanvas`, `UiContext`, `UiDocument`, `UiBindings`, and `CameraRig::worldToScreen` live strictly inside **`SosCore`** (zero OpenGL or SFML dependency; 100% unit-testable in headless CI across Windows MSVC, macOS ARM64, and Linux GCC). Only `HudOverlay`, `GameWindowInput`, and `GameHost` live in **`SosEngineLib`**.
 - **Compiler Hygiene:** Clean under MSVC `/W4 /permissive- /Zc:__cplusplus /utf-8`, Clang/GCC `-Wall -Wextra`, and ASan + UBSan.
 - **Security & Bounds (Phase 1 Hardening parity):**
   - `FontLoader`: cap file size at `32 MiB`, `pixelSize` in `[8.f, 128.f]`, atlas dimensions `<= 2048×2048`.
@@ -74,13 +74,13 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
 
 1. **Pure Immediate-Mode C++ (`UiContext` only):** Fastest and simplest, zero schema maintenance, but every UI layout tweak requires editing C++ and recompiling.
 2. **Hybrid — Supercharged Immediate-Mode Core + Optional JSON `UiDocument` *(Selected)*:** Build all rendering, layout, styling, overlay, and widget autonomy into `HudCanvas`/`HudOverlay`/`UiContext`, and layer an optional zero-dependency JSON `UiDocument` + `UiBindings` directly on top of `UiContext`. Developers can write 100% C++ immediate-mode UI, 100% JSON-driven UI, or mix both (e.g., JSON HUD + custom C++ minimap slot) using one unified pipeline.
-3. **Full Retained Widget Tree (Godot `Control` / CSS-Flexbox):** Persistent OOP node graph with dirty-tree diffing and event bubbling. Too heavy for Starta's lean static-library philosophy and duplicates state management already owned by `Scene`. Rejected.
+3. **Full Retained Widget Tree (Godot `Control` / CSS-Flexbox):** Persistent OOP node graph with dirty-tree diffing and event bubbling. Too heavy for SOS's lean static-library philosophy and duplicates state management already owned by `Scene`. Rejected.
 
 ---
 
 ## 5. System Architecture & Detailed Design
 
-### 5.1 Typography: `FontAsset` & `FontLoader` (`StartaCore`)
+### 5.1 Typography: `FontAsset` & `FontLoader` (`SosCore`)
 - **Files:** `third_party/stb/stb_truetype.h`, `include/assets/FontAsset.hpp`, `src/assets/FontLoader.cpp`, plus `AssetCache::font(...)` in `include/assets/AssetCache.hpp`.
 - **Data Model (`FontAsset`):**
   ```cpp
@@ -107,7 +107,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
 - **Baking Strategy:** `FontLoader::load` / `loadMemory` validates the `.ttf`/`.otf` buffer, scales via `stbtt_ScaleForPixelHeight`, packs ASCII `0x20..0x7E` with 1 px padding into an `R8` atlas (auto-sizing 256→512→1024→2048 up to fit cleanly), and records exact glyph metrics. Baking at `2×` internal resolution (or storing `oversample = 2` while reporting logical metrics) keeps text razor-sharp on Retina/HiDPI displays.
 - **Word Wrapping (`HudCanvas::wrapText`):** Splits on spaces and `\n`, breaks single words longer than `maxWidth`, works identically for both built-in 5×8 font (`font == nullptr`) and any `FontAssetPtr`.
 
-### 5.2 Expanded `HudCanvas` & `HudOverlay` (`StartaCore` + `StartaEngineLib`)
+### 5.2 Expanded `HudCanvas` & `HudOverlay` (`SosCore` + `SosEngineLib`)
 - **`HudItemKind` additions:**
   - Existing: `Rect`, `RoundedRect`, `Text`, `Icon`, `Line`, `PushClip`, `PopClip`
   - New: `Image`, `Circle`, `RadialArc`, `GradientRect`, `ShadowRect`
@@ -133,7 +133,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
   - **Texture Cache Lifecycle:**
     - `std::unordered_map<const TextureImage *, CachedTex>` (guarded with `std::weak_ptr<const TextureImage>` + monotonic ID or `shared_ptr` key cleanup on each `draw()` frame for expired `weak_ptr`s) and `std::unordered_map<std::uint64_t, CachedFontTex>` (with `std::weak_ptr<const FontAsset>`).
     - `~HudOverlay()` iterates both caches and calls `glDeleteTextures` on every handle, guaranteeing **0 live GL textures** on shutdown.
-  - **9-Slice Helper (`HudCanvas::nineSlice`):** Pure `StartaCore` helper emitting up to 9 `Image` items (4 unstretched corners, 4 edge strips, 1 center fill) using pixel border widths converted to texture UVs; gracefully clamps borders if `w < left + right` or `h < top + bottom`.
+  - **9-Slice Helper (`HudCanvas::nineSlice`):** Pure `SosCore` helper emitting up to 9 `Image` items (4 unstretched corners, 4 edge strips, 1 center fill) using pixel border widths converted to texture UVs; gracefully clamps borders if `w < left + right` or `h < top + bottom`.
 
 ### 5.3 Input, Clipboard, Host Chrome & `CameraRig::worldToScreen`
 - **`UiInput` additions (`include/game/UiContext.hpp`):**
@@ -206,7 +206,7 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
   - `void badge(std::string_view text, Vec3 bgColor, Vec3 textColor = {.06, .07, .08});`
   - `void wrappedText(std::string_view text, float scale = 1.3f, bool muted = false);`
 
-### 5.5 Data-Driven JSON Layer: `UiDocument` & `UiBindings` (`StartaCore`)
+### 5.5 Data-Driven JSON Layer: `UiDocument` & `UiBindings` (`SosCore`)
 - **Files:** `include/game/UiDocument.hpp`, `src/game/UiDocument.cpp`
 - **Design Principle:** `UiDocument` parses a declarative `.ui.json` tree into lightweight `UiNode` structs and executes it by driving `UiContext` each frame — zero separate rendering backend, 100% parity with immediate-mode widgets and themes.
 - **Supported Node Types:**
@@ -258,16 +258,16 @@ Starta Engine Core's v0.3 M4 UI system provides a solid baseline (`HudOverlay` S
   - `bool UiDocument::reloadIfModified(AssetCache *cache = nullptr)` — checks `std::filesystem::last_write_time`, reloads atomically (keeping the previous valid document active if a mid-edit JSON syntax error occurs!).
 
 ### 5.6 Verification Plan
-1. **Headless `StartaScenes` CTest Suite:**
+1. **Headless `SosScenes` CTest Suite:**
    - `FontLoader`: valid embedded minimal TTF test font baking, metric/width measurement, `wrapText`, invalid/oversized/corrupt font rejection without crash.
    - `HudCanvas`: `image`, `nineSlice` (normal + clamped small sizes), `circle`, `radialArc`, `gradientRect`, `shadowRect`, Z-layer separation (`items` layer 0 untouched + `overlayLayers` ordering).
    - `CameraRig::worldToScreen`: front-of-camera projection matches inverse of `screenToWorldRay`, behind-camera returns `visible == false`.
    - `UiContext`: all 10 `UiAnchor` placements across resizes, nested `VStack`/`HStack`/`Grid`/`ScrollArea`, `pushTheme`/`popTheme` scoping, `beginModal` click-blocking behind backdrop, `dropdown` popup selection & flip, `textInput` typing/backspace/caret/Enter/Esc/clipboard/`wantCaptureKeyboard`, `checkbox`/`radioButton`/`imageButton`/`progressBar`/`radialGauge`/`collapsingHeader`, and custom widget built with `allocateRect` + `interact` (drag delta + right-click + tooltip).
    - `UiDocument`: JSON parse/serialize round-trip, all node types + bindings (`onClick`, `bindFloat`, `bindBool`, `bindInt`, `bindString`, `bindVisible`, `bindCustom`), corrupt JSON & path-traversal rejection, `reloadIfModified` keeping last-good document on syntax error.
    - All existing `SettingsMenu` & M4 tests pass unmodified.
-2. **Native GPU `StartaGpuTests`:**
+2. **Native GPU `SosGpuTests`:**
    - Framebuffer readback tests for: textured `image` & `nineSlice` quads, TrueType `FontAsset` antialiased rendering, SDF `circle` & `radialArc` sweep, `gradientRect` & `shadowRect`, modal/dropdown rendering above a clipped layer-0 panel, and **0 live OpenGL textures/VAOs/VBOs/programs after shutdown** (`glIs*` driver audit).
-3. **Full Matrix:** All 5 headless CTest suites (`StartaDeterminism`, `StartaSimulation`, `StartaScenes`, `StartaAudio`, `StartaEngineLink`) + `StartaGpuTests` pass on Windows x64 MSVC Release `/W4`.
+3. **Full Matrix:** All 5 headless CTest suites (`SosDeterminism`, `SosSimulation`, `SosScenes`, `SosAudio`, `SosEngineLink`) + `SosGpuTests` pass on Windows x64 MSVC Release `/W4`.
 
 ---
 

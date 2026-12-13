@@ -1,7 +1,7 @@
 #pragma once
 #include "core/Math.hpp"
 #include <array>
-namespace starta {
+namespace sos {
 /// Intrinsic terrain, material and recruitment rules. Samples store only blend weights.
 struct BiomeType {
     const char *name;
@@ -12,4 +12,4 @@ struct BiomeType {
     Vec3 surface(double snow) const;
 };
 const std::array<BiomeType, 4> &biomeTypes();
-} // namespace starta
+} // namespace sos

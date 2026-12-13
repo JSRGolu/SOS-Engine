@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-namespace starta::SceneSerializer {
+namespace sos::SceneSerializer {
 namespace {
 
 // --- Minimal zero-dependency JSON DOM & recursive-descent parser ---
@@ -819,4 +819,4 @@ SceneLoadResult loadFile(const std::string &path, Scene &scene, bool clearExisti
     return deserialize(text, scene, clearExisting);
 }
 
-} // namespace starta::SceneSerializer
+} // namespace sos::SceneSerializer

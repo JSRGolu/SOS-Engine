@@ -2,7 +2,7 @@
 #include <array>
 #include <cmath>
 #include <string>
-namespace starta {
+namespace sos {
 enum class WindowMode { Windowed, Fullscreen };
 /// Requested edge smoothing.
 enum class Antialiasing { Off, Msaa2, Msaa4, Fxaa };
@@ -50,4 +50,4 @@ struct GraphicsSettings {
         return best;
     }
 };
-} // namespace starta
+} // namespace sos

@@ -1,7 +1,7 @@
 #include "pcg/BiomeType.hpp"
 #include "pcg/TerrainGenerator.hpp"
 #include "pcg/Noise.hpp"
-namespace starta {
+namespace sos {
 TerrainGenerator::TerrainGenerator(const Seeds &s)
     : seed(SeedRouter::derive(s, Algorithm::Terrain)), climate(s) {}
 double TerrainGenerator::raw(double x, double z, const Climate &b) const {
@@ -51,4 +51,4 @@ void TerrainGenerator::generate(Chunk &c) const {
         }
     }
 }
-} // namespace starta
+} // namespace sos

@@ -3,7 +3,7 @@
 #include "render/MaterialAsset.hpp"
 #include <cstdint>
 #include <vector>
-namespace starta {
+namespace sos {
 enum class EmitterShape : std::uint8_t { Point, Sphere, Box, Cone };
 enum class ParticleSprite : std::uint8_t { SoftGlow, SmokePuff, Spark, Ring };
 
@@ -82,4 +82,4 @@ struct ParticleEmitterComponent {
     static ParticleEmitterComponent rain(float areaRadius = 14.f);
     static ParticleEmitterComponent magicAura(Vec3 color = {.30, .82, 1.0});
 };
-} // namespace starta
+} // namespace sos

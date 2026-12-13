@@ -4,7 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-namespace starta {
+namespace sos {
 /// A single joint in a skeletal hierarchy with its inverse bind-pose matrix.
 struct Bone {
     std::string name;
@@ -26,4 +26,4 @@ struct SkinnedMeshComponent {
     std::vector<std::uint64_t> boneEntities; // Parallel to skeleton->bones; 0 = identity
     std::vector<Mat4> palette;               // Computed each frame by AnimationPlayer / Renderer
 };
-} // namespace starta
+} // namespace sos

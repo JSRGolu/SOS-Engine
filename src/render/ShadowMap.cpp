@@ -1,7 +1,7 @@
 #include "render/ShadowMap.hpp"
 #include <algorithm>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 ShadowMap::ShadowMap(GlFunctions &api, GLsizei resolution, int cascadeCount) : gl(api) {
     resize(resolution, cascadeCount);
 }
@@ -71,4 +71,4 @@ void ShadowMap::sample(int cascade, GLenum textureUnit) const {
     gl.ActiveTexture(textureUnit);
     glBindTexture(GL_TEXTURE_2D, textures[i]);
 }
-} // namespace starta
+} // namespace sos

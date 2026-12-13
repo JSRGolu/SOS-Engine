@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Math.hpp"
-namespace starta {
+namespace sos {
 enum class ToneMap { None, Neutral, Aces };
 /// Display presentation and optional post-processing controls.
 /// Defaults give neutral exposure and Khronos PBR Neutral tone mapping with bloom and AO off.
@@ -20,4 +20,4 @@ struct PostSettings {
     Vec3 colorGain{1, 1, 1};
     Vec3 colorLift{0, 0, 0};
 };
-} // namespace starta
+} // namespace sos

@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Math.hpp"
-namespace starta {
+namespace sos {
 /// Double-precision viewpoint and orthonormal look basis shared by input and rendering.
 class Camera {
   public:
@@ -10,4 +10,4 @@ class Camera {
     Vec3 right() const;
     void look(double dx, double dy);
 };
-} // namespace starta
+} // namespace sos

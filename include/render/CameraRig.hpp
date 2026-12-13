@@ -5,7 +5,7 @@
 #include "render/Projection.hpp"
 #include <cstdint>
 
-namespace starta {
+namespace sos {
 class Scene;
 class Entity;
 
@@ -49,4 +49,4 @@ class CameraRig {
     ScreenPoint worldToScreen(Vec3 worldPos, unsigned width, unsigned height) const;
     ScreenPoint worldToScreen(Vec3 worldPos, const FrameSize &frame) const;
 };
-} // namespace starta
+} // namespace sos

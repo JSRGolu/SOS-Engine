@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace starta {
+namespace sos {
 namespace {
 
 KeyCode mapSfmlKey(sf::Keyboard::Key k) {
@@ -428,4 +428,4 @@ WindowFrame GameWindowInput::poll(bool fps, bool uiCapturesMouse, bool uiCapture
     return frame;
 }
 
-} // namespace starta
+} // namespace sos

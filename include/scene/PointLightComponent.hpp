@@ -1,7 +1,7 @@
 #pragma once
 #include "core/Math.hpp"
 #include <cmath>
-namespace starta {
+namespace sos {
 /// An omnidirectional point light or directional spotlight centered at the owning entity.
 struct PointLightComponent {
     Vec3 color{1, 1, 1};
@@ -24,4 +24,4 @@ struct PointLightComponent {
         return l;
     }
 };
-} // namespace starta
+} // namespace sos

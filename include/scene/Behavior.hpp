@@ -1,5 +1,5 @@
 #pragma once
-namespace starta {
+namespace sos {
 class Scene;
 class Entity;
 class Behavior {
@@ -25,4 +25,4 @@ class Behavior {
     virtual void onTriggerStay(Entity *) {}
     virtual void onTriggerExit(Entity *) {}
 };
-} // namespace starta
+} // namespace sos

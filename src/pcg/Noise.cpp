@@ -2,7 +2,7 @@
 #include "core/Math.hpp"
 #include <bit>
 #include <stdexcept>
-namespace starta {
+namespace sos {
 double noise(Seed seed, double x, double y, double z) {
     if (!(std::abs(x) < 0x1p62 && std::abs(y) < 0x1p62 && std::abs(z) < 0x1p62))
         throw std::out_of_range("Invalid noise coordinate");
@@ -37,4 +37,4 @@ double fbm(Seed seed, double x, double z) {
     }
     return sum;
 }
-} // namespace starta
+} // namespace sos

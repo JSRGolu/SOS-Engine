@@ -1,5 +1,5 @@
 #include "physics/Solver.hpp"
-namespace starta {
+namespace sos {
 void Solver::resolve(RigidBody &a, RigidBody *b, Contact c) {
     double wa = a.inverseMass, wb = b ? b->inverseMass : 0, total = wa + wb;
     if (total <= 0) {
@@ -28,4 +28,4 @@ void Solver::resolve(RigidBody &a, RigidBody *b, Contact c) {
         b->grounded = true;
     }
 }
-} // namespace starta
+} // namespace sos

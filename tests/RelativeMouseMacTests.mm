@@ -3,12 +3,12 @@
 #include "render/Camera.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace starta;
+using namespace sos;
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 void pump(sf::Window& w){sf::Event event{};while(w.pollEvent(event)){}}
 // This desktop integration test posts movement only to the test application's own event queue.
 int main(){@autoreleasepool {try{
-    sf::Window w(sf::VideoMode(641,383),"Starta idle-input check");
+    sf::Window w(sf::VideoMode(641,383),"SOS idle-input check");
     NSWindow* target=(NSWindow*)w.getSystemHandle();
     [NSApp activateIgnoringOtherApps:YES];[target makeKeyAndOrderFront:nil];pump(w);
     w.requestFocus();for(int i=0;i<200&&!target.isKeyWindow;++i){pump(w);sf::sleep(sf::milliseconds(10));}

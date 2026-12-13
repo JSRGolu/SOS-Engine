@@ -3,7 +3,7 @@
 #include "player/PlayerState.hpp"
 #include "physics/PhysicsEngine.hpp"
 #include "render/Camera.hpp"
-namespace starta {
+namespace sos {
 class FirstPersonController {
     PhysicsEngine &physics;
     const WorldState &world;
@@ -50,4 +50,4 @@ class FirstPersonController {
     }
     bool consumeJump();
 };
-} // namespace starta
+} // namespace sos

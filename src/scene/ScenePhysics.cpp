@@ -2,7 +2,7 @@
 #include "physics/Solver.hpp"
 #include "scene/Scene.hpp"
 
-namespace starta {
+namespace sos {
 void Scene::simulate(double dt) {
     std::vector<Entity *> owners;
     std::vector<RigidBody> bodies;
@@ -138,4 +138,4 @@ void Scene::simulate(double dt) {
     if (sceneGeneration == gen)
         previous.swap(current);
 }
-} // namespace starta
+} // namespace sos

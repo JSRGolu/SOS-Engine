@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
-namespace starta {
+namespace sos {
 /// Immutable decoded 32-bit float PCM audio buffer (mono or interleaved stereo).
 /// Shareable safely across any number of simultaneous voices and cached in AssetCache.
 struct AudioClip {
@@ -20,4 +20,4 @@ struct AudioClip {
     }
 };
 using AudioClipPtr = std::shared_ptr<const AudioClip>;
-} // namespace starta
+} // namespace sos

@@ -1,7 +1,7 @@
 #include "render/SeedEditor.hpp"
 #include <charconv>
 #include <cctype>
-namespace starta {
+namespace sos {
 void SeedEditor::toggle() {
     visible = !visible;
     draft.clear();
@@ -53,4 +53,4 @@ bool SeedEditor::edit(const sf::Event &e, Seeds &seeds) {
     }
     return false;
 }
-} // namespace starta
+} // namespace sos

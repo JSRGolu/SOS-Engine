@@ -1,5 +1,5 @@
 #include "render/Camera.hpp"
-namespace starta {
+namespace sos {
 Vec3 Camera::forward() const {
     return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
 }
@@ -12,4 +12,4 @@ void Camera::look(double dx, double dy) {
     yaw = std::remainder(yaw + dx * radiansPerPixel, 2 * pi);
     pitch = std::clamp(pitch - dy * radiansPerPixel, -89 * pi / 180, 89 * pi / 180);
 }
-} // namespace starta
+} // namespace sos

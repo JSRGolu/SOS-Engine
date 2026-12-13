@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-namespace starta {
+namespace sos {
 /// Lock-free Single-Producer Single-Consumer ring buffer for hard real-time audio messaging.
 /// Padded to 128 bytes to avoid false sharing on Apple Silicon (M1-M4) and x86_64 alike.
 template <class T, std::size_t Capacity> class SpscQueue {
@@ -200,4 +200,4 @@ class AudioMixer {
     /// Lock-free snapshot of active voice count, peak amplitude, and callback DSP microseconds.
     AudioTelemetry telemetry() const;
 };
-} // namespace starta
+} // namespace sos

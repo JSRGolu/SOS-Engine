@@ -10,7 +10,7 @@
 #include "scene/SceneLighting.hpp"
 #include <map>
 #include <unordered_map>
-namespace starta {
+namespace sos {
 class UiContext;
 /// Owns entities, parent-child hierarchy, contact history, fixed clock and optional streamed terrain.
 class Scene {
@@ -72,4 +72,4 @@ class Scene {
     void enableWorld(Seeds seeds = {}, int radius = 3, int budget = 2);
     void tick(double dt, const GameInput &);
 };
-} // namespace starta
+} // namespace sos

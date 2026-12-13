@@ -16,7 +16,7 @@
 #ifndef APIENTRY
 #define APIENTRY
 #endif
-namespace starta {
+namespace sos {
 /// The SFML context owns the procedure addresses. Construct after making it current.
 class GlFunctions {
     template <class T> static T load(const char *name) {
@@ -30,69 +30,69 @@ class GlFunctions {
     }
 
   public:
-#define STARTA_GL(result, name, ...)                                                               \
+#define SOS_GL(result, name, ...)                                                               \
     using name##Proc = result(APIENTRY *)(__VA_ARGS__);                                            \
     name##Proc name = load<name##Proc>("gl" #name)
-    STARTA_GL(void, GenFramebuffers, GLsizei, GLuint *);
-    STARTA_GL(void, DeleteFramebuffers, GLsizei, const GLuint *);
-    STARTA_GL(void, BindFramebuffer, GLenum, GLuint);
-    STARTA_GL(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
-    STARTA_GL(GLenum, CheckFramebufferStatus, GLenum);
-    STARTA_GL(void, ActiveTexture, GLenum);
-    STARTA_GL(void, Uniform1i, GLint, GLint);
-    STARTA_GL(void, GenVertexArrays, GLsizei, GLuint *);
-    STARTA_GL(void, DeleteVertexArrays, GLsizei, const GLuint *);
-    STARTA_GL(void, BindVertexArray, GLuint);
-    STARTA_GL(void, GenBuffers, GLsizei, GLuint *);
-    STARTA_GL(void, DeleteBuffers, GLsizei, const GLuint *);
-    STARTA_GL(void, BindBuffer, GLenum, GLuint);
-    STARTA_GL(void, BufferData, GLenum, std::ptrdiff_t, const void *, GLenum);
-    STARTA_GL(void, BufferSubData, GLenum, std::ptrdiff_t, std::ptrdiff_t, const void *);
-    STARTA_GL(void, EnableVertexAttribArray, GLuint);
-    STARTA_GL(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
-    STARTA_GL(void, VertexAttribDivisor, GLuint, GLuint);
-    STARTA_GL(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei);
-    STARTA_GL(void, DrawElementsInstanced, GLenum, GLsizei, GLenum, const void *, GLsizei);
-    STARTA_GL(GLuint, GetUniformBlockIndex, GLuint, const char *);
-    STARTA_GL(void, UniformBlockBinding, GLuint, GLuint, GLuint);
-    STARTA_GL(void, BindBufferBase, GLenum, GLuint, GLuint);
-    STARTA_GL(GLuint, CreateShader, GLenum);
-    STARTA_GL(void, ShaderSource, GLuint, GLsizei, const char *const *, const GLint *);
-    STARTA_GL(void, CompileShader, GLuint);
-    STARTA_GL(void, GetShaderiv, GLuint, GLenum, GLint *);
-    STARTA_GL(void, GetShaderInfoLog, GLuint, GLsizei, GLsizei *, char *);
-    STARTA_GL(void, DeleteShader, GLuint);
-    STARTA_GL(GLuint, CreateProgram, void);
-    STARTA_GL(void, AttachShader, GLuint, GLuint);
-    STARTA_GL(void, LinkProgram, GLuint);
-    STARTA_GL(void, GetProgramiv, GLuint, GLenum, GLint *);
-    STARTA_GL(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei *, char *);
-    STARTA_GL(void, DeleteProgram, GLuint);
-    STARTA_GL(void, UseProgram, GLuint);
-    STARTA_GL(GLint, GetUniformLocation, GLuint, const char *);
-    STARTA_GL(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat);
-    STARTA_GL(void, Uniform1f, GLint, GLfloat);
-    STARTA_GL(void, Uniform2f, GLint, GLfloat, GLfloat);
-    STARTA_GL(void, Uniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat);
-    STARTA_GL(void, DisableVertexAttribArray, GLuint);
-    STARTA_GL(void, VertexAttrib2f, GLuint, GLfloat, GLfloat);
-    STARTA_GL(void, GenerateMipmap, GLenum);
-    STARTA_GL(const GLubyte *, GetStringi, GLenum, GLuint);
+    SOS_GL(void, GenFramebuffers, GLsizei, GLuint *);
+    SOS_GL(void, DeleteFramebuffers, GLsizei, const GLuint *);
+    SOS_GL(void, BindFramebuffer, GLenum, GLuint);
+    SOS_GL(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
+    SOS_GL(GLenum, CheckFramebufferStatus, GLenum);
+    SOS_GL(void, ActiveTexture, GLenum);
+    SOS_GL(void, Uniform1i, GLint, GLint);
+    SOS_GL(void, GenVertexArrays, GLsizei, GLuint *);
+    SOS_GL(void, DeleteVertexArrays, GLsizei, const GLuint *);
+    SOS_GL(void, BindVertexArray, GLuint);
+    SOS_GL(void, GenBuffers, GLsizei, GLuint *);
+    SOS_GL(void, DeleteBuffers, GLsizei, const GLuint *);
+    SOS_GL(void, BindBuffer, GLenum, GLuint);
+    SOS_GL(void, BufferData, GLenum, std::ptrdiff_t, const void *, GLenum);
+    SOS_GL(void, BufferSubData, GLenum, std::ptrdiff_t, std::ptrdiff_t, const void *);
+    SOS_GL(void, EnableVertexAttribArray, GLuint);
+    SOS_GL(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
+    SOS_GL(void, VertexAttribDivisor, GLuint, GLuint);
+    SOS_GL(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei);
+    SOS_GL(void, DrawElementsInstanced, GLenum, GLsizei, GLenum, const void *, GLsizei);
+    SOS_GL(GLuint, GetUniformBlockIndex, GLuint, const char *);
+    SOS_GL(void, UniformBlockBinding, GLuint, GLuint, GLuint);
+    SOS_GL(void, BindBufferBase, GLenum, GLuint, GLuint);
+    SOS_GL(GLuint, CreateShader, GLenum);
+    SOS_GL(void, ShaderSource, GLuint, GLsizei, const char *const *, const GLint *);
+    SOS_GL(void, CompileShader, GLuint);
+    SOS_GL(void, GetShaderiv, GLuint, GLenum, GLint *);
+    SOS_GL(void, GetShaderInfoLog, GLuint, GLsizei, GLsizei *, char *);
+    SOS_GL(void, DeleteShader, GLuint);
+    SOS_GL(GLuint, CreateProgram, void);
+    SOS_GL(void, AttachShader, GLuint, GLuint);
+    SOS_GL(void, LinkProgram, GLuint);
+    SOS_GL(void, GetProgramiv, GLuint, GLenum, GLint *);
+    SOS_GL(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei *, char *);
+    SOS_GL(void, DeleteProgram, GLuint);
+    SOS_GL(void, UseProgram, GLuint);
+    SOS_GL(GLint, GetUniformLocation, GLuint, const char *);
+    SOS_GL(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat);
+    SOS_GL(void, Uniform1f, GLint, GLfloat);
+    SOS_GL(void, Uniform2f, GLint, GLfloat, GLfloat);
+    SOS_GL(void, Uniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+    SOS_GL(void, DisableVertexAttribArray, GLuint);
+    SOS_GL(void, VertexAttrib2f, GLuint, GLfloat, GLfloat);
+    SOS_GL(void, GenerateMipmap, GLenum);
+    SOS_GL(const GLubyte *, GetStringi, GLenum, GLuint);
     // Off-screen scene targets and GPU timing (core in OpenGL 3.3).
-    STARTA_GL(void, GenRenderbuffers, GLsizei, GLuint *);
-    STARTA_GL(void, DeleteRenderbuffers, GLsizei, const GLuint *);
-    STARTA_GL(void, BindRenderbuffer, GLenum, GLuint);
-    STARTA_GL(void, RenderbufferStorage, GLenum, GLenum, GLsizei, GLsizei);
-    STARTA_GL(void, RenderbufferStorageMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei);
-    STARTA_GL(void, FramebufferRenderbuffer, GLenum, GLenum, GLenum, GLuint);
-    STARTA_GL(void, BlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint,
+    SOS_GL(void, GenRenderbuffers, GLsizei, GLuint *);
+    SOS_GL(void, DeleteRenderbuffers, GLsizei, const GLuint *);
+    SOS_GL(void, BindRenderbuffer, GLenum, GLuint);
+    SOS_GL(void, RenderbufferStorage, GLenum, GLenum, GLsizei, GLsizei);
+    SOS_GL(void, RenderbufferStorageMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    SOS_GL(void, FramebufferRenderbuffer, GLenum, GLenum, GLenum, GLuint);
+    SOS_GL(void, BlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint,
               GLbitfield, GLenum);
-    STARTA_GL(void, GenQueries, GLsizei, GLuint *);
-    STARTA_GL(void, DeleteQueries, GLsizei, const GLuint *);
-    STARTA_GL(void, BeginQuery, GLenum, GLuint);
-    STARTA_GL(void, EndQuery, GLenum);
-    STARTA_GL(void, GetQueryObjectui64v, GLuint, GLenum, std::uint64_t *);
-#undef STARTA_GL
+    SOS_GL(void, GenQueries, GLsizei, GLuint *);
+    SOS_GL(void, DeleteQueries, GLsizei, const GLuint *);
+    SOS_GL(void, BeginQuery, GLenum, GLuint);
+    SOS_GL(void, EndQuery, GLenum);
+    SOS_GL(void, GetQueryObjectui64v, GLuint, GLenum, std::uint64_t *);
+#undef SOS_GL
 };
 inline constexpr GLenum ArrayBuffer = 0x8892, ElementArrayBuffer = 0x8893,
                         UniformBuffer = 0x8A11, StreamDraw = 0x88E0, StaticDraw = 0x88e4,
@@ -112,4 +112,4 @@ inline constexpr GLenum FramebufferTarget = 0x8D40, ReadFramebuffer = 0x8CA8,
                         NumExtensions = 0x821D, TextureMaxAnisotropyExt = 0x84FE,
                         MaxTextureMaxAnisotropyExt = 0x84FF, TimeElapsed = 0x88BF,
                         QueryResult = 0x8866, QueryResultAvailable = 0x8867;
-} // namespace starta
+} // namespace sos

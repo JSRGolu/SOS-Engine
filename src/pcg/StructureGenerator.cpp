@@ -1,5 +1,5 @@
 #include "pcg/StructureGenerator.hpp"
-namespace starta {
+namespace sos {
 StructureGenerator::StructureGenerator(const Seeds &s)
     : road(SeedRouter::derive(s, Algorithm::Structures, 1)), seeds(s) {}
 double StructureGenerator::roadDistance(double x, double z) const {
@@ -46,4 +46,4 @@ void StructureGenerator::generate(Chunk &c) const {
     wall(x - 4 + split, z - 1, 1, 3);
     wall(x + 4, z + 1, 1.2, 1.2);
 }
-} // namespace starta
+} // namespace sos

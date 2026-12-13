@@ -25,4 +25,4 @@
 - At **100%** scale with AA off, `GameHost` bypasses the off-screen `RenderTarget` (`Target = 0.00 MB`, `GPU Present = 0.00 ms`) and renders straight to the window framebuffer, remaining byte-identical to the pre-Milestone A lighting courtyard baseline.
 - `GPU Present` reads `0.00 ms` on Apple M4 because the `glBlitFramebuffer` upscale completes below 0.005 ms at `1180x740`.
 - `FP Terrain Route` draw count rises from 92 to 98 as additional terrain chunks stream in along the fixed camera path.
-- `Starta Engine Core` leaves `Starta Engine Test` untouched; this baseline reflects `Starta Engine Core` only.
+- `SOS Engine Core` leaves `SOS Engine Test` untouched; this baseline reflects `SOS Engine Core` only.

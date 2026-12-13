@@ -1,5 +1,5 @@
 #include "scene/Scene.hpp"
-namespace starta {
+namespace sos {
 namespace {
 /// Entry/exit intersections of analytic solids (including rotated OBBs).
 /// Rays starting inside report the exit.
@@ -141,4 +141,4 @@ std::optional<RayHit> PhysicsEngine::raycast(const Scene &s, Ray ray, double ran
     }
     return best;
 }
-} // namespace starta
+} // namespace sos

@@ -5,9 +5,9 @@
 #include <string>
 #include <string_view>
 
-namespace starta {
+namespace sos {
 
-/// Engine-owned keyboard key identifiers (independent of SFML so StartaCore stays headless).
+/// Engine-owned keyboard key identifiers (independent of SFML so SosCore stays headless).
 enum class KeyCode : std::uint16_t {
     Unknown = 0,
     A, B, C, D, E, F, G, H, I, J, K, L, M,
@@ -132,4 +132,4 @@ MouseButton parseMouseButton(std::string_view);
 std::string_view gamepadButtonName(GamepadButton);
 GamepadButton parseGamepadButton(std::string_view);
 
-} // namespace starta
+} // namespace sos

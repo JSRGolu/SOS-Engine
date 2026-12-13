@@ -4,7 +4,7 @@
 #include "scene/MeshComponent.hpp"
 #include <cstdint>
 #include <span>
-namespace starta {
+namespace sos {
 /// Owns one VAO/VBO pair plus optional UV buffer, skeletal skinning buffers (attributes 9..10),
 /// and element index buffer (EBO). Supports indexed drawing, GPU instancing (attributes 4..8),
 /// and tight local bounding radius. Vertex layout (9 floats) stays unchanged for determinism.
@@ -44,4 +44,4 @@ class GpuMesh {
     void draw() const;
     void drawInstanced(GLsizei instances) const;
 };
-} // namespace starta
+} // namespace sos

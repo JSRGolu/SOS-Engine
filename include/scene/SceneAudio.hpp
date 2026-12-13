@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
-namespace starta {
+namespace sos {
 class Scene;
 
 /// High-level scene audio controller owned by Scene (`scene.audio`).
@@ -67,4 +67,4 @@ class SceneAudio {
     /// and retires finished AudioClip references on the main thread.
     void sync(Scene &scene, double dt);
 };
-} // namespace starta
+} // namespace sos

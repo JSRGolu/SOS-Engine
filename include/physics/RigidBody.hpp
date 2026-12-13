@@ -2,7 +2,7 @@
 #include "core/Math.hpp"
 #include <cmath>
 
-namespace starta {
+namespace sos {
 enum class Shape { Sphere, Capsule, Box };
 /// Translational body with optional 3D orientation (used for OBB Box colliders).
 /// A capsule's segment is its half-length excluding end caps.
@@ -25,4 +25,4 @@ struct Contact {
     Vec3 normal;
     double depth;
 };
-} // namespace starta
+} // namespace sos

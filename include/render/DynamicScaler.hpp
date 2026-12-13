@@ -1,7 +1,7 @@
 #pragma once
 #include "render/GraphicsSettings.hpp"
 #include <algorithm>
-namespace starta {
+namespace sos {
 /// Adjusts render scale from GPU pass timings using a moving average, deadband hysteresis and a
 /// cooldown between transitions so the image stays stable and ignores CPU stalls.
 class DynamicScaler {
@@ -50,4 +50,4 @@ class DynamicScaler {
         return currentScale();
     }
 };
-} // namespace starta
+} // namespace sos

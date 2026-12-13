@@ -2,7 +2,7 @@
 #include "audio/AudioClip.hpp"
 #include <cstdint>
 #include <span>
-namespace starta {
+namespace sos {
 enum class WaveShape { Sine, Triangle, Saw, Square, WhiteNoise, PinkNoise };
 
 /// Simple ADSR amplitude envelope (seconds, sustain in [0, 1]).
@@ -45,4 +45,4 @@ class SoundSynth {
                                     std::uint32_t sampleRate = defaultRate,
                                     std::uint64_t seed = 7);
 };
-} // namespace starta
+} // namespace sos

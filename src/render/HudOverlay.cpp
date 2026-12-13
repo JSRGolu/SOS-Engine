@@ -6,7 +6,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace starta {
+namespace sos {
 namespace {
 
 constexpr auto kUiVS = R"(#version 330 core
@@ -790,7 +790,7 @@ void HudOverlay::draw(unsigned w, unsigned h, const Camera &camera, int fps, boo
     Vec3 ink{.94, .94, .88}, muted{.68, .73, .66}, amber{.95, .68, .36}, panel{.095, .12, .105};
     canvas.roundedRect(16, 16, 306, 98, panel, 0.88f, 6.f);
     canvas.rect(16, 16, 3, 98, amber, 1.f);
-    canvas.text(30, 27, "STARTA", 3, ink);
+    canvas.text(30, 27, "SOS", 3, ink);
     canvas.text(154, 33, "WORLD ENGINE", 1.5f, amber);
     canvas.text(30, 60,
                 std::string(biome) + "   T" + std::to_string(epoch) + "   " +
@@ -835,4 +835,4 @@ void HudOverlay::draw(unsigned w, unsigned h, const Camera &camera, int fps, boo
     draw(canvas, FrameSize::make({w, h}, {w, h}, 1));
 }
 
-} // namespace starta
+} // namespace sos

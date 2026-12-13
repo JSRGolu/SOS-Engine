@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-namespace starta {
+namespace sos {
 using MeshAsset = std::shared_ptr<const Mesh>;
 /// Optional per-vertex UV coordinates (2 floats per vertex) kept separate from Vertex (9 floats)
 /// so procedural mesh determinism hashes remain unchanged.
@@ -49,4 +49,4 @@ struct MeshComponent {
         return {asset, uvs};
     }
 };
-} // namespace starta
+} // namespace sos

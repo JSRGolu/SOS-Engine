@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
-namespace starta {
+namespace sos {
 /// Built-in zero-dependency WAV decoder (PCM 8/16/24/32-bit int and 32-bit IEEE float,
 /// mono or stereo, any sample rate). Never throws on corrupt or unsupported files.
 class AudioLoader {
@@ -13,4 +13,4 @@ class AudioLoader {
     static LoadResult<AudioClipPtr> loadWav(const std::filesystem::path &path);
     static LoadResult<AudioClipPtr> loadWavMemory(std::span<const std::uint8_t> bytes);
 };
-} // namespace starta
+} // namespace sos

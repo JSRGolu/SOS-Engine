@@ -23,7 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
-using namespace starta;
+using namespace sos;
 namespace {
 void check(bool ok, const char *message) {
     if (!ok)
@@ -587,7 +587,7 @@ Ke 0.4 0.2 0.0
           "Bone skinning palette transforms tip vertex 90 degrees around pivot");
 
     // 5. AssetCache deduplication + weak-pointer prune()
-    auto tmpObj = std::filesystem::temp_directory_path() / "starta_m2_cache_test.obj";
+    auto tmpObj = std::filesystem::temp_directory_path() / "sos_m2_cache_test.obj";
     {
         std::ofstream out(tmpObj);
         out << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
@@ -841,7 +841,7 @@ void milestone4UiInputAndSettings() {
     lighting.post.ambientOcclusion = true;
     gfx2.dynamicResolution = true;
     gfx2.vsync = false;
-    gfx2.settingsPath = "starta.cfg";
+    gfx2.settingsPath = "sos.cfg";
     for (int tab = 0; tab < 4; ++tab) {
         menu.activeTab = tab;
         canvas.items.clear();
@@ -1107,10 +1107,10 @@ void milestone5PhysicsAiAndSerialization() {
 }
 
 void phase1SecurityAndHardening() {
-    using namespace starta;
+    using namespace sos;
 
     // 1. AssetPaths::resolveWithin blocks path traversal, absolute, drive, UNC & percent-encoded escapes
-    auto tmpRoot = std::filesystem::temp_directory_path() / "starta_phase1_sandbox_test";
+    auto tmpRoot = std::filesystem::temp_directory_path() / "sos_phase1_sandbox_test";
     std::error_code ec;
     std::filesystem::create_directories(tmpRoot / "sub", ec);
     check(AssetPaths::resolveWithin(tmpRoot, "sub/tex.png").has_value(),
@@ -1494,7 +1494,7 @@ void uiV2AutonomyAndJsonTests() {
         check(!FontLoader::loadMemory(garbage, 20.f), "FontLoader rejects corrupt bytes cleanly");
         check(!FontLoader::loadMemory({}, 20.f), "FontLoader rejects empty buffer cleanly");
 
-        auto wrapped = HudCanvas::wrapText("Hello world from Starta UI v2", 90.f, 1.5f);
+        auto wrapped = HudCanvas::wrapText("Hello world from SOS UI v2", 90.f, 1.5f);
         check(wrapped.size() >= 3, "HudCanvas::wrapText wraps long strings into multiple lines");
     }
 
@@ -1758,7 +1758,7 @@ void uiV2AutonomyAndJsonTests() {
         check(!UiDocument::parse("{ invalid json"), "UiDocument rejects malformed JSON cleanly");
 
         // Atomic reloadIfModified keeps last-good document if edited file has syntax error
-        auto tmpPath = std::filesystem::temp_directory_path() / "starta_ui_v2_reload_test.ui.json";
+        auto tmpPath = std::filesystem::temp_directory_path() / "sos_ui_v2_reload_test.ui.json";
         check(reparsed.document->saveFile(tmpPath), "UiDocument::saveFile writes JSON");
         auto fromDisk = UiDocument::loadFile(tmpPath);
         check(bool(fromDisk) && fromDisk.document->nodeCount() == 7,

@@ -1,7 +1,7 @@
 #pragma once
 #include "scene/Behavior.hpp"
 #include "scene/SceneLighting.hpp"
-namespace starta {
+namespace sos {
 /// Computes physically coherent 24-hour sun direction, sunlight, twilight/night ambient,
 /// horizon/zenith sky colors, and valley height-fog tint for any hour in [0, 24).
 struct TimeOfDay {
@@ -26,4 +26,4 @@ class TimeOfDayController final : public Behavior {
     void onStart() override;
     void onUpdate(double dt) override;
 };
-} // namespace starta
+} // namespace sos

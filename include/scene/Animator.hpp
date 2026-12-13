@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
-namespace starta {
+namespace sos {
 enum class Ease { Linear, SmoothStep, EaseInOut };
 enum class Playback { Loop, PingPong, Once };
 
@@ -127,4 +127,4 @@ class Animator final : public Behavior {
     }
     double time() const { return elapsed; }
 };
-} // namespace starta
+} // namespace sos

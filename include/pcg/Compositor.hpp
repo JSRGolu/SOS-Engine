@@ -1,6 +1,6 @@
 #pragma once
 #include "core/WorldState.hpp"
-namespace starta {
+namespace sos {
 /// Dependency order: climate and height, occupancy, final carved field, vegetation.
 class Compositor {
   public:
@@ -9,4 +9,4 @@ class Compositor {
     static void buildInto(ChunkData &, const Seeds &, Coord, unsigned epoch);
     static Chunk build(const Seeds &, Coord, unsigned epoch);
 };
-} // namespace starta
+} // namespace sos

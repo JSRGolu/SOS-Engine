@@ -6,7 +6,7 @@
 #include <iostream>
 #include <thread>
 
-using namespace starta;
+using namespace sos;
 using Scan = sf::Keyboard::Scan;
 namespace {
 void require(bool condition, const char *message) {

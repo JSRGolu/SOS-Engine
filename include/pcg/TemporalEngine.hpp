@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Observer.hpp"
-namespace starta {
+namespace sos {
 struct OnEpochChanged {
     unsigned epoch;
 };
@@ -16,4 +16,4 @@ class TemporalEngine {
     void jump(unsigned value);
     void next();
 };
-} // namespace starta
+} // namespace sos

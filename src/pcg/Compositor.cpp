@@ -2,7 +2,7 @@
 #include "pcg/TerrainGenerator.hpp"
 #include "pcg/CaveGenerator.hpp"
 #include "pcg/FloraScatter.hpp"
-namespace starta {
+namespace sos {
 Chunk Compositor::build(const Seeds &seeds, Coord at, unsigned epoch) {
     Chunk chunk;
     buildInto(chunk, seeds, at, epoch);
@@ -30,4 +30,4 @@ void Compositor::restage(Chunk &chunk, const Seeds &seeds, unsigned epoch) {
     CaveGenerator::carve(chunk, seeds, structures);
     FloraScatter::scatter(chunk, seeds);
 }
-} // namespace starta
+} // namespace sos

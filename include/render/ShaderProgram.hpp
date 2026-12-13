@@ -2,7 +2,7 @@
 #include "render/GlFunctions.hpp"
 #include "core/Math.hpp"
 #include <map>
-namespace starta {
+namespace sos {
 /// Owns a linked GLSL program and reports compiler and linker diagnostics.
 class ShaderProgram {
     GlFunctions &gl;
@@ -27,4 +27,4 @@ class ShaderProgram {
     void uniform(const char *, float, float) const;
     void uniform(const char *, float, float, float, float) const;
 };
-} // namespace starta
+} // namespace sos

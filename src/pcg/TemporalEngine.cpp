@@ -1,5 +1,5 @@
 #include "pcg/TemporalEngine.hpp"
-namespace starta {
+namespace sos {
 void TemporalEngine::jump(unsigned value) {
     if (stage == value % 3) {
         return;
@@ -10,4 +10,4 @@ void TemporalEngine::jump(unsigned value) {
 void TemporalEngine::next() {
     jump(stage + 1);
 }
-} // namespace starta
+} // namespace sos

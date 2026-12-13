@@ -3,7 +3,7 @@
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <cmath>
-namespace starta {
+namespace sos {
 namespace {
 Vec3 sampleVec3(const std::vector<AnimKey<Vec3>> &keys, double t, InterpMode mode, Vec3 fallback) {
     if (keys.empty())
@@ -238,4 +238,4 @@ void AnimationPlayer::updateSkinPalettes() {
         }
     }
 }
-} // namespace starta
+} // namespace sos

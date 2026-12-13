@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstdio>
 
-namespace starta {
+namespace sos {
 namespace {
 constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
 constexpr std::uint64_t kFnvPrime = 1099511628211ull;
@@ -1626,4 +1626,4 @@ void UiToastQueue::draw(UiContext &ui, UiAnchor anchor, float offsetX, float off
     c.popLayer();
 }
 
-} // namespace starta
+} // namespace sos
