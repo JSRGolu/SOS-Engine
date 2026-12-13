@@ -65,4 +65,34 @@ Ray CameraRig::screenToWorldRay(double x, double y, const FrameSize &frame) cons
     return projection.ray(camera, frame.ndcX(x), frame.ndcY(y), frame.aspect);
 }
 
+CameraRig::ScreenPoint CameraRig::worldToScreen(Vec3 worldPos, unsigned w, unsigned h) const {
+    w = std::max(1u, w);
+    h = std::max(1u, h);
+    auto proj = projection.project(camera, worldPos, double(w) / double(h));
+    if (!proj)
+        return {};
+    ScreenPoint out;
+    out.x = float((proj->x + 1.0) * 0.5 * double(w));
+    out.y = float((1.0 - proj->y) * 0.5 * double(h));
+    out.depth = float(proj->depth);
+    out.inFront = true;
+    out.visible = out.x >= 0.f && out.x <= float(w) && out.y >= 0.f && out.y <= float(h);
+    return out;
+}
+
+CameraRig::ScreenPoint CameraRig::worldToScreen(Vec3 worldPos, const FrameSize &frame) const {
+    const float w = float(std::max(1u, frame.window.x));
+    const float h = float(std::max(1u, frame.window.y));
+    auto proj = projection.project(camera, worldPos, frame.aspect);
+    if (!proj)
+        return {};
+    ScreenPoint out;
+    out.x = float((proj->x + 1.0) * 0.5) * w;
+    out.y = float((1.0 - proj->y) * 0.5) * h;
+    out.depth = float(proj->depth);
+    out.inFront = true;
+    out.visible = out.x >= 0.f && out.x <= w && out.y >= 0.f && out.y <= h;
+    return out;
+}
+
 } // namespace starta

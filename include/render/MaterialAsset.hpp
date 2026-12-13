@@ -17,6 +17,7 @@ enum class BlendStyle { Alpha, Additive };
 struct TextureImage {
     unsigned width = 0, height = 0;
     bool srgb = true;
+    bool topDown = false; // false = OpenGL bottom-up rows (default); true = top-down UI/memory rows
     std::vector<std::uint8_t> pixels; // width * height * 4 bytes, row-major RGBA8
     bool valid() const {
         return width > 0 && height > 0 && width <= 65536u && height <= 65536u &&

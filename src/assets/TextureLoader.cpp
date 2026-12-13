@@ -52,6 +52,7 @@ LoadResult<TextureImagePtr> decodeMemory(std::span<const std::uint8_t> bytes, bo
         img->width = unsigned(w);
         img->height = unsigned(h);
         img->srgb = srgb;
+        img->topDown = !flipY;
         img->pixels.resize(std::size_t(w) * std::size_t(h) * 4);
         std::memcpy(img->pixels.data(), raw.get(), img->pixels.size());
         return LoadResult<TextureImagePtr>::success(std::move(img));
@@ -111,6 +112,7 @@ TextureImagePtr TextureLoader::swizzleGltfMetallicRoughness(const TextureImagePt
     out->width = src->width;
     out->height = src->height;
     out->srgb = false;
+    out->topDown = src->topDown;
     out->pixels.resize(src->pixels.size());
     for (std::size_t i = 0; i < src->pixels.size(); i += 4) {
         out->pixels[i] = src->pixels[i + 1];     // R = glTF G (roughness)

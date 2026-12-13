@@ -38,5 +38,15 @@ class CameraRig {
     Ray screenToWorldRay(double x, double y, unsigned width, unsigned height) const;
     /// Window coordinates, with the aspect ratio taken from the frame's drawable size.
     Ray screenToWorldRay(double x, double y, const FrameSize &) const;
+
+    struct ScreenPoint {
+        float x = 0.f, y = 0.f;
+        float depth = 0.f;
+        bool inFront = false; // true when in front of camera (x, y populated for off-screen clamping)
+        bool visible = false; // true when inFront AND inside [0, width] x [0, height]
+    };
+    /// Projects a world point into top-left window coordinates matching screenToWorldRay/Renderer.
+    ScreenPoint worldToScreen(Vec3 worldPos, unsigned width, unsigned height) const;
+    ScreenPoint worldToScreen(Vec3 worldPos, const FrameSize &frame) const;
 };
 } // namespace starta

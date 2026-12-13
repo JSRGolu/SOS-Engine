@@ -1,8 +1,11 @@
 #pragma once
+#include "assets/FontAsset.hpp"
 #include "assets/LoadResult.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
 #include "audio/AudioLoader.hpp"
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -47,6 +50,18 @@ class AssetCache {
         return res;
     }
 
+    LoadResult<FontAssetPtr> font(const std::filesystem::path &path, float pixelSize = 20.f) {
+        int quantized = int(std::lround(std::clamp(pixelSize, 8.f, 128.f) * 2.f));
+        std::string key = normalizeKey(path) + "|px=" + std::to_string(quantized);
+        if (auto it = fonts_.find(key); it != fonts_.end())
+            if (auto ptr = it->second.lock())
+                return LoadResult<FontAssetPtr>::success(std::move(ptr));
+        auto res = FontLoader::load(path, pixelSize);
+        if (res)
+            fonts_[key] = res.value;
+        return res;
+    }
+
     /// Removes expired weak_ptr entries whose assets are no longer referenced by any scene.
     void prune() {
         for (auto it = textures_.begin(); it != textures_.end();)
@@ -55,16 +70,20 @@ class AssetCache {
             it = it->second.expired() ? models_.erase(it) : std::next(it);
         for (auto it = sounds_.begin(); it != sounds_.end();)
             it = it->second.expired() ? sounds_.erase(it) : std::next(it);
+        for (auto it = fonts_.begin(); it != fonts_.end();)
+            it = it->second.expired() ? fonts_.erase(it) : std::next(it);
     }
 
     void clear() {
         textures_.clear();
         models_.clear();
         sounds_.clear();
+        fonts_.clear();
     }
     std::size_t textureEntryCount() const { return textures_.size(); }
     std::size_t modelEntryCount() const { return models_.size(); }
     std::size_t soundEntryCount() const { return sounds_.size(); }
+    std::size_t fontEntryCount() const { return fonts_.size(); }
 
   private:
     static std::string normalizeKey(const std::filesystem::path &path) {
@@ -75,5 +94,6 @@ class AssetCache {
     std::unordered_map<std::string, std::weak_ptr<const TextureImage>> textures_;
     std::unordered_map<std::string, std::weak_ptr<const ModelAsset>> models_;
     std::unordered_map<std::string, std::weak_ptr<const AudioClip>> sounds_;
+    std::unordered_map<std::string, std::weak_ptr<const FontAsset>> fonts_;
 };
 } // namespace starta

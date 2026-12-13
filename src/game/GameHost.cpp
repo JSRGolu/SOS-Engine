@@ -12,6 +12,7 @@
 #include "render/PresentPass.hpp"
 #include "render/RenderTarget.hpp"
 #include "render/Renderer.hpp"
+#include <SFML/Window/Clipboard.hpp>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -196,15 +197,27 @@ int GameHost::run(SceneManager &games, bool smoke) {
         if (frame.close)
             break;
 
+        bool deliverEscapeToUi = false;
         if (settingsMenu.isListening()) {
-            if (frame.cancelBinding)
+            if (frame.cancelBinding || frame.escapePressed)
                 settingsMenu.cancelListening();
             else if (frame.capturedBinding)
                 settingsMenu.applyCapturedBinding(bindings, *frame.capturedBinding);
-        } else if (settings.settingsMenu && !smoke && frame.toggleMenu) {
-            settingsMenu.open = !settingsMenu.open;
-            if (settingsMenu.open)
-                input.release();
+        } else {
+            if (settings.settingsMenu && !smoke && frame.toggleMenu) {
+                settingsMenu.open = !settingsMenu.open;
+                if (settingsMenu.open)
+                    input.release();
+            } else if (frame.escapePressed) {
+                if (settingsMenu.open) {
+                    settingsMenu.open = false;
+                } else if (ui.wantsEscape()) {
+                    deliverEscapeToUi = true;
+                } else if (settings.settingsMenu && !smoke) {
+                    settingsMenu.open = true;
+                    input.release();
+                }
+            }
         }
 
         if (settings.debugOverlay) {
@@ -288,6 +301,9 @@ int GameHost::run(SceneManager &games, bool smoke) {
         uiIn.mouseDown = frame.game.mouseLeft.down;
         uiIn.mousePressed = frame.game.mouseLeft.pressed;
         uiIn.mouseReleased = frame.game.mouseLeft.released;
+        uiIn.mouseRightDown = frame.game.mouseRight.down;
+        uiIn.mouseRightPressed = frame.game.mouseRight.pressed;
+        uiIn.mouseRightReleased = frame.game.mouseRight.released;
         uiIn.scrollY = float(frame.game.scrollY);
         uiIn.navUp = frame.navUp;
         uiIn.navDown = frame.navDown;
@@ -296,11 +312,31 @@ int GameHost::run(SceneManager &games, bool smoke) {
         uiIn.navAccept = frame.navAccept;
         uiIn.windowWidth = float(size.x);
         uiIn.windowHeight = float(size.y);
+        uiIn.dt = float(stepDt);
+        uiIn.textEntered = frame.textEntered;
+        uiIn.keyBackspace = frame.keyBackspace;
+        uiIn.keyDelete = frame.keyDelete;
+        uiIn.keyEnter = frame.keyEnter;
+        uiIn.keyEscape = deliverEscapeToUi;
+        uiIn.keyTab = frame.keyTab;
+        uiIn.keyHome = frame.keyHome;
+        uiIn.keyEnd = frame.keyEnd;
+        uiIn.keyCopy = frame.keyCopy;
+        uiIn.keyPaste = frame.keyPaste;
+        uiIn.keySelectAll = frame.keySelectAll;
+        if (frame.keyPaste)
+            uiIn.clipboardText = sf::Clipboard::getString().toAnsiString();
+        uiIn.onSetClipboard = [](std::string_view text) {
+            sf::Clipboard::setString(std::string(text));
+        };
 
         ui.beginFrame(canvas, uiIn);
         s.drawHud(canvas);
+        ui.setHostBlocked(settingsMenu.open);
         s.drawUi(ui);
-        canvas.text(24, float(size.y) - 16, selector, 1.f, {.94, .95, .86}, 0.92f);
+        ui.setHostBlocked(false);
+        if (settings.showHostBar)
+            canvas.text(24, float(size.y) - 16, selector, 1.f, {.94, .95, .86}, 0.92f);
         stats.targetBytes = target.bytes() + present.bytes() + renderer->auxTargetBytes();
         if (overlay)
             drawStats(canvas, frameSize, stats, activeAa, !smoke && settings.vsync,
@@ -310,9 +346,11 @@ int GameHost::run(SceneManager &games, bool smoke) {
         bool quitRequested = false;
         bool restartRequested = false;
         if (settingsMenu.open) {
+            canvas.pushLayer(300);
             auto actions = settingsMenu.draw(ui, settings, chosenScale, chosenAa, overlay,
                                              s.lighting, audioState, bindings,
                                              frame.game.gamepadConnected, frame.game.gamepadName);
+            canvas.popLayer();
             if (actions.graphicsChanged) {
                 settings.renderScale = chosenScale.value_or(GraphicsSettings::AutomaticScale);
                 applyWindowPacing();

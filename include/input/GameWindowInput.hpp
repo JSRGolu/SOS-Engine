@@ -12,10 +12,15 @@ struct WindowFrame {
     GameInput game;
     bool close = false, restart = false;
     bool toggleStats = false, cycleScale = false, cycleAa = false; // F3, Shift+F3, F4
-    bool toggleMenu = false;                                       // F1 / Esc / Pad Start
+    bool toggleMenu = false;                                       // F1 / Pad Start
+    bool escapePressed = false;                                    // Esc (arbitrated by GameHost)
     bool cancelBinding = false;                                    // Esc while rebinding
     std::optional<InputBinding> capturedBinding;
     bool navUp = false, navDown = false, navLeft = false, navRight = false, navAccept = false;
+    std::string textEntered;
+    bool keyBackspace = false, keyDelete = false, keyEnter = false, keyTab = false;
+    bool keyHome = false, keyEnd = false;
+    bool keyCopy = false, keyPaste = false, keySelectAll = false;
     std::optional<unsigned> selection;
 };
 

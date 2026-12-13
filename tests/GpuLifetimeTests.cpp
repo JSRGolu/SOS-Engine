@@ -1,9 +1,11 @@
 #include "assets/ModelLoader.hpp"
+#include "assets/FontAsset.hpp"
 #include "audio/AudioDevice.hpp"
 #include "audio/SoundSynth.hpp"
 #include "game/GameHost.hpp"
 #include "game/SettingsMenu.hpp"
 #include "game/UiContext.hpp"
+#include "game/UiDocument.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "render/FrameStats.hpp"
 #include "render/HudOverlay.hpp"
@@ -1375,6 +1377,127 @@ void milestone5Checks(GlFunctions &gl) {
     std::cout << "PASS v0.3 Milestone 5 checks: CameraRig sphereCast wall avoidance keeps target "
                  "unoccluded in live render\n";
 }
+void uiV2GpuChecks(GlFunctions &gl) {
+    HudOverlay hud(gl);
+    const FrameSize fs = FrameSize::make({320, 240}, {320, 240}, 1.f);
+    auto readPx = [&](int x, int yFromTop) {
+        std::array<GLubyte, 4> px{};
+        gl.BindFramebuffer(ReadFramebuffer, 0);
+        glReadPixels(x, 239 - yFromTop, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+
+    // 1. Textured Image & sRGB passthrough + topDown=false vs topDown=true vertical orientation
+    {
+        auto makeSplitTex = [](bool topDown) {
+            auto t = std::make_shared<TextureImage>();
+            t->width = 4;
+            t->height = 4;
+            t->srgb = true;
+            t->topDown = topDown;
+            t->pixels.resize(4u * 4u * 4u, 255u);
+            for (unsigned y = 0; y < 4; ++y) {
+                for (unsigned x = 0; x < 4; ++x) {
+                    // For topDown=true: rows 0..1 are RED (top), rows 2..3 are BLUE (bottom).
+                    // For topDown=false (GL bottom-up): rows 0..1 are BLUE (bottom), rows 2..3 are RED (top).
+                    bool red = topDown ? (y < 2) : (y >= 2);
+                    std::size_t off = (std::size_t(y) * 4u + x) * 4u;
+                    t->pixels[off + 0] = red ? 200u : 20u;
+                    t->pixels[off + 1] = 20u;
+                    t->pixels[off + 2] = red ? 20u : 200u;
+                    t->pixels[off + 3] = 255u;
+                }
+            }
+            return t;
+        };
+        auto texTopDown = makeSplitTex(true);
+        auto texBottomUp = makeSplitTex(false);
+
+        gl.BindFramebuffer(DrawFramebuffer, 0);
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        HudCanvas c;
+        c.image(10, 10, 80, 80, texTopDown);
+        c.image(110, 10, 80, 80, texBottomUp);
+        c.nineSlice(210, 10, 90, 80, texTopDown, 1.f, 1.f, 1.f, 1.f);
+        hud.draw(c, fs);
+
+        auto topA = readPx(50, 25);
+        auto botA = readPx(50, 75);
+        auto topB = readPx(150, 25);
+        auto botB = readPx(150, 75);
+        // Verify both render RED at top (~200, not gamma-darkened ~110!) and BLUE at bottom!
+        if (topA[0] < 175 || botA[2] < 175 || topB[0] < 175 || botB[2] < 175)
+            throw std::runtime_error("UI v2 image sRGB passthrough or topDown orientation mismatch");
+    }
+
+    // 2. SDF Circle, RadialArc (right half only), GradientRect, ShadowRect & Layer-100 Modal over Clipped Layer-0
+    {
+        gl.BindFramebuffer(DrawFramebuffer, 0);
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        HudCanvas c;
+        c.circle(50, 50, 25, {0.1, 0.9, 0.2}, 1.f);
+        // Right-half radial arc (0 -> pi clockwise from 12 o'clock): right side lit, left side empty.
+        c.radialArc(140, 50, 30, 18, 0.f, 3.1415926f, {0.95, 0.75, 0.1}, 1.f);
+        c.gradientRect(200, 20, 100, 60, {1, 0, 0}, 1.f, {0, 0, 1}, 1.f, true, 6.f);
+        c.shadowRect(20, 130, 80, 50, 6.f, 12.f, 0.6f, {0.8, 0.8, 0.8});
+
+        // Push tiny layer-0 clip, then emit layer-100 overlay outside that clip to prove layer isolation!
+        c.pushClip(0, 0, 10, 10);
+        c.pushLayer(100);
+        c.roundedRect(140, 140, 100, 60, {0.2, 0.85, 0.95}, 1.f, 6.f);
+        c.popLayer();
+        c.popClip();
+
+        hud.draw(c, fs);
+
+        auto circCenter = readPx(50, 50);
+        auto arcRight = readPx(164, 50);
+        auto arcLeft = readPx(116, 50);
+        auto gradL = readPx(210, 50);
+        auto gradR = readPx(290, 50);
+        auto layer100Px = readPx(190, 170);
+        if (circCenter[1] < 180)
+            throw std::runtime_error("UI v2 SDF circle readback failed");
+        if (arcRight[0] < 180 || arcLeft[0] > 30)
+            throw std::runtime_error("UI v2 SDF radialArc sweep readback failed");
+        if (gradL[0] < 180 || gradR[2] < 180)
+            throw std::runtime_error("UI v2 gradientRect readback failed");
+        if (layer100Px[2] < 180)
+            throw std::runtime_error("UI v2 layer-100 overlay clipped by layer-0 scissor");
+    }
+
+    // 3. TrueType FontAsset atlas GPU upload + smooth alpha rendering (plus cache cleanup in ~HudOverlay)
+    {
+        auto font = std::make_shared<FontAsset>();
+        font->cacheId = 999001ull;
+        font->pixelSize = 20.f;
+        font->ascent = 16.f;
+        font->descent = -4.f;
+        font->lineHeight = 20.f;
+        font->atlasWidth = 16;
+        font->atlasHeight = 16;
+        font->atlasAlpha.assign(16u * 16u, 255u);
+        auto &gA = font->glyphs['A' - 0x20];
+        gA = {0.f, 0.f, 1.f, 1.f, 0.f, -14.f, 14.f, 14.f, 16.f, true};
+
+        gl.BindFramebuffer(DrawFramebuffer, 0);
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        HudCanvas c;
+        c.text(40, 40, "A", 1.f, {1.0, 0.9, 0.2}, 1.f, font);
+        hud.draw(c, fs);
+        auto px = readPx(46, 48);
+        if (px[0] < 180 || px[1] < 150)
+            throw std::runtime_error("UI v2 TrueType FontAsset GPU rendering failed");
+    }
+
+    if (glGetError() != GL_NO_ERROR)
+        throw std::runtime_error("OpenGL error during UI v2 GPU checks");
+    std::cout << "PASS UI v2 GPU checks: sRGB/topDown images & 9-slice, TrueType FontAsset, "
+                 "SDF circle/radialArc/gradient/shadow, and Z-layer isolation\n";
+}
 void lightingChecks(GlFunctions &gl) {
     struct Stage : Scene {void build() override {}} stage;
     Renderer renderer(gl);
@@ -1474,6 +1597,7 @@ int main() {
         milestone3Checks(gl);
         milestone4Checks(gl);
         milestone5Checks(gl);
+        uiV2GpuChecks(gl);
         WorldState world;
         TemporalEngine time;
         {

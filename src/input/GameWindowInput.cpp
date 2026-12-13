@@ -190,7 +190,9 @@ void GameWindowInput::pollGamepad(GameInput &out, float deadzone) {
 
 WindowFrame GameWindowInput::poll(bool fps, bool uiCapturesMouse, bool uiCapturesKeyboard,
                                   bool captureNextBinding, const InputMap *bindings) {
-    if (!fps || uiCapturesMouse)
+    // Only release active FPS capture when exiting FPS or a modal/textInput/menu grabs keyboard;
+    // passive HUD hover does not drop mid-turn FPS capture.
+    if (!fps || uiCapturesKeyboard)
         capture(false);
 
     prevKeyDown_ = keyDown_;
@@ -233,6 +235,14 @@ WindowFrame GameWindowInput::poll(bool fps, bool uiCapturesMouse, bool uiCapture
             }
             continue;
         }
+        if (event.type == sf::Event::TextEntered) {
+            if (uiCapturesKeyboard && !captureNextBinding) {
+                std::uint32_t u = event.text.unicode;
+                if (u >= 0x20u && u <= 0x7Eu)
+                    frame.textEntered.push_back(static_cast<char>(u));
+            }
+            continue;
+        }
         if (event.type == sf::Event::JoystickButtonPressed && captureNextBinding) {
             auto gb = mapRawJoystickButton(event.joystickButton.button);
             if (gb != GamepadButton::Count)
@@ -263,7 +273,7 @@ WindowFrame GameWindowInput::poll(bool fps, bool uiCapturesMouse, bool uiCapture
 
         if (event.key.code == K::Escape) {
             release();
-            frame.toggleMenu = true;
+            frame.escapePressed = true;
             continue;
         }
         if (event.key.code == K::F1) {
@@ -271,22 +281,35 @@ WindowFrame GameWindowInput::poll(bool fps, bool uiCapturesMouse, bool uiCapture
             frame.toggleMenu = true;
             continue;
         }
-        if (event.key.code == K::F3) {
-            (event.key.shift ? frame.cycleScale : frame.toggleStats) = true;
-            continue;
-        }
-        if (event.key.code == K::F4) {
-            frame.cycleAa = true;
-            continue;
+        if (!uiCapturesKeyboard) {
+            if (event.key.code == K::F3) {
+                (event.key.shift ? frame.cycleScale : frame.toggleStats) = true;
+                continue;
+            }
+            if (event.key.code == K::F4) {
+                frame.cycleAa = true;
+                continue;
+            }
         }
 
         if (uiCapturesKeyboard) {
-            if (event.key.code == K::Up) frame.navUp = true;
+            const bool mod = event.key.control || event.key.system;
+            if (mod && event.key.code == K::C) frame.keyCopy = true;
+            else if (mod && event.key.code == K::V) frame.keyPaste = true;
+            else if (mod && event.key.code == K::A) frame.keySelectAll = true;
+            else if (event.key.code == K::Up) frame.navUp = true;
             else if (event.key.code == K::Down) frame.navDown = true;
             else if (event.key.code == K::Left) frame.navLeft = true;
             else if (event.key.code == K::Right) frame.navRight = true;
-            else if (event.key.code == K::Enter || event.key.code == K::Space)
+            else if (event.key.code == K::Enter) {
                 frame.navAccept = true;
+                frame.keyEnter = true;
+            } else if (event.key.code == K::Space) frame.navAccept = true;
+            else if (event.key.code == K::Backspace) frame.keyBackspace = true;
+            else if (event.key.code == K::Delete) frame.keyDelete = true;
+            else if (event.key.code == K::Tab) frame.keyTab = true;
+            else if (event.key.code == K::Home) frame.keyHome = true;
+            else if (event.key.code == K::End) frame.keyEnd = true;
             continue;
         }
 

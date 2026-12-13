@@ -32,6 +32,7 @@ struct GraphicsSettings {
     bool depthPrePass = false;            // opt-in Z pre-pass for dense scenes with heavy overdraw
     bool settingsMenu = true;             // Milestone 4: F1 / Esc live in-game settings overlay
     bool pauseOnSettingsMenu = false;     // keep 3D scene running live behind settings by default
+    bool showHostBar = true;              // UI v2: set false to hide GameHost's bottom selector strip
     std::string settingsPath;             // optional .cfg file path for auto load/save
 #ifdef NDEBUG
     bool debugOverlay = false;            // F3 frame stats and render-scale cycling

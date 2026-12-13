@@ -2,7 +2,7 @@
 
 **Starta Engine Core** is a self-contained, reusable **C++20** 3D game and application engine for desktop platforms (**macOS**, **Windows**, and **Linux**). Embed it into any project via CMake, link a single static library target, and author your scenes, behaviors, assets, and executable cleanly outside the engine tree.
 
-Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (OpenGL 3.3 Core), transparency pipeline, GPU-instanced HDR particle system, 3D ribbon trails, dynamic 24-hour atmosphere & height fog, translucent full-ASCII immediate-mode UI (`HudCanvas` / `UiContext`) with a built-in live 4-tab Settings menu, rebindable keyboard/mouse/gamepad input (`InputMap`), `.obj`/`.mtl` and glTF 2.0 (`.glb`/`.gltf`) model & skeletal animation importing, a 100% in-house 3D spatial audio & DSP engine (CoreAudio / WASAPI / ALSA), physics & raycasting, and streamed procedural terrain.
+Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (OpenGL 3.3 Core), transparency pipeline, GPU-instanced HDR particle system, 3D ribbon trails, dynamic 24-hour atmosphere & height fog, a hybrid **UI v2** system (TrueType `.ttf` fonts, textured images & 9-slice panels, SDF circles/radial gauges/gradients/shadows, responsive anchors, composable immediate-mode `UiContext` + optional data-driven JSON `UiDocument`, custom-widget `interact()` primitives, and a built-in live 4-tab Settings menu), rebindable keyboard/mouse/gamepad input (`InputMap`), `.obj`/`.mtl` and glTF 2.0 (`.glb`/`.gltf`) model & skeletal animation importing, a 100% in-house 3D spatial audio & DSP engine (CoreAudio / WASAPI / ALSA), physics & raycasting, and streamed procedural terrain.
 
 > **Note:** This engine is developed using generative AI.
 
@@ -21,7 +21,7 @@ Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer 
   - [5. Lighting, Shadows, Reflections & Post-Processing](#5-lighting-shadows-reflections--post-processing)
   - [6. HDR Particles, 3D Ribbon Trails & Dynamic Atmosphere](#6-hdr-particles-3d-ribbon-trails--dynamic-atmosphere)
   - [7. Built-in 3D Audio Engine & DSP](#7-built-in-3d-audio-engine--dsp)
-  - [8. Physics, Picking, Cameras & Native HUD](#8-physics-picking-cameras--native-hud)
+  - [8. Physics, Picking, Cameras & Hybrid UI v2 (Immediate-Mode + JSON)](#8-physics-picking-cameras--hybrid-ui-v2-immediate-mode--json)
   - [9. Streamed Procedural Worlds](#9-streamed-procedural-worlds)
 - [Render Pipeline & Performance](#render-pipeline--performance)
 - [Building & Running Engine Tests](#building--running-engine-tests)
@@ -67,11 +67,12 @@ Starta provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer 
 - **100% In-House C++20 DSP:** 64-voice **48 kHz** (scalable up to 384 kHz) float32 stereo `AudioMixer` with 128-byte cache-line-aligned lock-free SPSC queues, zero heap allocations or `free()` calls on the audio thread, hardware FTZ/DAZ + `NaN`-safe DSP, 4-point Hermite resampling, micro-ramp click suppression, smart voice stealing, 5 mixing buses (`Master`, `Sfx`, `Music`, `Ambience`, `Ui`), per-voice Biquad filters, 8-comb/4-allpass algorithmic `StereoReverb` (`Room`, `Hall`, `Cave`, `Outdoor`), and a Master soft-knee limiter.
 - **3D Spatialization & Synthesis:** Constant-power stereo panning, `InverseClamped` / `Linear` / `Exponential` attenuation, rear-hemisphere & distance air-absorption rolloff, Doppler pitch shifting, music cross-fading, zero-dependency `.wav` decoding (8/16/24/32-bit PCM & 32-bit float), procedural `SoundSynth`, and native CoreAudio / WASAPI / ALSA streaming.
 
-### UI, HUD, Input & Live Settings (v0.3 M4)
-- **Upgraded 2D UI Renderer (`HudOverlay`):** Single-batch OpenGL 3.3 Core shader with procedural 8 KB `GL_R8` (`GL_NEAREST`) **full printable ASCII** (`0x20`–`0x7E`, 95 glyphs with lowercase descenders) + 8 built-in UI icons, analytical **SDF rounded & bordered panels**, alpha blending, and Retina-aware `glScissor` clipping stacks.
-- **Immediate-Mode UI Toolkit (`UiContext` & `Scene::drawUi`):** Translucent frosted-glass panels (`beginPanel`/`endPanel`), rows, `button`, `toggle`, `slider` (click-drag + scroll wheel), `cycle`, `tabs`, `keyBindButton`, deferred tooltips, keyboard/gamepad focus navigation, and Dear ImGui-style `wantCaptureMouse` click-through prevention.
-- **Built-In Live Settings Overlay (`SettingsMenu` & `SettingsCodec`):** Press **`F1`** or **`Esc`** (or **`Pad Start`**) in any `GameHost` app to tune **Graphics** (render scale, dynamic res, AA, VSync, frame cap, Z-prepass, shadows), **Post** (tone map, exposure, bloom, SSAO, saturation), **Audio** (5 bus volumes/mutes, reverb, test chime), and **Controls** (sensitivity, invert Y, deadzone, live key/mouse/gamepad rebinding) while the 3D scene keeps running live behind the menu (with an optional `"Paused"` toggle and `.cfg` persistence via `GraphicsSettings::settingsPath`).
-- **Expanded Input & Gamepad (`InputMap` & `GameInput`):** Engine-owned `KeyCode`/`MouseButton`/`GamepadButton` actions (`input.actionPressed("Dash")`), Left/Right/Middle mouse edge transitions (`down`/`pressed`/`released`), scroll wheel (`scrollX`/`scrollY`), and cross-platform SFML `sf::Joystick` analog sticks (isotropic scaled radial deadzone) and auto-calibrated triggers.
+### UI v2, HUD, Input & Live Settings (Hybrid Immediate-Mode + JSON)
+- **Full-Autonomy 2D Renderer (`HudOverlay` & `HudCanvas`):** Single-pass OpenGL 3.3 Core batcher supporting the built-in crisp 5×8 ASCII bitmap font + 8 UI icons, **TrueType (`.ttf`/`.otf`) font atlases** (`FontLoader`/`FontAsset` via privately vendored `stb_truetype.h` with 2× HiDPI oversampling and word wrapping), **textured images & 9-slice panels** (reusing `TextureLoader`/`AssetCache` with automatic sRGB passthrough & vertical orientation), analytical SDF **rounded/bordered panels, circles, radial arcs (cooldowns/health rings), linear gradients, soft drop shadows**, **Z-ordered overlay layers** (`pushLayer`/`popLayer`), and Retina-aware `glScissor` clipping.
+- **Composable Immediate-Mode Toolkit (`UiContext` & `Scene::drawUi`):** Responsive screen anchoring (`UiAnchor::TopLeft`..`BottomRight`/`Stretch`), `Interactive`/`Passive`/`FramelessPassive` panels, nested `VStack`/`HStack`/`Grid`/`ScrollArea` containers, scoped style stack (`pushTheme`/`pushFont`/`pushAccent`/`popTheme`) with 4 presets (`darkGlass`, `light`, `minimal`, `highContrast`), deferred `beginModal`/`beginPopup`/`UiToastQueue`/tooltips, **custom-widget escape hatch** (`ui.allocateRect` + `ui.interact` with hover/click/right-click/drag/focus/tooltip), and core widgets (`button`, `image`, `imageButton`, `toggle`, `checkbox`, `radioButton`, `slider`, `cycle`, `dropdown`, `tabs`, `textInput` with caret/clipboard, `progressBar`, `radialGauge`, `collapsingHeader`, `badge`, `wrappedText`, `keyBindButton`).
+- **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load, serialize, and live-reload (`reloadIfModified`) declarative `.ui.json` screens & HUDs that render directly through `UiContext` — bind C++ callbacks, live values, visibility predicates, and embedded `"custom"` immediate-mode slots (`bindCustom`) in one unified pipeline, with path-traversal sandboxing.
+- **Built-In Live Settings Overlay & Host Chrome Control (`SettingsMenu`, `SettingsCodec`, `GraphicsSettings::showHostBar`):** Press **`F1`** or **`Esc`** (or **`Pad Start`**) in any `GameHost` app to open the host-layered 4-tab Settings menu (**Graphics**, **Post**, **Audio**, **Controls**) with `.cfg` persistence; `Esc` cleanly arbitrates scene `textInput`/modals/popups first, and set `graphics.showHostBar = false` when a game wants 100% control over screen chrome.
+- **Expanded Input, Text Entry & Gamepad (`InputMap` & `GameInput`):** Engine-owned `KeyCode`/`MouseButton`/`GamepadButton` actions (`input.actionPressed("Dash")`), Left/Right/Middle mouse transitions, scroll wheel, `sf::Event::TextEntered` & clipboard routing (suppressing gameplay hotkeys while typing), and cross-platform SFML `sf::Joystick` sticks & triggers.
 
 ### Physics, AI Navigation, Serialization & Procedural Worlds (v0.3 M5)
 - **3D Physics, OBBs & Volumetric Queries:** Oriented Box (OBB) 15-axis SAT + exact Segment-OBB capsule/ramp collision, symmetrical 32-bit `PhysicsLayer` bitmask filtering (`ColliderComponent::layer`/`mask`), full `onCollisionEnter/Stay/Exit` & `onTriggerEnter/Stay/Exit` lifecycle (including destroy-inside-trigger safety), OBB-aware `raycast`, exact Minkowski `sphereCast`, conservative-advancement `capsuleCast`, `overlapSphere`/`overlapBox`, and one-line third-person camera wall avoidance (`CameraRig::avoidCollisions = true`).
@@ -404,20 +405,57 @@ src.lowPassCutoff = 1200.f; // Optional muffled/occluded low-pass filter
 drone.audioSource = src;
 ```
 
-### 8. Physics, Picking, Cameras & Native HUD
+### 8. Physics, Picking, Cameras & Hybrid UI v2 (Immediate-Mode + JSON)
 
-Headers: [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`RigidBodyComponent.hpp`](include/scene/RigidBodyComponent.hpp) · [`CharacterMotor.hpp`](include/game/CharacterMotor.hpp) · [`CameraRig.hpp`](include/render/CameraRig.hpp) · [`HudCanvas.hpp`](include/game/HudCanvas.hpp)
+Headers: [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`RigidBodyComponent.hpp`](include/scene/RigidBodyComponent.hpp) · [`CharacterMotor.hpp`](include/game/CharacterMotor.hpp) · [`CameraRig.hpp`](include/render/CameraRig.hpp) · [`HudCanvas.hpp`](include/game/HudCanvas.hpp) · [`UiContext.hpp`](include/game/UiContext.hpp) · [`UiDocument.hpp`](include/game/UiDocument.hpp) · [`FontAsset.hpp`](include/assets/FontAsset.hpp)
 
 - Attach `ColliderComponent` (`Shape::Box`, `Shape::Sphere`, `Shape::Capsule`) for static geometry, add `RigidBodyComponent` for dynamic simulation, or set `isTrigger = true` for overlap volumes.
-- Override `Behavior::onCollisionEnter` / `onTriggerEnter` to react to contacts.
-- Raycast from screen clicks accurately at any render scale or Retina DPI:
+- Override `Behavior::onCollisionEnter` / `onTriggerEnter` (and `Stay`/`Exit`) to react to contacts.
+- Raycast from screen clicks or project 3D world markers onto the 2D HUD accurately at any render scale or Retina DPI:
   ```cpp
   Ray ray = rig.screenToWorldRay(input.mouseX, input.mouseY, input.width, input.height);
   if (auto hit = physics.raycast(*this, ray, 100.0)) {
       // hit->point, hit->normal, hit->entity (nullptr when hitting streamed terrain)
   }
+
+  // Floating 3D health bar / nameplate over an entity
+  if (auto sp = rig.worldToScreen(enemyPos + Vec3{0, 2.2, 0}, input.width, input.height); sp.visible) {
+      hud.bar(sp.x - 32.f, sp.y - 8.f, 64.f, 8.f, enemyHpFrac, {0.92, 0.26, 0.24});
+  }
   ```
-- Draw crisp native-resolution overlays in `Scene::drawHud(HudCanvas&)` using `hud.rect(...)`, `hud.text(...)`, `hud.bar(...)`, and `hud.crosshair(...)`.
+- **Immediate-Mode UI (`Scene::drawUi(UiContext&)`):** Build responsive anchored HUDs, nested stacks/grids, custom TrueType fonts, textured buttons, modals, dropdowns, text inputs, radial gauges, or your own custom widgets via `ui.allocateRect` + `ui.interact`:
+  ```cpp
+  void drawUi(starta::UiContext& ui) override {
+      if (ui.beginAnchoredPanel("Hud", starta::UiAnchor::TopLeft, 280, 130, 16, 16, "HERO",
+                                starta::UiPanelMode::Passive)) {
+          ui.progressBar("HP", hp / maxHp, {0.90, 0.26, 0.24}, "85 / 100");
+          if (ui.beginHStack("Bar", 30.f)) {
+              if (ui.button("INVENTORY", 0.f, true)) showBag = !showBag;
+              ui.badge("LVL 7", {0.96, 0.68, 0.30});
+              ui.endHStack();
+          }
+          ui.endPanel();
+      }
+      // Build any custom widget with built-in hit-testing, focus, drag & tooltips:
+      auto slot = ui.allocateRect(120, 40);
+      if (auto st = ui.interact("SkillWheel", slot); st.clicked) triggerSkill();
+      ui.tooltip("Press or click to cast");
+  }
+  ```
+- **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load declarative `.ui.json` screens/HUDs and bind C++ callbacks, live values, and embedded `"custom"` immediate-mode slots:
+  ```cpp
+  auto loaded = starta::UiDocument::loadFile("Assets/ui/hud.ui.json", &cache);
+  starta::UiBindings bindings;
+  bindings.bindFloat("hp_bar", &hpFraction);
+  bindings.onClick("play_btn", [&] { startMatch(); });
+  bindings.bindCustom("minimap_slot", [&](starta::UiContext& ui, starta::UiRect r) {
+      drawMinimap(ui.canvas(), r);
+  });
+  // Inside Scene::drawUi(UiContext& ui):
+  loaded.document->reloadIfModified(&cache); // Optional live hot-reload during dev
+  loaded.document->draw(ui, bindings);
+  ```
+- Set `graphics.showHostBar = false` on `GraphicsSettings` to hide `GameHost`'s bottom selector strip when your game provides its own full-screen menus and HUD.
 
 ### 9. Streamed Procedural Worlds
 
@@ -465,7 +503,7 @@ ctest --test-dir build --output-on-failure
 | --- | --- |
 | **`StartaDeterminism`** | Bit-exact seed isolation, repeatable terrain/biome/cave generation, chunk seam parity, physics stability, camera basis, fixed clock, and temporal replay |
 | **`StartaSimulation`** | Repeated multi-chunk movement, streaming/eviction budgets, physics impulses, and pool/queue bounds stress tests |
-| **`StartaScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
+| **`StartaScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `FontLoader` (TrueType `.ttf` baking & `wrapText`), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `CameraRig::worldToScreen`, `UiContext` anchors/stacks/grids/modals/dropdowns/`textInput`/`interact()`, `UiDocument` JSON parse/serialize/bindings/security/`reloadIfModified`, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
 | **`StartaAudio`** | Offline WAV (8/16/24/32-bit float + malformed-chunk/NaN safety) decoding, `SoundSynth`, `AssetCache::sound`, 44.1→48 kHz Hermite resampling, 3D panning/attenuation/air-absorption, Doppler shifts, Cave & 96 kHz reverb tails, per-voice Biquad filtering, bus mute isolation, 64-voice stealing, Master soft limiter, SPSC RT-safety, and `SceneAudio`/`AudioSourceComponent` lifecycle |
 | **`StartaEngineLink`** | Headless compile/link smoke test for `StartaEngineLib` platform backends (`AudioDevice`, `GameHost`, `FrameSize`, `NOMINMAX` hygiene, and stack-footprint bounds) |
 
@@ -503,7 +541,7 @@ cmake --build build --target StartaGpuTests --parallel
 ./build/StartaGpuTests
 ```
 
-`StartaGpuTests` verifies framebuffer readbacks for shadows, moving lights, picking across `100/85/75/50%` scales & 2× DPI, native HUD sharpness, 200-resize churn, HDR/sRGB ramp, MSAA/FXAA, procedural PBR, bloom, 2-cascade shadows, reflection probes, planar water, SSAO, frustum culling, auto-instancing, culling/winding, depth pre-pass, UV-mapped OBJ, Normal/Parallax/Emissive maps, GPU skeletal skinning & skinned shadows, Alpha-Cutout perforated shadows, back-to-front sorted glass, 2,000 instanced HDR particles in 1 batch, 3D ribbon trails, analytic height fog & dynamic sky, **0 live GL objects after shutdown** (`glIs*` driver queries), native audio output lifecycle, and a 90-frame `GameHost` smoke test.
+`StartaGpuTests` verifies framebuffer readbacks for shadows, moving lights, picking across `100/85/75/50%` scales & 2× DPI, native HUD sharpness, 200-resize churn, HDR/sRGB ramp, MSAA/FXAA, procedural PBR, bloom, 2-cascade shadows, reflection probes, planar water, SSAO, frustum culling, auto-instancing, culling/winding, depth pre-pass, UV-mapped OBJ, Normal/Parallax/Emissive maps, GPU skeletal skinning & skinned shadows, Alpha-Cutout perforated shadows, back-to-front sorted glass, 2,000 instanced HDR particles in 1 batch, 3D ribbon trails, analytic height fog & dynamic sky, UI v2 textured images & 9-slice (sRGB passthrough & `topDown` orientation), TrueType `FontAsset` rendering, SDF circles/radial arcs/gradients/shadows, Z-layer isolation, **0 live GL objects after shutdown** (`glIs*` driver queries), native audio output lifecycle, and a 90-frame `GameHost` smoke test.
 
 On macOS, `StartaMouseTests` and `StartaWindowKeysTests` are also available as optional targets.
 
@@ -516,11 +554,11 @@ Starta Engine Core/
 ├── .github/workflows/ci.yml # 3-OS CI matrix (macOS ARM64, Windows MSVC, Linux GCC + Sanitizers)
 ├── CMakeLists.txt           # StartaCore, StartaEngineLib, sanitizer/LTO options, and test targets
 ├── include/
-│   ├── assets/              # AssetCache, AssetPaths, ModelAsset, ModelLoader, TextureLoader
+│   ├── assets/              # AssetCache, AssetPaths, FontAsset/FontLoader, ModelAsset, ModelLoader, TextureLoader
 │   ├── audio/               # AudioClip, AudioDevice, AudioDsp, AudioLoader, AudioMixer, SoundSynth
 │   ├── core/                # Math (Vec3/Quat/Mat4), FixedClock, WorldState, SeedRouter, EventQueue
-│   ├── game/                # GameHost, GameInput, CharacterMotor, HudCanvas, WindowSurface
-│   ├── input/               # GameWindowInput, RelativeMouse, MovementKeys, Command
+│   ├── game/                # GameHost, GameInput, CharacterMotor, HudCanvas, UiContext, UiDocument, SettingsMenu, ...
+│   ├── input/               # GameWindowInput, RelativeMouse, MovementKeys, Command, InputMap
 │   ├── mesh/                # PrimitiveFactory, MarchingCubes, ChunkMesher
 │   ├── pcg/                 # Biome/Terrain/Cave/Structure/Flora generators, Noise, TemporalEngine
 │   ├── physics/             # PhysicsEngine, CollisionWorld, RigidBody, Solver, Ray
@@ -529,7 +567,7 @@ Starta Engine Core/
 │   ├── scene/               # Scene, Entity, Behavior, AnimationPlayer, ParticleEmitter, Trail, TimeOfDay, ...
 │   └── world/               # ChunkStreamer
 ├── src/                     # Implementations matching include/ (plus platform AudioDevice/Mouse/Surface)
-├── third_party/             # Privately vendored stb_image.h (internal only, never in public headers)
+├── third_party/             # Privately vendored stb_image.h & stb_truetype.h (internal only, never in public headers)
 ├── tests/                   # Headless CTests + StartaGpuTests + macOS input suites
 └── docs/                    # Lighting comparisons (docs/lighting/) and Apple M4 benchmarks (docs/perf/)
 ```

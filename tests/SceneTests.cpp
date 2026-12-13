@@ -2,11 +2,13 @@
 #include "ai/NavGrid.hpp"
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
+#include "assets/FontAsset.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
 #include "game/SettingsCodec.hpp"
 #include "game/SettingsMenu.hpp"
 #include "game/UiContext.hpp"
+#include "game/UiDocument.hpp"
 #include "input/InputMap.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "render/DynamicScaler.hpp"
@@ -1326,6 +1328,453 @@ void phase1SecurityAndHardening() {
               "SettingsCodec rejects NaN/Inf values without poisoning audio/camera/gamepad");
     }
 }
+
+std::vector<std::uint8_t> makeMinimalValidTtf() {
+    // Minimal 7-table TrueType font (cmap, glyf, head, hhea, hmtx, loca, maxp) with 2 glyphs:
+    // glyph 0 (.notdef) and glyph 1 (filled box for printable ASCII 0x21..0x7E), space = 0x20.
+    auto put16 = [](std::vector<std::uint8_t> &b, std::uint16_t v) {
+        b.push_back(std::uint8_t((v >> 8) & 0xFF));
+        b.push_back(std::uint8_t(v & 0xFF));
+    };
+    auto put32 = [](std::vector<std::uint8_t> &b, std::uint32_t v) {
+        b.push_back(std::uint8_t((v >> 24) & 0xFF));
+        b.push_back(std::uint8_t((v >> 16) & 0xFF));
+        b.push_back(std::uint8_t((v >> 8) & 0xFF));
+        b.push_back(std::uint8_t(v & 0xFF));
+    };
+
+    // head (54 bytes): unitsPerEm=1000, indexToLocFormat=0 (short offsets)
+    std::vector<std::uint8_t> head(54, 0);
+    auto set16 = [](std::vector<std::uint8_t> &b, std::size_t off, std::uint16_t v) {
+        b[off] = std::uint8_t((v >> 8) & 0xFF);
+        b[off + 1] = std::uint8_t(v & 0xFF);
+    };
+    auto set32 = [](std::vector<std::uint8_t> &b, std::size_t off, std::uint32_t v) {
+        b[off] = std::uint8_t((v >> 24) & 0xFF);
+        b[off + 1] = std::uint8_t((v >> 16) & 0xFF);
+        b[off + 2] = std::uint8_t((v >> 8) & 0xFF);
+        b[off + 3] = std::uint8_t(v & 0xFF);
+    };
+    set32(head, 0, 0x00010000u);
+    set32(head, 12, 0x5F0F3CF5u); // magicNumber
+    set16(head, 18, 1000u);       // unitsPerEm
+    set16(head, 40, 600u);        // xMax
+    set16(head, 42, 800u);        // yMax
+    set16(head, 50, 0u);          // indexToLocFormat = short
+
+    // hhea (36 bytes): ascent=800, descent=-200, numberOfHMetrics=2
+    std::vector<std::uint8_t> hhea(36, 0);
+    set32(hhea, 0, 0x00010000u);
+    set16(hhea, 4, 800u);
+    set16(hhea, 6, std::uint16_t(std::int16_t(-200)));
+    set16(hhea, 34, 2u);
+
+    // maxp (6 bytes): version 0.5 or 1.0 (32 bytes), numGlyphs=2
+    std::vector<std::uint8_t> maxp(32, 0);
+    set32(maxp, 0, 0x00010000u);
+    set16(maxp, 4, 2u);
+
+    // hmtx (8 bytes): 2 glyphs, advanceWidth=600, lsb=50
+    std::vector<std::uint8_t> hmtx;
+    put16(hmtx, 500u); put16(hmtx, 0u);
+    put16(hmtx, 600u); put16(hmtx, 50u);
+
+    // glyf: glyph 0 empty (0 bytes), glyph 1 simple square contour (100,0)-(500,0)-(500,700)-(100,700)
+    std::vector<std::uint8_t> glyf;
+    put16(glyf, 1u);   // numberOfContours = 1
+    put16(glyf, 100u); // xMin
+    put16(glyf, 0u);   // yMin
+    put16(glyf, 500u); // xMax
+    put16(glyf, 700u); // yMax
+    put16(glyf, 3u);   // endPtsOfContours[0] = 3 (4 points)
+    put16(glyf, 0u);   // instructionLength = 0
+    // Flags: 4 on-curve points using 16-bit signed deltas (bit 0 = on-curve)
+    for (int i = 0; i < 4; ++i)
+        glyf.push_back(0x01u);
+    // x deltas: +100, +400, 0, -400
+    put16(glyf, 100u);
+    put16(glyf, 400u);
+    put16(glyf, 0u);
+    put16(glyf, std::uint16_t(std::int16_t(-400)));
+    // y deltas: 0, 0, +700, 0
+    put16(glyf, 0u);
+    put16(glyf, 0u);
+    put16(glyf, 700u);
+    put16(glyf, 0u);
+    while (glyf.size() % 4 != 0)
+        glyf.push_back(0u);
+
+    // loca (short format, 3 entries: glyph0=0, glyph1=0, end=glyf.size()/2)
+    std::vector<std::uint8_t> loca;
+    put16(loca, 0u);
+    put16(loca, 0u);
+    put16(loca, std::uint16_t(glyf.size() / 2));
+
+    // cmap: platform 3, encoding 1, format 4 mapping [0x21..0x7E] -> glyph 1, [0xFFFF] -> 0
+    std::vector<std::uint8_t> cmap;
+    put16(cmap, 0u);  // version
+    put16(cmap, 1u);  // numTables
+    put16(cmap, 3u);  // platformID = Windows
+    put16(cmap, 1u);  // encodingID = Unicode BMP
+    put32(cmap, 12u); // offset to subtable
+    // Format 4 subtable (2 segments: 0x21..0x7E and 0xFFFF)
+    const std::uint16_t segCount = 2;
+    const std::uint16_t subLen = std::uint16_t(16 + segCount * 8);
+    put16(cmap, 4u);            // format
+    put16(cmap, subLen);        // length
+    put16(cmap, 0u);            // language
+    put16(cmap, segCount * 2);  // segCountX2
+    put16(cmap, 4u);            // searchRange
+    put16(cmap, 1u);            // entrySelector
+    put16(cmap, 0u);            // rangeShift
+    put16(cmap, 0x7Eu);         // endCode[0]
+    put16(cmap, 0xFFFFu);       // endCode[1]
+    put16(cmap, 0u);            // reservedPad
+    put16(cmap, 0x21u);         // startCode[0]
+    put16(cmap, 0xFFFFu);       // startCode[1]
+    // idDelta: map every codepoint in [0x21..0x7E] -> glyph 1 via glyphIdArray? No, simpler:
+    // use format 4 idDelta = 1 - 0x21 for single char 'A' (0x41) -> 1 - 0x41 = -64, and let's map
+    // 0x41..0x41 -> glyph 1 so 'A' has exact glyph 1!
+    cmap[cmap.size() - 8] = 0x00u; cmap[cmap.size() - 7] = 0x41u; // endCode[0] = 'A'
+    cmap[cmap.size() - 4] = 0x00u; cmap[cmap.size() - 3] = 0x41u; // startCode[0] = 'A'
+    put16(cmap, std::uint16_t(std::int16_t(1 - 0x41))); // idDelta[0]
+    put16(cmap, 1u);                                    // idDelta[1]
+    put16(cmap, 0u);                                    // idRangeOffset[0]
+    put16(cmap, 0u);                                    // idRangeOffset[1]
+
+    struct Tbl {
+        const char *tag;
+        std::vector<std::uint8_t> data;
+    };
+    std::vector<Tbl> tables{
+        {"cmap", std::move(cmap)}, {"glyf", std::move(glyf)}, {"head", std::move(head)},
+        {"hhea", std::move(hhea)}, {"hmtx", std::move(hmtx)}, {"loca", std::move(loca)},
+        {"maxp", std::move(maxp)},
+    };
+
+    std::vector<std::uint8_t> ttf;
+    put32(ttf, 0x00010000u);
+    put16(ttf, std::uint16_t(tables.size()));
+    put16(ttf, 64u);
+    put16(ttf, 2u);
+    put16(ttf, 48u);
+
+    std::uint32_t offset = std::uint32_t(12 + tables.size() * 16);
+    for (const auto &t : tables) {
+        for (int i = 0; i < 4; ++i)
+            ttf.push_back(std::uint8_t(t.tag[i]));
+        put32(ttf, 0u);
+        put32(ttf, offset);
+        put32(ttf, std::uint32_t(t.data.size()));
+        offset += std::uint32_t((t.data.size() + 3) & ~std::size_t(3));
+    }
+    for (const auto &t : tables) {
+        ttf.insert(ttf.end(), t.data.begin(), t.data.end());
+        while (ttf.size() % 4 != 0)
+            ttf.push_back(0u);
+    }
+    return ttf;
+}
+
+void uiV2AutonomyAndJsonTests() {
+    // 1. FontLoader + FontAsset baking, metrics, wrapText, and corrupt-input rejection
+    {
+        auto ttfBytes = makeMinimalValidTtf();
+        auto res = FontLoader::loadMemory(ttfBytes, 24.f);
+        check(bool(res) && res.value && res.value->valid(),
+              "FontLoader::loadMemory bakes valid minimal TTF into R8 atlas");
+        check(res.value->measureWidth("AAA", 1.f) > 10.f &&
+                  res.value->measureHeight(1.f) >= 24.f,
+              "FontAsset reports positive glyph width and line height");
+        const auto *gA = res.value->glyph('A');
+        check(gA && gA->width > 0.f && gA->height > 0.f,
+              "FontAsset baked non-empty glyph bitmap for 'A'");
+
+        std::array<std::uint8_t, 12> garbage{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        check(!FontLoader::loadMemory(garbage, 20.f), "FontLoader rejects corrupt bytes cleanly");
+        check(!FontLoader::loadMemory({}, 20.f), "FontLoader rejects empty buffer cleanly");
+
+        auto wrapped = HudCanvas::wrapText("Hello world from Starta UI v2", 90.f, 1.5f);
+        check(wrapped.size() >= 3, "HudCanvas::wrapText wraps long strings into multiple lines");
+    }
+
+    // 2. HudCanvas UI v2 primitives + Z-ordered overlayLayers (layer 0 preserved)
+    {
+        HudCanvas c;
+        auto tex = std::make_shared<TextureImage>();
+        tex->width = 32;
+        tex->height = 32;
+        tex->topDown = true;
+        tex->pixels.assign(32u * 32u * 4u, 255u);
+        c.image(10, 10, 64, 64, tex);
+        c.nineSlice(80, 10, 100, 50, tex, 8, 8, 8, 8);
+        c.circle(200, 40, 20, {1, 0, 0});
+        c.radialArc(260, 40, 24, 16, 0.f, 3.14f, {0, 1, 0});
+        c.gradientRect(10, 90, 120, 40, {1, 0, 0}, 1.f, {0, 0, 1}, 1.f, true, 6.f);
+        c.shadowRect(10, 90, 120, 40, 6.f, 10.f, 0.4f);
+        check(c.items.size() == 1 + 9 + 4, "HudCanvas emitted image, 9-slice, and SDF primitives");
+        c.pushLayer(100);
+        c.roundedRect(0, 0, 50, 50, {1, 1, 1}, 1.f);
+        c.popLayer();
+        check(c.items.size() == 14 && c.overlayLayers[100].size() == 1,
+              "HudCanvas keeps layer 0 in items and routes overlay layers separately");
+    }
+
+    // 3. CameraRig::worldToScreen matches inverse of screenToWorldRay
+    {
+        CameraRig rig;
+        rig.camera.position = {0, 2, 5};
+        rig.camera.yaw = 0;
+        rig.camera.pitch = 0;
+        auto sp = rig.worldToScreen({0, 2, -5}, 800, 600);
+        check(sp.inFront && sp.visible && std::abs(sp.x - 400.f) < 1.f &&
+                  std::abs(sp.y - 300.f) < 1.f,
+              "CameraRig::worldToScreen projects center point to screen center");
+        auto behind = rig.worldToScreen({0, 2, 15}, 800, 600);
+        check(!behind.inFront && !behind.visible,
+              "CameraRig::worldToScreen marks points behind camera invisible");
+        auto offLeft = rig.worldToScreen({-50, 2, -5}, 800, 600);
+        check(offLeft.inFront && !offLeft.visible && offLeft.x < 0.f,
+              "CameraRig::worldToScreen marks in-front off-screen point as inFront && !visible");
+    }
+
+    // 4. UiContext anchors, Passive panels, HStack/Grid/ScrollArea, interact(), modal, dropdown, textInput
+    {
+        UiContext ui;
+        HudCanvas c;
+        UiInput in;
+        in.windowWidth = 1000.f;
+        in.windowHeight = 600.f;
+        ui.beginFrame(c, in);
+
+        auto rTL = ui.anchoredRect(UiAnchor::TopLeft, 200, 100, 16, 12);
+        check(rTL.x == 16.f && rTL.y == 12.f, "TopLeft anchor uses exact offset");
+        auto rBR = ui.anchoredRect(UiAnchor::BottomRight, 200, 100, 16, 12);
+        check(rBR.x == 784.f && rBR.y == 488.f, "BottomRight anchor moves inward");
+        auto rStr = ui.anchoredRect(UiAnchor::Stretch, 0, 0, 20, 10);
+        check(rStr.x == 20.f && rStr.y == 10.f && rStr.w == 960.f && rStr.h == 580.f,
+              "Stretch anchor insets all edges symmetrically");
+
+        // Passive HUD panel does NOT capture mouse over empty panel space
+        in.mouseX = 50.f;
+        in.mouseY = 50.f;
+        ui.beginFrame(c, in);
+        if (ui.beginAnchoredPanel("hud", UiAnchor::TopLeft, 200, 100, 16, 16, "",
+                                  UiPanelMode::Passive)) {
+            ui.label("SCORE 100");
+            ui.endPanel();
+        }
+        ui.endFrame();
+        check(!ui.wantCaptureMouse(), "Passive HUD panel does not block world clicks");
+
+        // Custom widget via allocateRect + interact (hover, right-click, tooltip)
+        c = {};
+        in.mouseX = 40.f;
+        in.mouseY = 40.f;
+        in.mouseRightPressed = true;
+        in.mouseRightDown = true;
+        ui.beginFrame(c, in);
+        UiRect customR = ui.allocateRect(100.f, 60.f);
+        auto st1 = ui.interact("custom_slot", customR);
+        ui.tooltip("Custom tooltip");
+        ui.endFrame();
+        check(st1.hovered && !c.overlayLayers[200].empty(),
+              "Custom interact() supports hover & layer-200 tooltip");
+
+        c = {};
+        in.mouseRightPressed = false;
+        in.mouseRightDown = false;
+        in.mouseRightReleased = true;
+        ui.beginFrame(c, in);
+        auto st2 = ui.interact("custom_slot", customR);
+        ui.endFrame();
+        check(st2.rightClicked, "Custom interact() detects right-click cleanly");
+
+        // textInput: click to focus, type text, backspace, Enter commit, wantCaptureKeyboard
+        std::string name = "Hi";
+        c = {};
+        in = {};
+        in.windowWidth = 800.f;
+        in.windowHeight = 600.f;
+        in.mouseX = 180.f;
+        in.mouseY = 44.f;
+        in.mousePressed = true;
+        in.mouseDown = true;
+        ui.beginFrame(c, in);
+        if (ui.beginPanel("p", 16, 16, 320, 200)) {
+            ui.textInput("name_in", "Name", name, 16, "Enter name");
+            ui.endPanel();
+        }
+        ui.endFrame();
+        check(ui.wantCaptureKeyboard() && ui.wantsEscape(),
+              "Focused textInput captures keyboard and Escape");
+
+        c = {};
+        in = {};
+        in.windowWidth = 800.f;
+        in.windowHeight = 600.f;
+        in.textEntered = "!!";
+        ui.beginFrame(c, in);
+        bool edited = false;
+        if (ui.beginPanel("p", 16, 16, 320, 200)) {
+            edited = ui.textInput("name_in", "Name", name, 16);
+            ui.endPanel();
+        }
+        ui.endFrame();
+        check(edited && name == "Hi!!", "textInput appends typed ASCII characters");
+
+        c = {};
+        in.textEntered.clear();
+        in.keyBackspace = true;
+        ui.beginFrame(c, in);
+        if (ui.beginPanel("p", 16, 16, 320, 200)) {
+            ui.textInput("name_in", "Name", name, 16);
+            ui.endPanel();
+        }
+        ui.endFrame();
+        check(name == "Hi!", "textInput handles Backspace");
+
+        c = {};
+        in.keyBackspace = false;
+        in.keyEnter = true;
+        ui.beginFrame(c, in);
+        if (ui.beginPanel("p", 16, 16, 320, 200)) {
+            ui.textInput("name_in", "Name", name, 16);
+            ui.endPanel();
+        }
+        ui.endFrame();
+        check(ui.isTextInputCommitted() && !ui.wantCaptureKeyboard(),
+              "textInput Enter commits and releases keyboard focus");
+
+        // Modal closes on Escape & blocks clicks behind it
+        bool modalOpen = true;
+        c = {};
+        in = {};
+        in.windowWidth = 800.f;
+        in.windowHeight = 600.f;
+        ui.beginFrame(c, in);
+        if (ui.beginModal("m", 300, 160, "PAUSE", &modalOpen)) {
+            ui.label("Paused");
+            ui.endModal();
+        }
+        ui.endFrame();
+        check(modalOpen && ui.hasActiveModal() && ui.wantsEscape() && !c.overlayLayers[100].empty(),
+              "beginModal emits on layer 100 and captures Escape");
+
+        c = {};
+        in.keyEscape = true;
+        ui.beginFrame(c, in);
+        if (ui.beginModal("m", 300, 160, "PAUSE", &modalOpen))
+            ui.endModal();
+        ui.endFrame();
+        check(!modalOpen, "beginModal closes cleanly on Escape");
+
+        // Toast queue update & layer-150 draw
+        UiToastQueue toasts;
+        toasts.push("Item collected!", 1.5f);
+        c = {};
+        in = {};
+        ui.beginFrame(c, in);
+        toasts.draw(ui);
+        ui.endFrame();
+        check(!c.overlayLayers[150].empty(), "UiToastQueue draws on layer 150");
+        toasts.update(2.0f);
+        check(toasts.size() == 0, "UiToastQueue expires finished notifications");
+    }
+
+    // 5. UiDocument JSON parse/serialize, bindings, custom slots, security rejection, reloadIfModified
+    {
+        const std::string sampleJson = R"({
+            "version": 1,
+            "theme": "darkGlass",
+            "fonts": { "heading": { "path": "fonts/title.ttf", "size": 24 } },
+            "textures": { "icon": "icons/coin.png" },
+            "nodes": [
+                {
+                    "type": "panel",
+                    "id": "hud_root",
+                    "anchor": "topLeft",
+                    "mode": "passive",
+                    "w": 320, "h": 220,
+                    "offsetX": 16, "offsetY": 16,
+                    "title": "STATUS",
+                    "children": [
+                        { "type": "label", "id": "title_lbl", "bindText": "playerTitle", "text": "Fallback" },
+                        { "type": "progressBar", "id": "hp_bar", "label": "HP", "bindFloat": "hp", "color": [0.9, 0.25, 0.2] },
+                        { "type": "hstack", "id": "row", "h": 30, "equalWidth": true, "children": [
+                            { "type": "button", "id": "play_btn", "label": "PLAY", "highlighted": true },
+                            { "type": "checkbox", "id": "mute_chk", "label": "MUTE", "bindBool": "muted" }
+                        ]},
+                        { "type": "custom", "id": "minimap_slot", "w": 280, "h": 70 }
+                    ]
+                }
+            ]
+        })";
+
+        auto parsed = UiDocument::parse(sampleJson);
+        check(bool(parsed) && parsed.document->nodeCount() == 7,
+              "UiDocument parses full hybrid layout with empty baseDir cleanly");
+
+        // Round-trip serialize -> re-parse
+        std::string serialized = parsed.document->serialize();
+        auto reparsed = UiDocument::parse(serialized);
+        check(bool(reparsed) && reparsed.document->nodeCount() == parsed.document->nodeCount(),
+              "UiDocument serialize -> parse round-trip preserves structure");
+
+        // Live bindings + custom slot callback execution
+        float hp = 0.65f;
+        bool muted = false;
+        bool customCalled = false;
+        UiRect capturedSlot{};
+        UiBindings bindings;
+        bindings.bindText("playerTitle", [] { return std::string("HERO"); });
+        bindings.bindFloat("hp", &hp);
+        bindings.bindBool("muted", &muted);
+        bindings.bindCustom("minimap_slot", [&](UiContext &u, UiRect r) {
+            customCalled = true;
+            capturedSlot = r;
+            u.canvas().rect(r.x, r.y, r.w, r.h, {0.1, 0.3, 0.2}, 0.8f);
+        });
+
+        UiContext ui;
+        HudCanvas c;
+        UiInput in;
+        in.windowWidth = 1280.f;
+        in.windowHeight = 720.f;
+        ui.beginFrame(c, in);
+        reparsed.document->draw(ui, bindings);
+        ui.endFrame();
+        check(customCalled && capturedSlot.w == 280.f && capturedSlot.h == 70.f &&
+                  c.items.size() > 8,
+              "UiDocument drives UiContext, bindings, and custom C++ widget slot");
+
+        // Security: reject traversal and absolute asset paths!
+        check(!UiDocument::parse(R"({"textures":{"bad":"../secret.png"},"nodes":[]})"),
+              "UiDocument hard-fails on '..' path traversal");
+        check(!UiDocument::parse(R"({"fonts":{"bad":{"path":"/etc/passwd","size":16}},"nodes":[]})"),
+              "UiDocument hard-fails on absolute font path");
+        check(!UiDocument::parse(R"({"textures":{"bad":"C:/Windows/win.ini"},"nodes":[]})"),
+              "UiDocument hard-fails on Windows drive-letter path");
+        check(!UiDocument::parse("{ invalid json"), "UiDocument rejects malformed JSON cleanly");
+
+        // Atomic reloadIfModified keeps last-good document if edited file has syntax error
+        auto tmpPath = std::filesystem::temp_directory_path() / "starta_ui_v2_reload_test.ui.json";
+        check(reparsed.document->saveFile(tmpPath), "UiDocument::saveFile writes JSON");
+        auto fromDisk = UiDocument::loadFile(tmpPath);
+        check(bool(fromDisk) && fromDisk.document->nodeCount() == 7,
+              "UiDocument::loadFile reads saved JSON");
+        {
+            std::ofstream broken(tmpPath, std::ios::binary | std::ios::trunc);
+            broken << "{ broken";
+        }
+        std::error_code ec;
+        std::filesystem::last_write_time(
+            tmpPath, std::filesystem::last_write_time(tmpPath, ec) + std::chrono::seconds(2), ec);
+        check(!fromDisk.document->reloadIfModified() && fromDisk.document->nodeCount() == 7,
+              "UiDocument::reloadIfModified preserves last-good document on syntax error");
+        std::filesystem::remove(tmpPath, ec);
+    }
+}
 } // namespace
 int main() {
     try {
@@ -1337,10 +1786,11 @@ int main() {
         milestone4UiInputAndSettings();
         milestone5PhysicsAiAndSerialization();
         phase1SecurityAndHardening();
+        uiV2AutonomyAndJsonTests();
         std::cout << "PASS scene lifecycle, contacts, camera, raycasts, stream disposal, "
                      "v0.3 M2 asset loaders/skinning, v0.3 M3 transparency/particles/trails/ToD, "
                      "v0.3 M4 UI/InputMap/Gamepad/Settings, v0.3 M5 OBB/Sweeps/NavGrid/JSON, "
-                     "and Phase 1 security/hardening checks\n";
+                     "Phase 1 security/hardening, and UI v2 autonomy/TTF/JSON checks\n";
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << '\n';
         return 1;
