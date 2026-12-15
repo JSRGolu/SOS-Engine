@@ -64,7 +64,12 @@ LoadResult<AudioClipPtr> AudioLoader::loadWav(const std::filesystem::path &path)
         if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(fsz)))
             return LoadResult<AudioClipPtr>::failure("AudioLoader: failed reading '" +
                                                      AssetPaths::pathToUtf8(path) + "'");
-        return loadWavMemory(bytes);
+        auto res = loadWavMemory(bytes);
+        if (res && res.value) {
+            auto mut = std::const_pointer_cast<AudioClip>(res.value);
+            mut->sourcePath = AssetPaths::pathToUtf8(path);
+        }
+        return res;
     } catch (const std::bad_alloc &) {
         return LoadResult<AudioClipPtr>::failure("AudioLoader: out of memory reading '" +
                                                  AssetPaths::pathToUtf8(path) + "'");

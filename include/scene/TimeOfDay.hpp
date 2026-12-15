@@ -7,7 +7,8 @@ namespace sos {
 struct TimeOfDay {
     /// Applies atmospheric lighting for `hourOfDay` (e.g. 6.0 = dawn, 12.0 = noon, 18.2 = sunset,
     /// 0.0 = starlit midnight) without overwriting shadow/post settings.
-    static void apply(SceneLighting &lighting, double hourOfDay, double sunAzimuthTilt = 0.32);
+    static void apply(SceneLighting &lighting, double hourOfDay, double sunAzimuthTilt = 0.32,
+                      bool autoEnableNightStars = true);
 };
 
 /// Optional Behavior that continuously advances a Scene's TimeOfDay.

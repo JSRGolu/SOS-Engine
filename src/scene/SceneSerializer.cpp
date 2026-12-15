@@ -1,5 +1,9 @@
 #include "scene/SceneSerializer.hpp"
+#include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
+#include "assets/ModelLoader.hpp"
+#include "assets/TextureLoader.hpp"
+#include "audio/AudioLoader.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
@@ -339,9 +343,110 @@ void writeQuat(std::ostringstream &out, Quat q) {
     out << "[" << q.x << ", " << q.y << ", " << q.z << ", " << q.w << "]";
 }
 
-std::string detectPrimitiveTag(const MeshComponent &mc) {
-    if (!mc.sourceTag.empty())
+std::string toRelativeAssetPath(std::string_view rawPath, std::string_view assetRoot) {
+    if (rawPath.empty())
+        return {};
+    std::string normalized(rawPath);
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+    if (assetRoot.empty())
+        return normalized;
+    std::error_code ec;
+    auto p = AssetPaths::utf8ToPath(normalized);
+    auto r = AssetPaths::utf8ToPath(std::string(assetRoot));
+    if (p.is_absolute()) {
+        auto rel = std::filesystem::relative(p, r, ec);
+        if (!ec && !rel.empty()) {
+            std::string rs = AssetPaths::pathToUtf8(rel);
+            std::replace(rs.begin(), rs.end(), '\\', '/');
+            if (rs.rfind("..", 0) != 0)
+                return rs;
+        }
+    }
+    return normalized;
+}
+
+std::filesystem::path resolveAssetFilePath(std::string_view relOrAbs,
+                                           const SceneSerializeOptions &opt) {
+    auto p = AssetPaths::utf8ToPath(std::string(relOrAbs));
+    if (p.is_absolute() || opt.assetRoot.empty())
+        return p;
+    return AssetPaths::utf8ToPath(opt.assetRoot) / p;
+}
+
+TextureImagePtr loadTextureAsset(std::string_view pathStr, bool srgb,
+                                 const SceneSerializeOptions &opt) {
+    if (pathStr.empty())
+        return {};
+    auto full = resolveAssetFilePath(pathStr, opt);
+    auto res = opt.assets ? opt.assets->texture(full, srgb, true)
+                          : (srgb ? TextureLoader::loadAlbedo(full, true)
+                                  : TextureLoader::loadLinear(full, true));
+    if (res && res.value) {
+        auto mut = std::const_pointer_cast<TextureImage>(res.value);
+        mut->sourcePath = toRelativeAssetPath(pathStr, opt.assetRoot);
+        return res.value;
+    }
+    return {};
+}
+
+AudioClipPtr loadAudioAsset(std::string_view pathStr, const SceneSerializeOptions &opt) {
+    if (pathStr.empty())
+        return {};
+    auto full = resolveAssetFilePath(pathStr, opt);
+    auto res = opt.assets ? opt.assets->sound(full) : AudioLoader::load(full);
+    if (res && res.value) {
+        auto mut = std::const_pointer_cast<AudioClip>(res.value);
+        mut->sourcePath = toRelativeAssetPath(pathStr, opt.assetRoot);
+        return res.value;
+    }
+    return {};
+}
+
+bool readTextFile(const std::string &path, std::string &outText, std::string &outErr) {
+    if (path.empty()) {
+        outErr = "Empty file path";
+        return false;
+    }
+    auto fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(fsPath, ec) || ec) {
+        outErr = "Could not open file: " + path;
+        return false;
+    }
+    auto fsz = std::filesystem::file_size(fsPath, ec);
+    constexpr std::uintmax_t kMaxSceneBytes = 64ull * 1024ull * 1024ull;
+    if (ec || fsz > kMaxSceneBytes) {
+        outErr = "File exceeds size limit: " + path;
+        return false;
+    }
+    std::ifstream in(fsPath, std::ios::binary);
+    if (!in) {
+        outErr = "Could not open file: " + path;
+        return false;
+    }
+    outText.assign(static_cast<std::size_t>(fsz), '\0');
+    if (fsz > 0 && !in.read(outText.data(), static_cast<std::streamsize>(fsz))) {
+        outErr = "Could not read file: " + path;
+        return false;
+    }
+    if (outText.size() >= 3 && std::uint8_t(outText[0]) == 0xEF &&
+        std::uint8_t(outText[1]) == 0xBB && std::uint8_t(outText[2]) == 0xBF)
+        outText.erase(0, 3);
+    return true;
+}
+
+std::string detectPrimitiveTag(const MeshComponent &mc, std::string_view assetRoot) {
+    if (!mc.sourceTag.empty()) {
+        if (mc.sourceTag.rfind("asset:", 0) == 0) {
+            auto hashPos = mc.sourceTag.rfind('#');
+            if (hashPos != std::string::npos) {
+                std::string rel = toRelativeAssetPath(
+                    std::string_view(mc.sourceTag).substr(6, hashPos - 6), assetRoot);
+                return "asset:" + rel + mc.sourceTag.substr(hashPos);
+            }
+        }
         return mc.sourceTag;
+    }
     if (mc.asset == PrimitiveFactory::createCube()) return "cube";
     if (mc.asset == PrimitiveFactory::createSphere()) return "sphere";
     if (mc.asset == PrimitiveFactory::createPlane()) return "plane";
@@ -357,7 +462,96 @@ MeshAsset resolvePrimitiveTag(std::string_view tag) {
     return {};
 }
 
-void writeEntityJson(std::ostringstream &out, const Entity &e) {
+void writeMaterialFields(std::ostringstream &out, const MaterialAsset &mat,
+                         std::string_view assetRoot, std::string_view indent) {
+    out << indent << "\"baseColor\": "; writeVec3(out, mat.baseColor); out << ",\n";
+    out << indent << "\"roughness\": " << mat.roughness << ",\n";
+    out << indent << "\"metallic\": " << mat.metallic << ",\n";
+    out << indent << "\"emission\": " << mat.emission << ",\n";
+    out << indent << "\"emissiveColor\": "; writeVec3(out, mat.emissiveColor); out << ",\n";
+    out << indent << "\"uvScale\": " << mat.uvScale << ",\n";
+    out << indent << "\"texture\": " << int(mat.texture) << ",\n";
+    out << indent << "\"proceduralRelief\": " << (mat.proceduralRelief ? "true" : "false") << ",\n";
+    out << indent << "\"normalStrength\": " << mat.normalStrength << ",\n";
+    out << indent << "\"heightScale\": " << mat.heightScale << ",\n";
+    out << indent << "\"aoStrength\": " << mat.aoStrength << ",\n";
+    out << indent << "\"metallicRoughnessPacked\": "
+        << (mat.metallicRoughnessPacked ? "true" : "false") << ",\n";
+    out << indent << "\"triplanar\": " << (mat.triplanar ? "true" : "false") << ",\n";
+    out << indent << "\"planarReflection\": " << (mat.planarReflection ? "true" : "false") << ",\n";
+    out << indent << "\"doubleSided\": " << (mat.doubleSided ? "true" : "false") << ",\n";
+    out << indent << "\"alphaMode\": " << int(mat.alphaMode) << ",\n";
+    out << indent << "\"blendStyle\": " << int(mat.blendStyle) << ",\n";
+    out << indent << "\"opacity\": " << mat.opacity << ",\n";
+    out << indent << "\"alphaCutoff\": " << mat.alphaCutoff;
+    if (!mat.sourcePath.empty()) {
+        out << ",\n" << indent << "\"sourcePath\": ";
+        writeEscaped(out, toRelativeAssetPath(mat.sourcePath, assetRoot));
+    }
+    auto writeTex = [&](const char *key, const TextureImagePtr &tex) {
+        if (tex && !tex->sourcePath.empty()) {
+            out << ",\n" << indent << "\"" << key << "\": ";
+            writeEscaped(out, toRelativeAssetPath(tex->sourcePath, assetRoot));
+        }
+    };
+    writeTex("albedoPath", mat.customAlbedo);
+    writeTex("normalPath", mat.customNormal);
+    writeTex("heightPath", mat.customHeight);
+    writeTex("roughnessPath", mat.customRoughness);
+    writeTex("aoPath", mat.customAo);
+    writeTex("emissivePath", mat.customEmissive);
+    out << "\n";
+}
+
+std::shared_ptr<MaterialAsset> parseMaterialObject(const JsonVal &matj,
+                                                   const SceneSerializeOptions &opt,
+                                                   const MaterialPtr &fallbackPrev = {}) {
+    auto mat = std::make_shared<MaterialAsset>();
+    mat->baseColor = matj.vec3("baseColor", mat->baseColor);
+    mat->roughness = matj.flt("roughness", mat->roughness);
+    mat->metallic = matj.flt("metallic", mat->metallic);
+    mat->emission = matj.flt("emission", mat->emission);
+    mat->emissiveColor = matj.vec3("emissiveColor", mat->emissiveColor);
+    mat->uvScale = matj.flt("uvScale", mat->uvScale);
+    mat->texture = ProceduralTexture(std::clamp(matj.i32("texture", 0), 0, 7));
+    mat->proceduralRelief = matj.flag("proceduralRelief", false);
+    mat->normalStrength = matj.flt("normalStrength", 1.f);
+    mat->heightScale = matj.flt("heightScale", 0.f);
+    mat->aoStrength = matj.flt("aoStrength", 1.f);
+    mat->metallicRoughnessPacked = matj.flag("metallicRoughnessPacked", false);
+    mat->triplanar = matj.flag("triplanar", false);
+    mat->planarReflection = matj.flag("planarReflection", false);
+    mat->doubleSided = matj.flag("doubleSided", false);
+    mat->alphaMode = AlphaMode(std::clamp(matj.i32("alphaMode", 0), 0, 2));
+    mat->blendStyle = BlendStyle(std::clamp(matj.i32("blendStyle", 0), 0, 1));
+    mat->opacity = matj.flt("opacity", 1.f);
+    mat->alphaCutoff = matj.flt("alphaCutoff", 0.5f);
+    mat->sourcePath = matj.str("sourcePath");
+
+    auto loadSlot = [&](const char *key, bool srgb, const TextureImagePtr &prevTex) -> TextureImagePtr {
+        std::string p = matj.str(key);
+        if (!p.empty())
+            return loadTextureAsset(p, srgb, opt);
+        if (prevTex && prevTex->sourcePath.empty())
+            return prevTex; // Preserve embedded GLB textures during in-place Undo
+        return {};
+    };
+    mat->customAlbedo =
+        loadSlot("albedoPath", true, fallbackPrev ? fallbackPrev->customAlbedo : TextureImagePtr{});
+    mat->customNormal =
+        loadSlot("normalPath", false, fallbackPrev ? fallbackPrev->customNormal : TextureImagePtr{});
+    mat->customHeight =
+        loadSlot("heightPath", false, fallbackPrev ? fallbackPrev->customHeight : TextureImagePtr{});
+    mat->customRoughness = loadSlot("roughnessPath", false,
+                                    fallbackPrev ? fallbackPrev->customRoughness : TextureImagePtr{});
+    mat->customAo =
+        loadSlot("aoPath", false, fallbackPrev ? fallbackPrev->customAo : TextureImagePtr{});
+    mat->customEmissive = loadSlot("emissivePath", true,
+                                   fallbackPrev ? fallbackPrev->customEmissive : TextureImagePtr{});
+    return mat;
+}
+
+void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view assetRoot = {}) {
     out << "    {\n";
     out << "      \"id\": " << e.id << ",\n";
     out << "      \"parentId\": " << e.parentId() << ",\n";
@@ -375,7 +569,7 @@ void writeEntityJson(std::ostringstream &out, const Entity &e) {
     if (e.mesh) {
         const auto &m = *e.mesh;
         out << ",\n      \"mesh\": {\n";
-        out << "        \"source\": "; writeEscaped(out, detectPrimitiveTag(m)); out << ",\n";
+        out << "        \"source\": "; writeEscaped(out, detectPrimitiveTag(m, assetRoot)); out << ",\n";
         out << "        \"tint\": "; writeVec3(out, m.tint); out << ",\n";
         out << "        \"emission\": " << m.emission << ",\n";
         out << "        \"visible\": " << (m.visible ? "true" : "false") << ",\n";
@@ -384,26 +578,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e) {
         out << "        \"maxDrawDistance\": " << m.maxDrawDistance << ",\n";
         out << "        \"shadowMaxDistance\": " << m.shadowMaxDistance;
         if (m.material) {
-            const auto &mat = *m.material;
             out << ",\n        \"material\": {\n";
-            out << "          \"baseColor\": "; writeVec3(out, mat.baseColor); out << ",\n";
-            out << "          \"roughness\": " << mat.roughness << ",\n";
-            out << "          \"metallic\": " << mat.metallic << ",\n";
-            out << "          \"emission\": " << mat.emission << ",\n";
-            out << "          \"emissiveColor\": "; writeVec3(out, mat.emissiveColor); out << ",\n";
-            out << "          \"uvScale\": " << mat.uvScale << ",\n";
-            out << "          \"texture\": " << int(mat.texture) << ",\n";
-            out << "          \"proceduralRelief\": " << (mat.proceduralRelief ? "true" : "false") << ",\n";
-            out << "          \"normalStrength\": " << mat.normalStrength << ",\n";
-            out << "          \"heightScale\": " << mat.heightScale << ",\n";
-            out << "          \"aoStrength\": " << mat.aoStrength << ",\n";
-            out << "          \"triplanar\": " << (mat.triplanar ? "true" : "false") << ",\n";
-            out << "          \"planarReflection\": " << (mat.planarReflection ? "true" : "false") << ",\n";
-            out << "          \"doubleSided\": " << (mat.doubleSided ? "true" : "false") << ",\n";
-            out << "          \"alphaMode\": " << int(mat.alphaMode) << ",\n";
-            out << "          \"blendStyle\": " << int(mat.blendStyle) << ",\n";
-            out << "          \"opacity\": " << mat.opacity << ",\n";
-            out << "          \"alphaCutoff\": " << mat.alphaCutoff << "\n";
+            writeMaterialFields(out, *m.material, assetRoot, "          ");
             out << "        }";
         }
         out << "\n      }";
@@ -488,8 +664,12 @@ void writeEntityJson(std::ostringstream &out, const Entity &e) {
         out << "        \"bounceFloor\": " << (pt.bounceFloor ? "true" : "false") << ",\n";
         out << "        \"floorY\": " << pt.floorY << ",\n";
         out << "        \"restitution\": " << pt.restitution << ",\n";
-        out << "        \"seed\": " << pt.seed << "\n";
-        out << "      }";
+        out << "        \"seed\": " << pt.seed;
+        if (pt.customSprite && !pt.customSprite->sourcePath.empty()) {
+            out << ",\n        \"customSpritePath\": ";
+            writeEscaped(out, toRelativeAssetPath(pt.customSprite->sourcePath, assetRoot));
+        }
+        out << "\n      }";
     }
 
     if (e.trail) {
@@ -510,10 +690,32 @@ void writeEntityJson(std::ostringstream &out, const Entity &e) {
         out << "      }";
     }
 
+    if (e.audioSource) {
+        const auto &as = *e.audioSource;
+        std::string cPath = !as.clipPath.empty() ? as.clipPath
+                                                 : (as.clip ? as.clip->sourcePath : std::string{});
+        out << ",\n      \"audioSource\": {\n";
+        out << "        \"clipPath\": "; writeEscaped(out, toRelativeAssetPath(cPath, assetRoot)); out << ",\n";
+        out << "        \"bus\": " << int(as.bus) << ",\n";
+        out << "        \"volume\": " << as.volume << ",\n";
+        out << "        \"pitch\": " << as.pitch << ",\n";
+        out << "        \"loop\": " << (as.loop ? "true" : "false") << ",\n";
+        out << "        \"playOnStart\": " << (as.playOnStart ? "true" : "false") << ",\n";
+        out << "        \"spatial\": " << (as.spatial ? "true" : "false") << ",\n";
+        out << "        \"minDistance\": " << as.minDistance << ",\n";
+        out << "        \"maxDistance\": " << as.maxDistance << ",\n";
+        out << "        \"rolloff\": " << as.rolloff << ",\n";
+        out << "        \"attenuation\": " << int(as.attenuation) << ",\n";
+        out << "        \"dopplerFactor\": " << as.dopplerFactor << ",\n";
+        out << "        \"reverbSend\": " << as.reverbSend << ",\n";
+        out << "        \"lowPassCutoff\": " << as.lowPassCutoff << "\n";
+        out << "      }";
+    }
+
     out << "\n    }";
 }
 
-void applyEntityComponents(const JsonVal &item, Entity &e) {
+void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeOptions &opt = {}) {
     e.name = item.str("name", e.name);
     if (const auto *tj = item.get("transform"); tj && tj->isObj()) {
         e.transform.position = tj->vec3("position", {});
@@ -528,8 +730,33 @@ void applyEntityComponents(const JsonVal &item, Entity &e) {
         MeshComponent mc;
         mc.sourceTag = srcTag;
         mc.asset = resolvePrimitiveTag(srcTag);
-        if (!mc.asset && e.mesh && e.mesh->asset)
+        if (!mc.asset && srcTag.rfind("asset:", 0) == 0) {
+            auto hashPos = srcTag.rfind('#');
+            std::string relPath =
+                hashPos != std::string::npos ? srcTag.substr(6, hashPos - 6) : srcTag.substr(6);
+            std::size_t smIdx = 0;
+            if (hashPos != std::string::npos) {
+                try {
+                    smIdx = std::stoull(srcTag.substr(hashPos + 1));
+                } catch (...) {
+                    smIdx = 0;
+                }
+            }
+            auto full = resolveAssetFilePath(relPath, opt);
+            auto mres = opt.assets ? opt.assets->model(full) : ModelLoader::load(full);
+            if (mres && mres.value && smIdx < mres.value->subMeshes.size()) {
+                const auto &sm = mres.value->subMeshes[smIdx];
+                mc.asset = sm.mesh;
+                mc.uvs = sm.uvs;
+                mc.skin = sm.skin;
+                mc.material = sm.material;
+            }
+        }
+        if (!mc.asset && e.mesh && e.mesh->asset) {
             mc.asset = e.mesh->asset;
+            mc.uvs = e.mesh->uvs;
+            mc.skin = e.mesh->skin;
+        }
         mc.tint = mj->vec3("tint", {1, 1, 1});
         mc.emission = mj->flt("emission", 0.f);
         mc.visible = mj->flag("visible", true);
@@ -538,26 +765,10 @@ void applyEntityComponents(const JsonVal &item, Entity &e) {
         mc.maxDrawDistance = std::max(0.f, mj->flt("maxDrawDistance", 0.f));
         mc.shadowMaxDistance = std::max(0.f, mj->flt("shadowMaxDistance", 0.f));
         if (const auto *matj = mj->get("material"); matj && matj->isObj()) {
-            auto mat = std::make_shared<MaterialAsset>();
-            mat->baseColor = matj->vec3("baseColor", mat->baseColor);
-            mat->roughness = matj->flt("roughness", mat->roughness);
-            mat->metallic = matj->flt("metallic", mat->metallic);
-            mat->emission = matj->flt("emission", mat->emission);
-            mat->emissiveColor = matj->vec3("emissiveColor", mat->emissiveColor);
-            mat->uvScale = matj->flt("uvScale", mat->uvScale);
-            mat->texture = ProceduralTexture(std::clamp(matj->i32("texture", 0), 0, 7));
-            mat->proceduralRelief = matj->flag("proceduralRelief", false);
-            mat->normalStrength = matj->flt("normalStrength", 1.f);
-            mat->heightScale = matj->flt("heightScale", 0.f);
-            mat->aoStrength = matj->flt("aoStrength", 1.f);
-            mat->triplanar = matj->flag("triplanar", false);
-            mat->planarReflection = matj->flag("planarReflection", false);
-            mat->doubleSided = matj->flag("doubleSided", false);
-            mat->alphaMode = AlphaMode(std::clamp(matj->i32("alphaMode", 0), 0, 2));
-            mat->blendStyle = BlendStyle(std::clamp(matj->i32("blendStyle", 0), 0, 1));
-            mat->opacity = matj->flt("opacity", 1.f);
-            mat->alphaCutoff = matj->flt("alphaCutoff", 0.5f);
-            mc.material = std::move(mat);
+            MaterialPtr prevMat = e.mesh ? e.mesh->material : MaterialPtr{};
+            if (!prevMat)
+                prevMat = mc.material;
+            mc.material = parseMaterialObject(*matj, opt, prevMat);
         }
         e.mesh = std::move(mc);
     } else {
@@ -648,6 +859,10 @@ void applyEntityComponents(const JsonVal &item, Entity &e) {
         pt.floorY = ptj->num("floorY", 0.0);
         pt.restitution = ptj->flt("restitution", pt.restitution);
         pt.seed = ptj->u64("seed", 1);
+        if (std::string sp = ptj->str("customSpritePath"); !sp.empty())
+            pt.customSprite = loadTextureAsset(sp, true, opt);
+        else if (e.particles && e.particles->customSprite && e.particles->customSprite->sourcePath.empty())
+            pt.customSprite = e.particles->customSprite;
         e.particles = std::move(pt);
     } else {
         e.particles.reset();
@@ -672,11 +887,38 @@ void applyEntityComponents(const JsonVal &item, Entity &e) {
     } else {
         e.trail.reset();
     }
+
+    if (const auto *asj = item.get("audioSource"); asj && asj->isObj()) {
+        AudioSourceComponent as;
+        as.clipPath = asj->str("clipPath");
+        if (!as.clipPath.empty())
+            as.clip = loadAudioAsset(as.clipPath, opt);
+        else if (e.audioSource && e.audioSource->clip)
+            as.clip = e.audioSource->clip;
+        as.bus = AudioBus(std::clamp(asj->i32("bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
+        as.volume = std::clamp(asj->flt("volume", 1.f), 0.f, 4.f);
+        as.pitch = std::clamp(asj->flt("pitch", 1.f), 0.1f, 4.f);
+        as.loop = asj->flag("loop", false);
+        as.playOnStart = asj->flag("playOnStart", false);
+        as.spatial = asj->flag("spatial", true);
+        as.minDistance = std::max(0.1f, asj->flt("minDistance", 2.f));
+        as.maxDistance = std::max(as.minDistance + 0.1f, asj->flt("maxDistance", 36.f));
+        as.rolloff = std::clamp(asj->flt("rolloff", 1.f), 0.f, 8.f);
+        as.attenuation = AttenuationModel(std::clamp(asj->i32("attenuation", 0), 0, 2));
+        as.dopplerFactor = std::clamp(asj->flt("dopplerFactor", 0.f), 0.f, 4.f);
+        as.reverbSend = std::clamp(asj->flt("reverbSend", 0.25f), 0.f, 1.f);
+        as.lowPassCutoff = std::clamp(asj->flt("lowPassCutoff", 0.f), 0.f, 22000.f);
+        e.audioSource = std::move(as);
+    } else {
+        e.audioSource.reset();
+    }
 }
 
 } // namespace
 
-std::string serialize(const Scene &scene) {
+std::string serialize(const Scene &scene) { return serialize(scene, {}); }
+
+std::string serialize(const Scene &scene, std::string_view assetRoot) {
     std::ostringstream out;
     out << std::setprecision(9);
     out << "{\n";
@@ -749,6 +991,21 @@ std::string serialize(const Scene &scene) {
     out << "    \"cameraTarget\": " << scene.cameraTarget << "\n";
     out << "  },\n";
 
+    // --- SceneAudio ---
+    out << "  \"audio\": {\n";
+    out << "    \"reverb\": " << int(scene.audio.reverb()) << ",\n";
+    out << "    \"busVolumes\": [";
+    for (std::size_t i = 0; i < audioBusCount; ++i) {
+        if (i > 0) out << ", ";
+        out << scene.audio.busVolume(AudioBus(i));
+    }
+    out << "],\n    \"busMuted\": [";
+    for (std::size_t i = 0; i < audioBusCount; ++i) {
+        if (i > 0) out << ", ";
+        out << (scene.audio.busMuted(AudioBus(i)) ? "true" : "false");
+    }
+    out << "]\n  },\n";
+
     // --- Entities ---
     out << "  \"entities\": [\n";
     bool firstEnt = true;
@@ -758,7 +1015,7 @@ std::string serialize(const Scene &scene) {
         if (!firstEnt)
             out << ",\n";
         firstEnt = false;
-        writeEntityJson(out, *ep);
+        writeEntityJson(out, *ep, assetRoot);
     }
     out << "\n  ]\n";
     out << "}\n";
@@ -766,11 +1023,19 @@ std::string serialize(const Scene &scene) {
 }
 
 SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting) {
-    return deserialize(json, scene, clearExisting, false);
+    return deserialize(json, scene, clearExisting, SceneSerializeOptions{});
 }
 
 SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
                             bool preserveIds) {
+    SceneSerializeOptions opt;
+    opt.preserveIds = preserveIds;
+    return deserialize(json, scene, clearExisting, opt);
+}
+
+SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
+                            const SceneSerializeOptions &opt) {
+    const bool preserveIds = opt.preserveIds;
     JsonParser parser(json);
     JsonVal root;
     if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
@@ -846,6 +1111,22 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
             }
             savedCamTarget = cj->u64("cameraTarget", 0);
         }
+
+        if (const auto *aj = root.get("audio"); aj && aj->isObj()) {
+            scene.audio.setReverb(ReverbPreset(std::clamp(aj->i32("reverb", 0), 0, 4)));
+            if (const auto *bv = aj->get("busVolumes"); bv && bv->isArr()) {
+                const auto &arr = std::get<JsonVal::Arr>(bv->v);
+                for (std::size_t i = 0; i < std::min(arr.size(), audioBusCount); ++i)
+                    if (arr[i].isNum())
+                        scene.audio.setBusVolume(AudioBus(i), float(arr[i].asDouble()));
+            }
+            if (const auto *bm = aj->get("busMuted"); bm && bm->isArr()) {
+                const auto &arr = std::get<JsonVal::Arr>(bm->v);
+                for (std::size_t i = 0; i < std::min(arr.size(), audioBusCount); ++i)
+                    if (arr[i].isBool())
+                        scene.audio.setBusMuted(AudioBus(i), std::get<bool>(arr[i].v));
+            }
+        }
     }
 
     std::unordered_map<std::uint64_t, std::uint64_t> idRemap;
@@ -866,7 +1147,7 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
             if (oldParent != 0)
                 pendingParents.emplace_back(e.id, oldParent);
 
-            applyEntityComponents(item, e);
+            applyEntityComponents(item, e, opt);
             ++loaded;
         }
     }
@@ -897,24 +1178,25 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
     return {true, loaded, {}};
 }
 
-std::string serializeEntity(const Entity &entity) {
+std::string serializeEntity(const Entity &entity, std::string_view assetRoot) {
     std::ostringstream out;
     out << std::setprecision(9);
-    writeEntityJson(out, entity);
+    writeEntityJson(out, entity, assetRoot);
     out << "\n";
     return out.str();
 }
 
-bool applyEntitySnapshot(std::string_view json, Entity &entity) {
+bool applyEntitySnapshot(std::string_view json, Entity &entity, const SceneSerializeOptions &opt) {
     JsonParser parser(json);
     JsonVal val;
     if (!parser.parseValue(val) || !parser.atEnd() || !val.isObj())
         return false;
-    applyEntityComponents(val, entity);
+    applyEntityComponents(val, entity, opt);
     return true;
 }
 
-std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId) {
+std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId,
+                                   std::string_view assetRoot) {
     const Entity *root = scene.find(rootId);
     if (!root)
         return {};
@@ -939,7 +1221,7 @@ std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId) {
     for (std::size_t i = 0; i < ordered.size(); ++i) {
         if (i > 0)
             out << ",\n";
-        writeEntityJson(out, *ordered[i]);
+        writeEntityJson(out, *ordered[i], assetRoot);
     }
     out << "\n  ]\n";
     out << "}\n";
@@ -948,6 +1230,15 @@ std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId) {
 
 std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
                                        std::uint64_t overrideParentId, bool preserveIds) {
+    SceneSerializeOptions opt;
+    opt.preserveIds = preserveIds;
+    return deserializeEntitySubtree(json, scene, overrideParentId, opt);
+}
+
+std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
+                                       std::uint64_t overrideParentId,
+                                       const SceneSerializeOptions &opt) {
+    const bool preserveIds = opt.preserveIds;
     JsonParser parser(json);
     JsonVal root;
     if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
@@ -978,7 +1269,7 @@ std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
             spawnedRootId = e.id;
         if (oldParent != 0)
             pendingParents.emplace_back(e.id, oldParent);
-        applyEntityComponents(item, e);
+        applyEntityComponents(item, e, opt);
     }
 
     for (const auto &[childId, oldParentId] : pendingParents) {
@@ -1005,38 +1296,106 @@ std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
     return spawnedRootId;
 }
 
-bool saveFile(const std::string &path, const Scene &scene) {
+bool savePrefabFile(const std::string &path, const Scene &scene, std::uint64_t rootId,
+                    std::string_view assetRoot) {
     if (path.empty())
         return false;
+    std::string body = serializeEntitySubtree(scene, rootId, assetRoot);
+    if (body.empty())
+        return false;
     auto fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    if (fsPath.has_parent_path())
+        std::filesystem::create_directories(fsPath.parent_path(), ec);
     std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
     if (!out)
         return false;
-    out << serialize(scene);
+    out << body;
+    return bool(out);
+}
+
+std::uint64_t instantiatePrefabFile(const std::string &path, Scene &scene, std::uint64_t parentId,
+                                    Vec3 spawnPos, const SceneSerializeOptions &opt) {
+    std::string text, err;
+    if (!readTextFile(path, text, err))
+        return 0;
+    SceneSerializeOptions localOpt = opt;
+    localOpt.preserveIds = false;
+    std::uint64_t rootId = deserializeEntitySubtree(text, scene, parentId, localOpt);
+    if (Entity *e = scene.find(rootId))
+        e->transform.position = spawnPos;
+    return rootId;
+}
+
+std::string serializeMaterial(const MaterialAsset &mat, std::string_view assetRoot) {
+    std::ostringstream out;
+    out << std::setprecision(9);
+    out << "{\n";
+    out << "  \"version\": 1,\n";
+    writeMaterialFields(out, mat, assetRoot, "  ");
+    out << "}\n";
+    return out.str();
+}
+
+std::shared_ptr<MaterialAsset> deserializeMaterial(std::string_view json,
+                                                   const SceneSerializeOptions &opt) {
+    JsonParser parser(json);
+    JsonVal root;
+    if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
+        return {};
+    return parseMaterialObject(root, opt);
+}
+
+bool saveMaterialFile(const std::string &path, const MaterialAsset &mat,
+                      std::string_view assetRoot) {
+    if (path.empty())
+        return false;
+    auto fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    if (fsPath.has_parent_path())
+        std::filesystem::create_directories(fsPath.parent_path(), ec);
+    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return false;
+    out << serializeMaterial(mat, assetRoot);
+    return bool(out);
+}
+
+std::shared_ptr<MaterialAsset> loadMaterialFile(const std::string &path,
+                                                const SceneSerializeOptions &opt) {
+    std::string text, err;
+    if (!readTextFile(path, text, err))
+        return {};
+    auto mat = deserializeMaterial(text, opt);
+    if (mat)
+        mat->sourcePath = toRelativeAssetPath(path, opt.assetRoot);
+    return mat;
+}
+
+bool saveFile(const std::string &path, const Scene &scene, std::string_view assetRoot) {
+    if (path.empty())
+        return false;
+    auto fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    if (fsPath.has_parent_path())
+        std::filesystem::create_directories(fsPath.parent_path(), ec);
+    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return false;
+    out << serialize(scene, assetRoot);
     return bool(out);
 }
 
 SceneLoadResult loadFile(const std::string &path, Scene &scene, bool clearExisting) {
-    if (path.empty())
-        return {false, 0, "Empty scene path"};
-    auto fsPath = AssetPaths::utf8ToPath(path);
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(fsPath, ec) || ec)
-        return {false, 0, "Could not open scene file: " + path};
-    auto fsz = std::filesystem::file_size(fsPath, ec);
-    constexpr std::uintmax_t kMaxSceneBytes = 64ull * 1024ull * 1024ull;
-    if (ec || fsz > kMaxSceneBytes)
-        return {false, 0, "Scene file exceeds size limit: " + path};
-    std::ifstream in(fsPath, std::ios::binary);
-    if (!in)
-        return {false, 0, "Could not open scene file: " + path};
-    std::string text(static_cast<std::size_t>(fsz), '\0');
-    if (fsz > 0 && !in.read(text.data(), static_cast<std::streamsize>(fsz)))
-        return {false, 0, "Could not read scene file: " + path};
-    if (text.size() >= 3 && std::uint8_t(text[0]) == 0xEF && std::uint8_t(text[1]) == 0xBB &&
-        std::uint8_t(text[2]) == 0xBF)
-        text.erase(0, 3);
-    return deserialize(text, scene, clearExisting);
+    return loadFile(path, scene, clearExisting, SceneSerializeOptions{});
+}
+
+SceneLoadResult loadFile(const std::string &path, Scene &scene, bool clearExisting,
+                         const SceneSerializeOptions &opt) {
+    std::string text, err;
+    if (!readTextFile(path, text, err))
+        return {false, 0, err};
+    return deserialize(text, scene, clearExisting, opt);
 }
 
 } // namespace sos::SceneSerializer

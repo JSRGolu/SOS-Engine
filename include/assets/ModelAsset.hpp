@@ -63,11 +63,14 @@ struct ModelAsset {
     std::vector<AnimationClip> clips;
     Vec3 boundsMin{}, boundsMax{};
     double boundingRadius = 1.;
+    std::string sourcePath; // Optional UTF-8 path set by ModelLoader / ProjectWorkspace
 
     void recomputeBounds();
     /// Instantiates the model's node hierarchy, meshes, materials, skeletons and AnimationPlayer
-    /// under a new root Entity in `scene`.
-    Entity &spawnInto(Scene &scene, std::string name, Vec3 position = {}) const;
+    /// under a new root Entity in `scene`. Optional `assetTagPath` overrides `sourcePath` for
+    /// project-relative `MeshComponent::sourceTag` round-trip serialization.
+    Entity &spawnInto(Scene &scene, std::string name, Vec3 position = {},
+                      std::string_view assetTagPath = {}) const;
 };
 using ModelAssetPtr = std::shared_ptr<const ModelAsset>;
 } // namespace sos

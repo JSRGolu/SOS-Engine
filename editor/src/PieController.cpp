@@ -3,10 +3,13 @@
 
 namespace sos::editor {
 
-bool PieController::startPlay(Scene &scene, EditorState &state) {
+bool PieController::startPlay(Scene &scene, EditorState &state,
+                              const SceneSerializeOptions &opt) {
     if (state.mode != EditorMode::Edit)
         return false;
-    prePlaySnapshot_ = SceneSerializer::serialize(scene);
+    snapshotOpt_ = opt;
+    snapshotOpt_.preserveIds = true;
+    prePlaySnapshot_ = SceneSerializer::serialize(scene, opt.assetRoot);
     prePlaySelectedId_ = state.selectedId;
     state.mode = EditorMode::Playing;
     state.pieViewportFocused = true;
@@ -34,7 +37,7 @@ bool PieController::stopPlay(Scene &scene, EditorState &state, AudioMixer *mixer
     if (mixer)
         mixer->stopAll(0.015f, true);
 
-    auto res = SceneSerializer::deserialize(prePlaySnapshot_, scene, true, true);
+    auto res = SceneSerializer::deserialize(prePlaySnapshot_, scene, true, snapshotOpt_);
     scene.rig.resetFollowState();
     state.selectedId = scene.find(prePlaySelectedId_) ? prePlaySelectedId_ : 0;
     state.mode = EditorMode::Edit;

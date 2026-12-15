@@ -299,4 +299,25 @@ void Scene::tick(double dt, const GameInput &frame) {
     }
     compactDead();
 }
+void Scene::stepEffects(double dt) {
+    dt = std::clamp(dt, 0.0, 0.2);
+    if (dt <= 0.0)
+        return;
+    for (auto &e : objects) {
+        if (!e->active())
+            continue;
+        if (e->particles || e->trail) {
+            WorldTransform wt = worldTransform(*e, false);
+            if (e->particles)
+                e->particles->step(dt, wt.position, unit(wt.col1, {0, 1, 0}));
+            if (e->trail)
+                e->trail->step(dt, wt.position);
+        }
+    }
+}
+void Scene::invalidateReflectionProbes() {
+    for (auto &e : objects)
+        if (e->active() && e->reflectionProbe)
+            e->reflectionProbe->dirty = true;
+}
 } // namespace sos

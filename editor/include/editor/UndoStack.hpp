@@ -1,8 +1,11 @@
 #pragma once
+#include "audio/AudioDsp.hpp"
 #include "render/CameraRig.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneLighting.hpp"
+#include "scene/SceneSerializer.hpp"
 #include "scene/TransformComponent.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -64,12 +67,13 @@ class EntitySnapshotCommand : public EditorCommand {
     std::string label_;
     std::uint64_t entityId_;
     std::string beforeJson_, afterJson_;
+    SceneSerializeOptions opt_{};
 
   public:
     EntitySnapshotCommand(std::string label, std::uint64_t id, std::string beforeJson,
-                          std::string afterJson)
+                          std::string afterJson, SceneSerializeOptions opt = {})
         : label_(std::move(label)), entityId_(id), beforeJson_(std::move(beforeJson)),
-          afterJson_(std::move(afterJson)) {}
+          afterJson_(std::move(afterJson)), opt_(std::move(opt)) {}
     std::string label() const override { return label_; }
     void execute(Scene &scene) override;
     void undo(Scene &scene) override;
@@ -80,12 +84,15 @@ class CreateEntityCommand : public EditorCommand {
     std::string subtreeJson_;
     std::uint64_t rootId_ = 0;
     std::uint64_t parentId_ = 0;
+    SceneSerializeOptions opt_{};
 
   public:
     CreateEntityCommand(std::string label, std::string subtreeJson, std::uint64_t rootId,
-                        std::uint64_t parentId)
+                        std::uint64_t parentId, SceneSerializeOptions opt = {})
         : label_(std::move(label)), subtreeJson_(std::move(subtreeJson)), rootId_(rootId),
-          parentId_(parentId) {}
+          parentId_(parentId), opt_(std::move(opt)) {
+        opt_.preserveIds = true;
+    }
     std::string label() const override { return label_; }
     std::uint64_t rootId() const { return rootId_; }
     void execute(Scene &scene) override;
@@ -97,12 +104,15 @@ class DeleteSubtreeCommand : public EditorCommand {
     std::string subtreeJson_;
     std::uint64_t rootId_ = 0;
     std::uint64_t parentId_ = 0;
+    SceneSerializeOptions opt_{};
 
   public:
     DeleteSubtreeCommand(std::string label, std::string subtreeJson, std::uint64_t rootId,
-                         std::uint64_t parentId)
+                         std::uint64_t parentId, SceneSerializeOptions opt = {})
         : label_(std::move(label)), subtreeJson_(std::move(subtreeJson)), rootId_(rootId),
-          parentId_(parentId) {}
+          parentId_(parentId), opt_(std::move(opt)) {
+        opt_.preserveIds = true;
+    }
     std::string label() const override { return label_; }
     void execute(Scene &scene) override;
     void undo(Scene &scene) override;
@@ -135,6 +145,32 @@ class SceneSettingsCommand : public EditorCommand {
                          std::uint64_t at)
         : label_(std::move(label)), beforeLight_(bl), afterLight_(al), beforeRig_(br),
           afterRig_(ar), beforeTarget_(bt), afterTarget_(at) {}
+    std::string label() const override { return label_; }
+    void execute(Scene &scene) override;
+    void undo(Scene &scene) override;
+};
+
+struct AudioSettingsSnapshot {
+    ReverbPreset reverb = ReverbPreset::None;
+    std::array<float, audioBusCount> busVolumes{1.f, 1.f, 1.f, 1.f, 1.f};
+    std::array<bool, audioBusCount> busMuted{false, false, false, false, false};
+
+    static AudioSettingsSnapshot capture(const SceneAudio &audio);
+    void apply(SceneAudio &audio) const;
+    bool operator==(const AudioSettingsSnapshot &o) const {
+        return reverb == o.reverb && busVolumes == o.busVolumes && busMuted == o.busMuted;
+    }
+    bool operator!=(const AudioSettingsSnapshot &o) const { return !(*this == o); }
+};
+
+class AudioSettingsCommand : public EditorCommand {
+    std::string label_;
+    AudioSettingsSnapshot before_, after_;
+
+  public:
+    AudioSettingsCommand(std::string label, const AudioSettingsSnapshot &before,
+                         const AudioSettingsSnapshot &after)
+        : label_(std::move(label)), before_(before), after_(after) {}
     std::string label() const override { return label_; }
     void execute(Scene &scene) override;
     void undo(Scene &scene) override;

@@ -69,7 +69,15 @@ struct ParticleEmitterComponent {
         live.clear();
         emitCarry = 0.f;
         pendingBursts = 0;
+        rngInit = false;
     }
+    void restart() { clear(); }
+    void setSeed(std::uint64_t newSeed) {
+        seed = newSeed ? newSeed : 1ull;
+        rngInit = false;
+    }
+    /// Simulates `seconds` in fixed 1/60s steps so looping effects (fire, rain, aura) start full.
+    void prewarm(double seconds, Vec3 worldOrigin, Vec3 worldUp = {0, 1, 0});
 
     /// Advances simulation by `dt` seconds at the emitter's current world origin & orientation.
     void step(double dt, Vec3 worldOrigin, Vec3 worldUp = {0, 1, 0});

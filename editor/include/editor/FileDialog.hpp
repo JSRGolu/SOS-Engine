@@ -11,5 +11,7 @@ struct FileDialogResult {
 
 FileDialogResult showOpenSceneDialog(const std::string &defaultPath = {});
 FileDialogResult showSaveSceneDialog(const std::string &defaultPath = {});
+FileDialogResult showOpenProjectDialog(const std::string &defaultPath = {});
+FileDialogResult showImportAssetDialog(const std::string &defaultPath = {});
 
 } // namespace sos::editor

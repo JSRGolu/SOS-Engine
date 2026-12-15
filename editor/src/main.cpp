@@ -8,10 +8,13 @@ int main(int argc, char **argv) {
         std::string_view arg = argv[i];
         if (arg == "--smoke-test") {
             opt.smokeTest = true;
+        } else if (arg == "--project" && i + 1 < argc) {
+            opt.projectPath = argv[++i];
         } else if (arg == "--open" && i + 1 < argc) {
             opt.openScenePath = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "SOS Studio (SosEditor)\n"
+                      << "  --project <path>      Open a .sosproj file or project folder\n"
                       << "  --open <scene.json>   Open a scene file on startup\n"
                       << "  --smoke-test          Run deterministic 60-frame GPU smoke test\n";
             return 0;

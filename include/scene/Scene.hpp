@@ -77,5 +77,9 @@ class Scene {
     void clear();
     void enableWorld(Seeds seeds = {}, int radius = 3, int budget = 2);
     void tick(double dt, const GameInput &);
+    /// Steps particle emitters & ribbon trails without running physics/scripts (Edit-Mode VFX preview).
+    void stepEffects(double dt);
+    /// Marks all ReflectionProbeComponents in the scene dirty so cubemaps rebake on next render.
+    void invalidateReflectionProbes();
 };
 } // namespace sos

@@ -5,6 +5,7 @@
 #include "render/MaterialAsset.hpp"
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -88,10 +89,17 @@ struct UiInput {
 };
 
 struct UiTreeNodeResult {
+    UiRect rect{};
     bool open = false;
     bool clicked = false;
     bool rightClicked = false;
     bool doubleClicked = false;
+};
+
+struct UiDragPayload {
+    std::string type;  // e.g. "asset:model", "asset:texture", "asset:material", "asset:prefab", "asset:audio", "hierarchy:entity"
+    std::string data;  // Project-relative path or entity ID string
+    std::string label; // Short caption drawn on floating ghost pill
 };
 
 enum class UiSoundEvent : std::uint8_t { Hover = 0, Click, Toggle, Slider };
@@ -217,6 +225,15 @@ class UiContext {
     UiRect activeMenuPopupRect_{};
     float activeMenuItemY_ = 0.f;
 
+    // Unified Drag-and-Drop state across frames:
+    UiRect lastItemRect_{};
+    UiId dragCandidateId_ = 0;
+    float dragOriginX_ = 0.f, dragOriginY_ = 0.f;
+    UiDragPayload dragCandidatePayload_{};
+    bool dragActive_ = false;
+    bool dragConsumedThisFrame_ = false;
+    UiDragPayload activeDragPayload_{};
+
     std::vector<UiId> idStack_;
     std::vector<ContainerFrame> containers_;
     std::vector<RowFrame> rows_;
@@ -253,7 +270,18 @@ class UiContext {
     bool isTextInputCommitted() const { return lastTextCommitted_; }
     bool lastItemEditStarted() const { return lastEditStarted_; }
     bool lastItemEditFinished() const { return lastEditFinished_; }
+    UiRect lastItemRect() const { return lastItemRect_; }
     void setKeyboardCaptured(bool captured) { wantKeyboard_ = captured; }
+
+    // Unified Drag-and-Drop (shared by Assets Window, Inspector slots, Viewport, and Hierarchy):
+    void beginDragSource(std::string_view id, const UiRect &itemRect, UiDragPayload payload);
+    bool hasActiveDrag(std::string_view acceptedType = {}) const;
+    const UiDragPayload *activeDragPayload() const {
+        return dragActive_ ? &activeDragPayload_ : nullptr;
+    }
+    std::optional<UiDragPayload> acceptDragDrop(const UiRect &targetRect,
+                                                std::string_view acceptedType,
+                                                bool drawHighlight = true);
     /// Used by GameHost while host-level SettingsMenu is open so scene UI stays passive underneath.
     void setHostBlocked(bool blocked) { hostBlocked_ = blocked; }
     void registerHitRect(UiRect r);

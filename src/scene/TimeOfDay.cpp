@@ -10,7 +10,8 @@ Vec3 lerp3(Vec3 a, Vec3 b, double t) {
 }
 } // namespace
 
-void TimeOfDay::apply(SceneLighting &l, double hourOfDay, double sunAzimuthTilt) {
+void TimeOfDay::apply(SceneLighting &l, double hourOfDay, double sunAzimuthTilt,
+                      bool autoEnableNightStars) {
     double h = std::fmod(hourOfDay, 24.0);
     if (h < 0.)
         h += 24.0;
@@ -61,7 +62,8 @@ void TimeOfDay::apply(SceneLighting &l, double hourOfDay, double sunAzimuthTilt)
     Vec3 goldenMist{0.82, 0.48, 0.30};
     Vec3 nightMist{0.04, 0.06, 0.11};
     l.heightFogColor = lerp3(lerp3(nightMist, dayMist, dayW), goldenMist, goldenW * 0.80);
-    l.nightStars = true;
+    if (autoEnableNightStars)
+        l.nightStars = true;
     (void)nightW;
 }
 

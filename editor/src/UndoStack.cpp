@@ -72,18 +72,18 @@ void TransformCommand::undo(Scene &scene) {
 
 void EntitySnapshotCommand::execute(Scene &scene) {
     if (Entity *e = scene.find(entityId_))
-        SceneSerializer::applyEntitySnapshot(afterJson_, *e);
+        SceneSerializer::applyEntitySnapshot(afterJson_, *e, opt_);
 }
 
 void EntitySnapshotCommand::undo(Scene &scene) {
     if (Entity *e = scene.find(entityId_))
-        SceneSerializer::applyEntitySnapshot(beforeJson_, *e);
+        SceneSerializer::applyEntitySnapshot(beforeJson_, *e, opt_);
 }
 
 void CreateEntityCommand::execute(Scene &scene) {
     if (scene.find(rootId_) != nullptr)
         return;
-    SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, true);
+    SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, opt_);
 }
 
 void CreateEntityCommand::undo(Scene &scene) {
@@ -103,7 +103,7 @@ void DeleteSubtreeCommand::execute(Scene &scene) {
 void DeleteSubtreeCommand::undo(Scene &scene) {
     if (scene.find(rootId_) != nullptr)
         return;
-    SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, true);
+    SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, opt_);
 }
 
 void ReparentCommand::execute(Scene &scene) {
@@ -136,13 +136,36 @@ void SceneSettingsCommand::execute(Scene &scene) {
     scene.lighting = afterLight_;
     scene.rig = afterRig_;
     scene.cameraTarget = afterTarget_;
+    scene.invalidateReflectionProbes();
 }
 
 void SceneSettingsCommand::undo(Scene &scene) {
     scene.lighting = beforeLight_;
     scene.rig = beforeRig_;
     scene.cameraTarget = beforeTarget_;
+    scene.invalidateReflectionProbes();
 }
+
+AudioSettingsSnapshot AudioSettingsSnapshot::capture(const SceneAudio &audio) {
+    AudioSettingsSnapshot snap;
+    snap.reverb = audio.reverb();
+    for (std::size_t i = 0; i < audioBusCount; ++i) {
+        snap.busVolumes[i] = audio.busVolume(AudioBus(i));
+        snap.busMuted[i] = audio.busMuted(AudioBus(i));
+    }
+    return snap;
+}
+
+void AudioSettingsSnapshot::apply(SceneAudio &audio) const {
+    audio.setReverb(reverb);
+    for (std::size_t i = 0; i < audioBusCount; ++i) {
+        audio.setBusVolume(AudioBus(i), busVolumes[i]);
+        audio.setBusMuted(AudioBus(i), busMuted[i]);
+    }
+}
+
+void AudioSettingsCommand::execute(Scene &scene) { after_.apply(scene.audio); }
+void AudioSettingsCommand::undo(Scene &scene) { before_.apply(scene.audio); }
 
 TransformComponent computeReparentedLocalTransform(const Scene &scene, const Entity &entity,
                                                    std::uint64_t newParentId) {

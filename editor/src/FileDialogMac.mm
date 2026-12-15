@@ -36,4 +36,36 @@ FileDialogResult showSaveSceneDialog(const std::string &defaultPath) {
     }
 }
 
+FileDialogResult showOpenProjectDialog(const std::string &) {
+    @autoreleasepool {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        [panel setCanChooseFiles:YES];
+        [panel setCanChooseDirectories:YES];
+        [panel setAllowsMultipleSelection:NO];
+        [panel setTitle:@"Open SOS Project"];
+        if ([panel runModal] == NSModalResponseOK) {
+            NSURL *url = [[panel URLs] firstObject];
+            if (url && [url path])
+                return {true, std::string([[url path] UTF8String])};
+        }
+        return {true, std::nullopt};
+    }
+}
+
+FileDialogResult showImportAssetDialog(const std::string &) {
+    @autoreleasepool {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        [panel setCanChooseFiles:YES];
+        [panel setCanChooseDirectories:NO];
+        [panel setAllowsMultipleSelection:NO];
+        [panel setTitle:@"Import Asset"];
+        if ([panel runModal] == NSModalResponseOK) {
+            NSURL *url = [[panel URLs] firstObject];
+            if (url && [url path])
+                return {true, std::string([[url path] UTF8String])};
+        }
+        return {true, std::nullopt};
+    }
+}
+
 } // namespace sos::editor

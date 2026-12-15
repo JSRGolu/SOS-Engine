@@ -27,6 +27,15 @@ Vec3 randomDirectionCone(std::uint64_t &rng, Vec3 axis, double maxAngle) {
 }
 } // namespace
 
+void ParticleEmitterComponent::prewarm(double seconds, Vec3 worldOrigin, Vec3 worldUp) {
+    if (seconds <= 0.0)
+        return;
+    constexpr double kStep = 1.0 / 60.0;
+    int steps = std::clamp(int(std::ceil(seconds / kStep)), 1, 600);
+    for (int i = 0; i < steps; ++i)
+        step(kStep, worldOrigin, worldUp);
+}
+
 void ParticleEmitterComponent::step(double dt, Vec3 worldOrigin, Vec3 worldUp) {
     if (dt <= 0.)
         return;

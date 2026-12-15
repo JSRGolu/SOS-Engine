@@ -80,6 +80,7 @@ std::uint64_t SceneAudio::playAt(AudioClipPtr clip, Vec3 worldPos, float volume,
 void SceneAudio::playMusic(AudioClipPtr clip, float volume, float fadeSeconds) {
     if (!clip || !clip->valid())
         return;
+    pendingMusicVol_ = std::clamp(volume, 0.f, 2.f);
     if (mixer_) {
         if (musicHandle_)
             mixer_->stopVoice(musicHandle_, std::max(0.01f, fadeSeconds));
@@ -108,6 +109,20 @@ void SceneAudio::stopMusic(float fadeSeconds) {
     if (mixer_ && musicHandle_) {
         mixer_->stopVoice(musicHandle_, std::max(0.01f, fadeSeconds));
         musicHandle_ = 0;
+    }
+}
+
+void SceneAudio::setMusicVolume(float volume) {
+    pendingMusicVol_ = std::clamp(volume, 0.f, 2.f);
+    if (mixer_ && musicHandle_) {
+        VoiceParams vp;
+        vp.bus = AudioBus::Music;
+        vp.volume = pendingMusicVol_;
+        vp.loop = true;
+        vp.spatial = false;
+        vp.reverbSend = 0.f;
+        vp.isMusic = true;
+        mixer_->updateVoice(musicHandle_, vp);
     }
 }
 
@@ -140,16 +155,18 @@ void SceneAudio::stopAll(float fadeOutSec, bool includeUi) {
         mixer_->stopAll(fadeOutSec, includeUi);
 }
 
-void SceneAudio::sync(Scene &scene, double dt) {
+void SceneAudio::sync(Scene &scene, double dt, bool allowPlayOnStart,
+                      const Camera *listenerOverride) {
     if (!mixer_)
         return;
     mixer_->collectRetired();
 
     // 1. Sync camera listener pose + velocity.
+    const Camera &listenCam = listenerOverride ? *listenerOverride : scene.rig.camera;
     AudioListenerState ls;
-    ls.position = scene.rig.camera.position;
-    ls.forward = unit(scene.rig.camera.forward());
-    ls.right = unit(scene.rig.camera.right());
+    ls.position = listenCam.position;
+    ls.forward = unit(listenCam.forward());
+    ls.right = unit(listenCam.right());
     ls.up = unit(cross(ls.right, ls.forward));
     if (hasPrevListener_ && dt > 1e-5) {
         Vec3 rawVel = (ls.position - prevListenerPos_) * (1. / dt);
@@ -204,7 +221,7 @@ void SceneAudio::sync(Scene &scene, double dt) {
             return vp;
         };
 
-        if (src.playOnStart && !src.startedOnSpawn) {
+        if (allowPlayOnStart && src.playOnStart && !src.startedOnSpawn) {
             src.startedOnSpawn = true;
             src.wantPlay = true;
         }

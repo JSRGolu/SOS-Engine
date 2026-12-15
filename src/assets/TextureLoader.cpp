@@ -81,7 +81,12 @@ LoadResult<TextureImagePtr> decodeFile(const std::filesystem::path &path, bool s
         if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(fsz)))
             return LoadResult<TextureImagePtr>::failure("Could not read image: " +
                                                         AssetPaths::pathToUtf8(path));
-        return decodeMemory(bytes, srgb, flipY);
+        auto res = decodeMemory(bytes, srgb, flipY);
+        if (res && res.value) {
+            auto mut = std::const_pointer_cast<TextureImage>(res.value);
+            mut->sourcePath = AssetPaths::pathToUtf8(path);
+        }
+        return res;
     } catch (const std::bad_alloc &) {
         return LoadResult<TextureImagePtr>::failure("Out of memory reading image: " +
                                                     AssetPaths::pathToUtf8(path));

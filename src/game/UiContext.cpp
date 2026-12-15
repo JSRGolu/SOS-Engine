@@ -164,14 +164,28 @@ void UiContext::beginFrame(HudCanvas &canvas, const UiInput &input) {
     activePopupDepth_ = 0;
 
     wantMouse_ = (activeId_ != 0) || (rightActiveId_ != 0) || (openDropdownId_ != 0) ||
-                 (openMenuId_ != 0) || (openColorPickerId_ != 0);
+                 (openMenuId_ != 0) || (openColorPickerId_ != 0) || dragActive_;
     wantKeyboard_ = false;
     wantsEscape_ = (openDropdownId_ != 0) || (openMenuId_ != 0) || (openColorPickerId_ != 0) ||
-                   (dragFloatEditId_ != 0);
+                   (dragFloatEditId_ != 0) || dragActive_;
     lastEditStarted_ = false;
     lastEditFinished_ = false;
     inMenuBar_ = false;
     menuOpenedThisFrame_ = false;
+    dragConsumedThisFrame_ = false;
+    if (dragActive_ && in_.keyEscape) {
+        dragActive_ = false;
+        dragCandidateId_ = 0;
+    }
+    if (dragCandidateId_ != 0 && !dragActive_ && in_.mouseDown) {
+        float dx = in_.mouseX - dragOriginX_;
+        float dy = in_.mouseY - dragOriginY_;
+        if (dx * dx + dy * dy >= 25.f) {
+            dragActive_ = true;
+            activeDragPayload_ = dragCandidatePayload_;
+            wantMouse_ = true;
+        }
+    }
 
     containers_.clear();
     rows_.clear();
@@ -206,8 +220,28 @@ void UiContext::endFrame() {
         canvas_->popLayer();
     }
 
-    if (in_.mouseReleased || !in_.mouseDown)
+    if (dragActive_ && canvas_) {
+        const float sc = activeTextScale(1.2f);
+        std::string txt = activeDragPayload_.label.empty() ? activeDragPayload_.type
+                                                           : activeDragPayload_.label;
+        const float tw = HudCanvas::measureTextWidth(txt, sc, theme_.font);
+        const float pw = std::clamp(tw + 24.f, 70.f, 260.f);
+        const float ph = 26.f;
+        const float px = std::clamp(in_.mouseX + 14.f, 6.f, std::max(6.f, in_.windowWidth - pw - 6.f));
+        const float py = std::clamp(in_.mouseY + 14.f, 6.f, std::max(6.f, in_.windowHeight - ph - 6.f));
+        canvas_->pushLayer(210);
+        canvas_->shadowRect(px, py, pw, ph, 5.f, 8.f, 0.35f);
+        canvas_->roundedRect(px, py, pw, ph, theme_.headerBg, 0.94f, 5.f, 1.4f, theme_.accent, 0.90f);
+        canvas_->textAligned(px + 10.f, py, pw - 20.f, ph, txt, fitScale(txt, sc, pw - 20.f),
+                             theme_.accent, TextAlign::Start, TextAlign::Center, 1.f, theme_.font);
+        canvas_->popLayer();
+    }
+
+    if (in_.mouseReleased || !in_.mouseDown) {
         activeId_ = 0;
+        dragCandidateId_ = 0;
+        dragActive_ = false;
+    }
     if (in_.mouseRightReleased || !in_.mouseRightDown)
         rightActiveId_ = 0;
     if (hotId_ != 0 && hotId_ != prevHotId_ && activeId_ == 0)
@@ -1730,6 +1764,8 @@ UiTreeNodeResult UiContext::treeNode(std::string_view idStr, std::string_view la
         return res;
     const float rowH = effectiveRowHeight(24.f);
     UiRect r = nextRect(rowH);
+    res.rect = r;
+    lastItemRect_ = r;
     const float indent = float(std::max(0, depth)) * 14.f;
     UiRect chevRect{r.x + indent + 2.f, r.y + 2.f, 18.f, r.h - 4.f};
 
@@ -2083,6 +2119,50 @@ bool UiContext::colorPicker(std::string_view idStr, std::string_view label, Vec3
         canvas_->popLayer();
     }
     return changed;
+}
+
+void UiContext::beginDragSource(std::string_view idStr, const UiRect &itemRect,
+                                UiDragPayload payload) {
+    if (!canvas_ || hostBlocked_ || modalActiveThisFrame_)
+        return;
+    lastItemRect_ = itemRect;
+    UiId id = makeId(idStr);
+    if (in_.mousePressed && pointerAllowed(itemRect)) {
+        dragCandidateId_ = id;
+        dragOriginX_ = in_.mouseX;
+        dragOriginY_ = in_.mouseY;
+        dragCandidatePayload_ = std::move(payload);
+    }
+}
+
+bool UiContext::hasActiveDrag(std::string_view acceptedType) const {
+    if (!dragActive_ || dragConsumedThisFrame_)
+        return false;
+    if (acceptedType.empty())
+        return true;
+    return activeDragPayload_.type == acceptedType;
+}
+
+std::optional<UiDragPayload> UiContext::acceptDragDrop(const UiRect &targetRect,
+                                                       std::string_view acceptedType,
+                                                       bool drawHighlight) {
+    if (!canvas_ || !hasActiveDrag(acceptedType))
+        return std::nullopt;
+    if (!targetRect.contains(in_.mouseX, in_.mouseY))
+        return std::nullopt;
+    if (drawHighlight) {
+        canvas_->pushLayer(120);
+        canvas_->roundedRect(targetRect.x, targetRect.y, targetRect.w, targetRect.h, theme_.accent,
+                             0.14f, 4.f, 2.f, theme_.accent, 0.92f);
+        canvas_->popLayer();
+    }
+    if (in_.mouseReleased) {
+        dragConsumedThisFrame_ = true;
+        dragActive_ = false;
+        dragCandidateId_ = 0;
+        return activeDragPayload_;
+    }
+    return std::nullopt;
 }
 
 void UiToastQueue::push(std::string message, float durationSec, Vec3 accent) {

@@ -1146,8 +1146,14 @@ LoadResult<ModelAssetPtr> ModelLoader::loadGltf(const std::filesystem::path &pat
         if (!readFileBytes(path, bytes))
             return LoadResult<ModelAssetPtr>::failure("GltfLoader: cannot open '" +
                                                       AssetPaths::pathToUtf8(path) + "'");
-        if (bytes.size() >= 4 && readU32Le(bytes.data()) == 0x46546C67u)
-            return loadGlbMemory(bytes, path.parent_path());
+        if (bytes.size() >= 4 && readU32Le(bytes.data()) == 0x46546C67u) {
+            auto res = loadGlbMemory(bytes, path.parent_path());
+            if (res && res.value) {
+                auto mut = std::const_pointer_cast<ModelAsset>(res.value);
+                mut->sourcePath = AssetPaths::pathToUtf8(path);
+            }
+            return res;
+        }
 
         std::string_view jsonText(reinterpret_cast<const char *>(bytes.data()), bytes.size());
         if (jsonText.size() >= 3 && std::uint8_t(jsonText[0]) == 0xEF &&
@@ -1159,7 +1165,12 @@ LoadResult<ModelAssetPtr> ModelLoader::loadGltf(const std::filesystem::path &pat
         if (!parser.parseValue(doc.root))
             return LoadResult<ModelAssetPtr>::failure("GltfLoader: JSON parse error: " +
                                                       parser.err);
-        return loadBuffersAndParse(doc, {});
+        auto res = loadBuffersAndParse(doc, {});
+        if (res && res.value) {
+            auto mut = std::const_pointer_cast<ModelAsset>(res.value);
+            mut->sourcePath = AssetPaths::pathToUtf8(path);
+        }
+        return res;
     } catch (const std::bad_alloc &) {
         return LoadResult<ModelAssetPtr>::failure("GltfLoader: out of memory");
     }

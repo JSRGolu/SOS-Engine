@@ -1,9 +1,11 @@
 #pragma once
+#include "audio/AudioMixer.hpp"
 #include "game/UiContext.hpp"
 #include "game/UiDockLayout.hpp"
 #include "render/GraphicsSettings.hpp"
 #include "scene/Scene.hpp"
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <unordered_set>
 
@@ -45,9 +47,42 @@ struct EditorState {
     std::unordered_set<std::uint64_t> expandedNodes;
 
     // UI dock & scroll state
-    UiDockState dock{};
+    UiDockState dock{28.f, 38.f, 24.f, 260.f, 330.f, 225.f, true, true, true};
     float hierarchyScroll = 0.f;
     float inspectorScroll = 0.f;
+    float assetsFolderScroll = 0.f;
+    float assetsGridScroll = 0.f;
+    float effectsScroll = 0.f;
+    float consoleScroll = 0.f;
+
+    // Milestone 2 & 3: Bottom Dock (Assets / Effects & Atmosphere / Console)
+    int bottomTab = 0; // 0 = Assets, 1 = Effects, 2 = Console
+    int effectsSubTab = 0; // 0 = Atmosphere, 1 = Post-FX, 2 = Particles/Trails, 3 = Audio Deck
+    float timeOfDayHour = 13.5f;
+    float timeOfDayAzimuth = 0.32f;
+    bool previewEffectsInEdit = true;
+    bool previewTrailOrbit = false;
+    double trailOrbitAngle = 0.0;
+    AudioTelemetry audioTelemetry{};
+    bool audioDeviceOpen = false;
+
+    std::string activeAssetFolder;
+    std::string assetSearch;
+    int assetFilterTab = 0; // 0=All, 1=Models, 2=Textures, 3=Materials, 4=Audio, 5=Scenes, 6=Prefabs
+    std::string selectedAssetPath;
+    std::uint64_t previewAudioHandle = 0;
+
+    struct LogEntry {
+        enum class Level : std::uint8_t { Info = 0, Success, Warn, Error };
+        Level level = Level::Info;
+        std::string message;
+    };
+    std::deque<LogEntry> consoleLogs;
+    void log(std::string msg, LogEntry::Level lvl = LogEntry::Level::Info) {
+        consoleLogs.push_back({lvl, std::move(msg)});
+        if (consoleLogs.size() > 200)
+            consoleLogs.pop_front();
+    }
 
     // Telemetry shown in Toolbar / Status Bar
     float fps = 60.f;
@@ -63,13 +98,26 @@ struct EditorState {
     std::uint64_t hierarchyCtxEntity = 0;
     UiRect hierarchyCtxRect{};
 
-    enum class PendingAction : std::uint8_t { None = 0, NewScene, OpenScene, ExitApp };
+    enum class PendingAction : std::uint8_t {
+        None = 0,
+        NewScene,
+        OpenScene,
+        OpenScenePath,
+        NewProject,
+        OpenProject,
+        ExitApp
+    };
     bool unsavedModalOpen = false;
     PendingAction pendingAction = PendingAction::None;
+    std::string pendingScenePath;
 
     bool pathModalOpen = false;
     bool pathModalIsSave = false;
     std::string pathModalBuffer;
+
+    bool newProjectModalOpen = false;
+    std::string newProjectDirBuffer;
+    std::string newProjectNameBuffer = "MySosGame";
 
     UiToastQueue toasts;
 

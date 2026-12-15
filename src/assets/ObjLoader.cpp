@@ -407,7 +407,12 @@ LoadResult<ModelAssetPtr> ModelLoader::loadObj(const std::filesystem::path &path
     if (!readFileText(path, text))
         return LoadResult<ModelAssetPtr>::failure("ObjLoader: cannot open '" +
                                                   AssetPaths::pathToUtf8(path) + "'");
-    return loadObjMemory(text, {}, path.parent_path());
+    auto res = loadObjMemory(text, {}, path.parent_path());
+    if (res && res.value) {
+        auto mut = std::const_pointer_cast<ModelAsset>(res.value);
+        mut->sourcePath = AssetPaths::pathToUtf8(path);
+    }
+    return res;
 }
 
 LoadResult<ModelAssetPtr> ModelLoader::loadObjMemory(std::string_view objText,

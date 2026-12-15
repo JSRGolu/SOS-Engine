@@ -4,6 +4,7 @@
 namespace sos::editor {
 
 struct EditorLaunchOptions {
+    std::string projectPath;
     std::string openScenePath;
     bool smokeTest = false;
     unsigned width = 1440;

@@ -1,11 +1,16 @@
 #include "EditorApp.hpp"
+#include "assets/AssetCache.hpp"
+#include "assets/AssetPaths.hpp"
 #include "audio/AudioDevice.hpp"
+#include "editor/AssetActions.hpp"
+#include "editor/AssetDatabase.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditorPanels.hpp"
 #include "editor/EditorState.hpp"
 #include "editor/FileDialog.hpp"
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
+#include "editor/ProjectWorkspace.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
 #include "game/WindowSurface.hpp"
@@ -17,6 +22,7 @@
 #include "render/RenderTarget.hpp"
 #include "render/Renderer.hpp"
 #include "scene/SceneSerializer.hpp"
+#include "scene/TimeOfDay.hpp"
 #include <SFML/Window/Clipboard.hpp>
 #include <SFML/Window/Event.hpp>
 #include <SFML/Window/Keyboard.hpp>
@@ -24,6 +30,7 @@
 #include <SFML/Window/Window.hpp>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -77,6 +84,22 @@ void buildSceneHelpers(DebugDraw &dbg, const Scene &scene, const EditorState &st
                 dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.reflectionProbe->radius, 32,
                                col, 0.40f, false);
             }
+        }
+        if (e.audioSource) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.96, 0.62, 0.26};
+            dbg.wireDiamond(wt.position, 0.24, col, 0.90f, sel);
+            if (sel && e.audioSource->spatial) {
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.audioSource->minDistance, 24,
+                               col, 0.55f, false);
+            }
+        }
+        if (e.particles) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{1.0, 0.52, 0.22};
+            dbg.wireDiamond(wt.position, 0.22, col, 0.88f, sel);
+        }
+        if (e.trail) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.32, 0.92, 1.0};
+            dbg.wireDiamond(wt.position, 0.20, col, 0.88f, sel);
         }
         if (sel && e.mesh && e.mesh->asset && !e.mesh->asset->empty()) {
             auto [lo, hi] = picker.meshLocalBounds(*e.mesh->asset);
@@ -142,45 +165,125 @@ int runEditorApp(const EditorLaunchOptions &options) {
     UiContext ui;
     DebugDraw debugDraw;
 
+    ProjectWorkspace workspace;
+    AssetDatabase assetDb;
+    AssetCache assetCache;
+    std::filesystem::path smokeTempDir;
+
+    auto activateWorkspace = [&]() {
+        assetDb.setRoot(workspace.rootDir());
+        state.activeAssetFolder.clear();
+        state.selectedAssetPath.clear();
+        state.log("Workspace active: " + workspace.manifest().name + " (" + workspace.rootDir() +
+                      ")",
+                  EditorState::LogEntry::Level::Success);
+    };
+
+    if (!options.projectPath.empty()) {
+        if (workspace.openProject(options.projectPath))
+            activateWorkspace();
+    } else if (options.smokeTest) {
+        smokeTempDir = std::filesystem::temp_directory_path() / "sos_studio_smoke_proj";
+        std::error_code ec;
+        std::filesystem::remove_all(smokeTempDir, ec);
+        if (workspace.createProject(AssetPaths::pathToUtf8(smokeTempDir), "SmokeProject")) {
+            AssetActions::createMaterialAsset(workspace, "GoldMetal", 3);
+            activateWorkspace();
+        }
+    } else {
+        auto defaultDir = std::filesystem::current_path() / "SosProject";
+        if (workspace.openFolder(AssetPaths::pathToUtf8(defaultDir)))
+            activateWorkspace();
+    }
+
     scene.audio.attach(&audioDevice.mixer());
     if (!options.openScenePath.empty()) {
-        auto res = SceneSerializer::loadFile(options.openScenePath, scene, true);
+        auto res = SceneSerializer::loadFile(options.openScenePath, scene, true,
+                                             workspace.serializeOptions(&assetCache));
         if (res.ok) {
-            state.currentScenePath = options.openScenePath;
-            state.toasts.push("Opened " + options.openScenePath);
+            state.currentScenePath = workspace.makeRelative(options.openScenePath);
+            state.toasts.push("Opened " + state.currentScenePath);
+            state.log("Opened scene: " + state.currentScenePath,
+                      EditorState::LogEntry::Level::Success);
         } else {
             scene.buildDefault();
             state.toasts.push("Failed to open scene; loaded default", 4.f, {0.92, 0.30, 0.24});
+            state.log("Failed to open scene: " + res.error, EditorState::LogEntry::Level::Error);
         }
     } else {
         scene.buildDefault();
+        if (options.smokeTest && workspace.isOpen()) {
+            // Seed a prefab inside smoke workspace so Assets Window has Material + Prefab!
+            for (const auto &ep : scene.entities()) {
+                if (ep->name == "Hero Cube") {
+                    AssetActions::saveSelectionAsPrefab(scene, workspace, ep->id, "HeroCube");
+                    break;
+                }
+            }
+            assetDb.refresh();
+        }
     }
     undo.clear();
     undo.markSaved();
 
     auto updateWindowTitle = [&]() {
+        std::string proj = workspace.isOpen() ? (workspace.manifest().name + "  /  ") : "";
         std::string name =
             state.currentScenePath.empty() ? "Untitled Scene" : state.currentScenePath;
-        window.setTitle("SOS Studio  -  " + name + (undo.isDirty() ? " *" : ""));
+        window.setTitle("SOS Studio  -  " + proj + name + (undo.isDirty() ? " *" : ""));
     };
     updateWindowTitle();
 
     auto performSave = [&](const std::string &path) -> bool {
         if (path.empty())
             return false;
-        if (SceneSerializer::saveFile(path, scene)) {
-            state.currentScenePath = path;
+        std::string full = workspace.isOpen() ? workspace.resolveUtf8(path) : path;
+        if (SceneSerializer::saveFile(full, scene, workspace.rootDir())) {
+            state.currentScenePath = workspace.makeRelative(full);
+            workspace.recordRecentScene(state.currentScenePath);
             undo.markSaved();
-            state.toasts.push("Saved " + path, 2.5f, {0.22, 0.86, 0.62});
+            assetDb.refresh();
+            state.toasts.push("Saved " + state.currentScenePath, 2.5f, {0.22, 0.86, 0.62});
+            state.log("Saved scene: " + state.currentScenePath,
+                      EditorState::LogEntry::Level::Success);
             updateWindowTitle();
             return true;
         }
         state.toasts.push("Save failed: " + path, 4.f, {0.90, 0.26, 0.24});
+        state.log("Save failed: " + path, EditorState::LogEntry::Level::Error);
+        return false;
+    };
+
+    auto performLoad = [&](const std::string &path) -> bool {
+        if (path.empty())
+            return false;
+        std::string full = workspace.isOpen() ? workspace.resolveUtf8(path) : path;
+        auto res = SceneSerializer::loadFile(full, scene, true,
+                                             workspace.serializeOptions(&assetCache));
+        if (res.ok) {
+            state.currentScenePath = workspace.makeRelative(full);
+            workspace.recordRecentScene(state.currentScenePath);
+            state.selectedId = 0;
+            undo.clear();
+            undo.markSaved();
+            state.toasts.push("Loaded " + state.currentScenePath, 2.5f, {0.22, 0.86, 0.62});
+            state.log("Loaded scene: " + state.currentScenePath,
+                      EditorState::LogEntry::Level::Success);
+            updateWindowTitle();
+            return true;
+        }
+        state.toasts.push("Open failed: " + res.error, 4.f, {0.90, 0.26, 0.24});
+        state.log("Open failed: " + res.error, EditorState::LogEntry::Level::Error);
         return false;
     };
 
     auto openSaveAs = [&]() {
-        auto dlg = showSaveSceneDialog(state.currentScenePath);
+        std::string defPath =
+            state.currentScenePath.empty()
+                ? (workspace.isOpen() ? workspace.resolveUtf8("Scenes/Main.sos.json")
+                                      : "scene.sos.json")
+                : workspace.resolveUtf8(state.currentScenePath);
+        auto dlg = showSaveSceneDialog(defPath);
         if (dlg.supported) {
             if (dlg.path)
                 performSave(*dlg.path);
@@ -188,26 +291,15 @@ int runEditorApp(const EditorLaunchOptions &options) {
             state.pathModalOpen = true;
             state.pathModalIsSave = true;
             state.pathModalBuffer =
-                state.currentScenePath.empty() ? "scene.sos.json" : state.currentScenePath;
+                state.currentScenePath.empty() ? "Scenes/Main.sos.json" : state.currentScenePath;
         }
     };
 
     auto openLoadDialog = [&]() {
-        auto dlg = showOpenSceneDialog(state.currentScenePath);
+        auto dlg = showOpenSceneDialog(workspace.isOpen() ? workspace.resolveUtf8("Scenes") : "");
         if (dlg.supported) {
-            if (dlg.path) {
-                auto res = SceneSerializer::loadFile(*dlg.path, scene, true);
-                if (res.ok) {
-                    state.currentScenePath = *dlg.path;
-                    state.selectedId = 0;
-                    undo.clear();
-                    undo.markSaved();
-                    state.toasts.push("Loaded " + *dlg.path, 2.5f, {0.22, 0.86, 0.62});
-                    updateWindowTitle();
-                } else {
-                    state.toasts.push("Open failed: " + res.error, 4.f, {0.90, 0.26, 0.24});
-                }
-            }
+            if (dlg.path)
+                performLoad(*dlg.path);
         } else {
             state.pathModalOpen = true;
             state.pathModalIsSave = false;
@@ -225,9 +317,25 @@ int runEditorApp(const EditorLaunchOptions &options) {
             undo.markSaved();
             editorCam.reset();
             state.toasts.push("New Scene created");
+            state.log("Created new default scene");
             updateWindowTitle();
         } else if (pa == EditorState::PendingAction::OpenScene) {
             openLoadDialog();
+        } else if (pa == EditorState::PendingAction::OpenScenePath) {
+            performLoad(state.pendingScenePath);
+            state.pendingScenePath.clear();
+        } else if (pa == EditorState::PendingAction::NewProject) {
+            state.newProjectModalOpen = true;
+            state.newProjectDirBuffer =
+                AssetPaths::pathToUtf8(std::filesystem::current_path() / "NewSosGame");
+        } else if (pa == EditorState::PendingAction::OpenProject) {
+            auto dlg = showOpenProjectDialog(workspace.rootDir());
+            if (dlg.supported && dlg.path && workspace.openProject(*dlg.path)) {
+                activateWorkspace();
+                state.toasts.push("Opened project: " + workspace.manifest().name, 2.5f,
+                                  {0.22, 0.86, 0.62});
+                updateWindowTitle();
+            }
         } else if (pa == EditorState::PendingAction::ExitApp) {
             running = false;
         }
@@ -252,8 +360,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
     float prevMouseX = 0.f, prevMouseY = 0.f;
     bool hasPrevMouse = false;
     bool prevLmb = false, prevRmb = false, prevMmb = false;
-    UiRect prevVpRect{275.f, 66.f, 830.f, 810.f};
-    FrameSize prevVpFrame = FrameSize::make({830, 810}, {830, 810}, 1.f);
+    UiRect prevVpRect{265.f, 66.f, 840.f, 580.f};
+    FrameSize prevVpFrame = FrameSize::make({840, 580}, {840, 580}, 1.f);
     unsigned smokeFrame = 0;
 
     while (running && window.isOpen()) {
@@ -261,6 +369,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (options.smokeTest)
             dt = 1.0 / 60.0;
         dt = std::clamp(dt, 1e-4, 0.1);
+        assetDb.update(float(dt));
 
         UiInput uiIn{};
         uiIn.dt = float(dt);
@@ -381,30 +490,61 @@ int runEditorApp(const EditorLaunchOptions &options) {
         prevRmb = rmb;
         prevMmb = mmb;
 
-        // Smoke-test choreography (60 deterministic frames exercising Edit, resize, and PIE)
         if (options.smokeTest) {
-            if (smokeFrame == 15) {
-                state.dock.leftWidth = 310.f;
-                state.dock.rightWidth = 360.f;
+            if (smokeFrame == 10 && workspace.isOpen()) {
+                // Instantiate prefab & apply material asset in live smoke test!
+                std::uint64_t pId = AssetActions::instantiatePrefabAsset(
+                    scene, undo, state, workspace, assetCache, "Prefabs/HeroCube.sosprefab.json",
+                    {-2.0, 1.5, 0.0});
+                if (pId != 0)
+                    AssetActions::applyMaterialAssetToEntity(
+                        scene, undo, state, workspace, assetCache, pId,
+                        "Assets/Materials/GoldMetal.sosmat.json");
+            } else if (smokeFrame == 14) {
+                // Milestone 3: exercise Effects & Atmosphere tabs, TimeOfDay, Particles & Trail orbit
+                state.bottomTab = 1;
+                state.effectsSubTab = 0;
+                state.timeOfDayHour = 18.25f;
+                TimeOfDay::apply(scene.lighting, double(state.timeOfDayHour),
+                                 double(state.timeOfDayAzimuth), false);
+                scene.invalidateReflectionProbes();
+                EditorPanels::createEntity(scene, undo, state, CreateEntityKind::ParticleEmitter, 0,
+                                           workspace.serializeOptions(&assetCache));
+                if (Entity *pe = scene.find(state.selectedId); pe && pe->particles)
+                    pe->particles->prewarm(0.5, pe->transform.position);
+                EditorPanels::createEntity(scene, undo, state, CreateEntityKind::Trail, 0,
+                                           workspace.serializeOptions(&assetCache));
+                state.previewEffectsInEdit = true;
+                state.previewTrailOrbit = true;
+            } else if (smokeFrame == 16) {
+                state.effectsSubTab = 1;
+                scene.lighting.post.bloom = true;
+                scene.lighting.post.ambientOcclusion = true;
+            } else if (smokeFrame == 18) {
+                state.effectsSubTab = 2;
+                state.dock.leftWidth = 300.f;
+                state.dock.bottomHeight = 260.f;
+            } else if (smokeFrame == 21) {
+                state.effectsSubTab = 3;
+                scene.audio.setReverb(ReverbPreset::Hall);
             } else if (smokeFrame == 25) {
-                keyPlayToggle = true; // Enter PIE Playing
+                keyPlayToggle = true;
             } else if (smokeFrame == 40) {
-                keyPauseToggle = true; // Pause PIE
+                keyPauseToggle = true;
             } else if (smokeFrame == 45) {
                 pie.stepFrame(scene, state);
             } else if (smokeFrame == 50) {
-                keyPlayToggle = true; // Stop PIE & restore snapshot
+                keyPlayToggle = true;
             }
         }
 
         const bool uiWantsKey = ui.wantCaptureKeyboard() || ui.hasActiveModal();
-        const bool uiWantsMouse = ui.wantsMouseAt(uiIn.mouseX, uiIn.mouseY);
+        const bool uiWantsMouse = ui.wantsMouseAt(uiIn.mouseX, uiIn.mouseY) || ui.hasActiveDrag();
         const bool inViewport = prevVpRect.contains(uiIn.mouseX, uiIn.mouseY);
 
         if (escapeRaw && pieMouseCaptured)
             setPieCapture(false);
 
-        // --- Edit Mode viewport navigation, gizmos & picking ---
         if (state.mode == EditorMode::Edit && !ui.hasActiveModal()) {
             double vpLocalX = double(uiIn.mouseX - prevVpRect.x);
             double vpLocalY = double(uiIn.mouseY - prevVpRect.y);
@@ -429,7 +569,6 @@ int runEditorApp(const EditorLaunchOptions &options) {
                         state.selectedId = hit.entityId;
                     }
                 }
-                // Camera controls (RMB FlyCam, Alt+LMB Orbit, MMB Pan, Wheel Dolly)
                 EditorCameraInput camIn{};
                 camIn.mouseDeltaX = mouseDX;
                 camIn.mouseDeltaY = mouseDY;
@@ -454,6 +593,25 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 }
                 editorCam.update(camIn);
             }
+            if (state.previewEffectsInEdit) {
+                Entity *orbitEnt =
+                    (state.previewTrailOrbit && state.selectedId) ? scene.find(state.selectedId)
+                                                                  : nullptr;
+                if (orbitEnt && orbitEnt->trail) {
+                    auto savedTrail = std::move(orbitEnt->trail);
+                    orbitEnt->trail.reset();
+                    scene.stepEffects(dt);
+                    orbitEnt->trail = std::move(savedTrail);
+                    state.trailOrbitAngle += dt * 3.2;
+                    const double a = state.trailOrbitAngle;
+                    Vec3 orbitOff{std::cos(a) * 1.4, std::sin(a * 2.0) * 0.45, std::sin(a) * 1.4};
+                    WorldTransform wt = scene.worldTransform(*orbitEnt, false);
+                    orbitEnt->trail->step(dt, wt.position + orbitOff);
+                } else {
+                    scene.stepEffects(dt);
+                }
+            }
+            scene.audio.sync(scene, dt, false, &editorCam.camera());
             renderer.advanceTime(dt);
         } else if (state.mode == EditorMode::Playing) {
             if (uiIn.mousePressed && inViewport && !uiWantsMouse) {
@@ -490,14 +648,19 @@ int runEditorApp(const EditorLaunchOptions &options) {
             scene.audio.sync(scene, dt);
         }
 
-        // --- Pass 1: Native SOS UI v2 Layout (captures exact current-frame vpRect) ---
+        state.audioTelemetry = audioDevice.mixer().telemetry();
+        state.audioDeviceOpen = audioDevice.isOutputOpen();
+
+        // --- Pass 1: Native SOS UI v2 Layout ---
         state.toasts.update(float(dt));
         HudCanvas canvas;
         ui.beginFrame(canvas, uiIn);
-        auto actions = panels.draw(ui, scene, state, undo, editorCam);
+        auto actions =
+            panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb, &assetCache);
         ui.endFrame();
 
-        // Dispatch shortcuts (suppressed when keyboard is captured by a text field or RMB FlyCam)
+        // Dispatch shortcuts
+        auto serOpt = workspace.serializeOptions(&assetCache);
         const bool shortcutsAllowed = !uiWantsKey && !rmb;
         if (shortcutsAllowed && state.mode == EditorMode::Edit) {
             if (keyNew) actions.requestNew = true;
@@ -512,15 +675,16 @@ int runEditorApp(const EditorLaunchOptions &options) {
             if (keyRedo && undo.redo(scene))
                 updateWindowTitle();
             if (keyDup && state.selectedId)
-                EditorPanels::duplicateEntity(scene, undo, state, state.selectedId);
+                EditorPanels::duplicateEntity(scene, undo, state, state.selectedId, serOpt);
             if (keyDel && state.selectedId)
-                EditorPanels::deleteEntity(scene, undo, state, state.selectedId);
+                EditorPanels::deleteEntity(scene, undo, state, state.selectedId, serOpt);
             if (keyToolQ) state.tool = GizmoTool::Select;
             if (keyToolW) state.tool = GizmoTool::Translate;
             if (keyToolE) state.tool = GizmoTool::Rotate;
             if (keyToolR) state.tool = GizmoTool::Scale;
             if (keyToggleSpace)
-                state.space = (state.space == GizmoSpace::World) ? GizmoSpace::Local : GizmoSpace::World;
+                state.space =
+                    (state.space == GizmoSpace::World) ? GizmoSpace::Local : GizmoSpace::World;
             if (keyToggleSnap) state.snapEnabled = !state.snapEnabled;
             if (keyFocus && state.selectedId) actions.requestFocusSelected = true;
         }
@@ -529,7 +693,155 @@ int runEditorApp(const EditorLaunchOptions &options) {
             if (keyPauseToggle) actions.requestPauseToggle = true;
         }
 
-        // Handle panel & shortcut actions
+        // --- Handle Milestone 2 Asset, Project & Viewport Drop Actions ---
+        if (actions.viewportDrop) {
+            const auto &drop = *actions.viewportDrop;
+            if (drop.type == "asset:model") {
+                Vec3 pos = AssetActions::computeViewportDropPosition(
+                    scene, picker, editorCam, actions.viewportDropX, actions.viewportDropY,
+                    prevVpFrame, state.snapEnabled, state.snapTranslate);
+                if (AssetActions::spawnModelAsset(scene, undo, state, workspace, assetCache,
+                                                  drop.data, pos)) {
+                    state.toasts.push("Spawned " + drop.label);
+                    state.log("Spawned model: " + drop.data, EditorState::LogEntry::Level::Success);
+                    updateWindowTitle();
+                } else {
+                    state.toasts.push("Failed to load model: " + drop.label, 3.5f,
+                                      {0.90, 0.26, 0.24});
+                }
+            } else if (drop.type == "asset:prefab") {
+                Vec3 pos = AssetActions::computeViewportDropPosition(
+                    scene, picker, editorCam, actions.viewportDropX, actions.viewportDropY,
+                    prevVpFrame, state.snapEnabled, state.snapTranslate);
+                if (AssetActions::instantiatePrefabAsset(scene, undo, state, workspace, assetCache,
+                                                         drop.data, pos)) {
+                    state.toasts.push("Instantiated " + drop.label);
+                    state.log("Instantiated prefab: " + drop.data,
+                              EditorState::LogEntry::Level::Success);
+                    updateWindowTitle();
+                }
+            } else if (drop.type == "asset:material") {
+                auto hit = picker.pick(scene, editorCam, actions.viewportDropX,
+                                       actions.viewportDropY, prevVpFrame);
+                std::uint64_t targetId = hit.entityId ? hit.entityId : state.selectedId;
+                if (targetId && AssetActions::applyMaterialAssetToEntity(
+                                    scene, undo, state, workspace, assetCache, targetId, drop.data)) {
+                    state.selectedId = targetId;
+                    state.toasts.push("Applied " + drop.label);
+                    updateWindowTitle();
+                }
+            } else if (drop.type == "asset:audio") {
+                auto hit = picker.pick(scene, editorCam, actions.viewportDropX,
+                                       actions.viewportDropY, prevVpFrame);
+                std::uint64_t targetId = hit.entityId ? hit.entityId : state.selectedId;
+                if (targetId && AssetActions::assignAudioToEntity(
+                                    scene, undo, state, workspace, assetCache, targetId, drop.data)) {
+                    state.selectedId = targetId;
+                    state.toasts.push("Assigned audio " + drop.label);
+                    updateWindowTitle();
+                }
+            }
+        }
+
+        if (!actions.requestSpawnModelPath.empty()) {
+            if (AssetActions::spawnModelAsset(scene, undo, state, workspace, assetCache,
+                                              actions.requestSpawnModelPath, editorCam.pivot())) {
+                state.toasts.push("Spawned " + actions.requestSpawnModelPath);
+                updateWindowTitle();
+            }
+        }
+        if (!actions.requestInstantiatePrefabPath.empty()) {
+            if (AssetActions::instantiatePrefabAsset(scene, undo, state, workspace, assetCache,
+                                                     actions.requestInstantiatePrefabPath,
+                                                     editorCam.pivot())) {
+                state.toasts.push("Instantiated prefab");
+                updateWindowTitle();
+            }
+        }
+        if (!actions.requestApplyMaterialPath.empty() && state.selectedId) {
+            if (AssetActions::applyMaterialAssetToEntity(scene, undo, state, workspace, assetCache,
+                                                         state.selectedId,
+                                                         actions.requestApplyMaterialPath)) {
+                state.toasts.push("Applied material asset");
+                updateWindowTitle();
+            }
+        }
+        if (!actions.requestOpenScenePath.empty()) {
+            state.pendingScenePath = actions.requestOpenScenePath;
+            requestGuarded(EditorState::PendingAction::OpenScenePath);
+        }
+        if (actions.requestSavePrefabEntity != 0) {
+            std::string rel =
+                AssetActions::saveSelectionAsPrefab(scene, workspace, actions.requestSavePrefabEntity);
+            if (!rel.empty()) {
+                assetDb.refresh();
+                state.toasts.push("Saved Prefab: " + rel, 2.5f, {0.22, 0.86, 0.62});
+                state.log("Saved prefab: " + rel, EditorState::LogEntry::Level::Success);
+            }
+        }
+        if (actions.requestSaveMaterialEntity != 0) {
+            std::string rel = AssetActions::saveEntityMaterialAsAsset(
+                scene, workspace, actions.requestSaveMaterialEntity);
+            if (!rel.empty()) {
+                assetDb.refresh();
+                state.toasts.push("Saved Material: " + rel, 2.5f, {0.22, 0.86, 0.62});
+                state.log("Saved material: " + rel, EditorState::LogEntry::Level::Success);
+            }
+        }
+        if (!actions.requestPreviewAudioPath.empty()) {
+            auto res = assetCache.sound(workspace.resolvePath(actions.requestPreviewAudioPath));
+            if (res && res.value) {
+                if (state.previewAudioHandle != 0)
+                    audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.01f);
+                state.previewAudioHandle =
+                    scene.audio.playOneShot(res.value, 0.85f, 1.f, AudioBus::Ui);
+                state.toasts.push("Playing: " + actions.requestPreviewAudioPath, 2.f);
+            }
+        }
+        if (actions.requestStopAudioPreview && state.previewAudioHandle != 0) {
+            audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.015f);
+            state.previewAudioHandle = 0;
+        }
+        if (actions.requestImportAsset && workspace.isOpen()) {
+            auto dlg = showImportAssetDialog();
+            if (dlg.supported && dlg.path) {
+                AssetKind k = AssetDatabase::classifyPath(*dlg.path, false);
+                std::string folder = state.activeAssetFolder.empty()
+                                         ? AssetDatabase::defaultImportFolder(k)
+                                         : state.activeAssetFolder;
+                std::string rel = workspace.importExternalFile(*dlg.path, folder);
+                if (!rel.empty()) {
+                    assetDb.refresh();
+                    state.selectedAssetPath = rel;
+                    state.toasts.push("Imported " + rel, 2.5f, {0.22, 0.86, 0.62});
+                    state.log("Imported asset: " + rel, EditorState::LogEntry::Level::Success);
+                } else {
+                    state.toasts.push("Import failed", 3.f, {0.90, 0.26, 0.24});
+                }
+            }
+        }
+        if (actions.requestRefreshAssets) {
+            assetDb.refresh();
+            state.toasts.push("Assets refreshed", 1.5f);
+        }
+        if (actions.requestNewProject)
+            requestGuarded(EditorState::PendingAction::NewProject);
+        if (actions.requestOpenProject)
+            requestGuarded(EditorState::PendingAction::OpenProject);
+        if (actions.newProjectConfirmed && !actions.newProjectDir.empty()) {
+            if (workspace.createProject(actions.newProjectDir, actions.newProjectName)) {
+                activateWorkspace();
+                scene.buildDefault();
+                state.currentScenePath.clear();
+                undo.clear();
+                undo.markSaved();
+                state.toasts.push("Created project: " + workspace.manifest().name, 2.5f,
+                                  {0.22, 0.86, 0.62});
+                updateWindowTitle();
+            }
+        }
+
+        // Standard File/PIE/Camera actions
         if (actions.requestNew) requestGuarded(EditorState::PendingAction::NewScene);
         if (actions.requestOpen) requestGuarded(EditorState::PendingAction::OpenScene);
         if (actions.requestSave) {
@@ -540,9 +852,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (actions.requestExit) requestGuarded(EditorState::PendingAction::ExitApp);
 
         if (actions.unsavedSaveAndContinue) {
-            bool saved = state.currentScenePath.empty()
-                             ? false
-                             : performSave(state.currentScenePath);
+            bool saved =
+                state.currentScenePath.empty() ? false : performSave(state.currentScenePath);
             if (!saved) {
                 openSaveAs();
                 saved = !undo.isDirty();
@@ -556,26 +867,16 @@ int runEditorApp(const EditorLaunchOptions &options) {
         }
 
         if (actions.pathModalConfirmed && !actions.pathModalValue.empty()) {
-            if (actions.pathModalIsSave) {
+            if (actions.pathModalIsSave)
                 performSave(actions.pathModalValue);
-            } else {
-                auto res = SceneSerializer::loadFile(actions.pathModalValue, scene, true);
-                if (res.ok) {
-                    state.currentScenePath = actions.pathModalValue;
-                    state.selectedId = 0;
-                    undo.clear();
-                    undo.markSaved();
-                    updateWindowTitle();
-                } else {
-                    state.toasts.push("Open failed: " + res.error, 4.f, {0.90, 0.26, 0.24});
-                }
-            }
+            else
+                performLoad(actions.pathModalValue);
         }
 
         if (actions.requestPlayToggle) {
             if (state.mode == EditorMode::Edit) {
                 gizmo.cancelDrag(scene);
-                pie.startPlay(scene, state);
+                pie.startPlay(scene, state, workspace.serializeOptions(&assetCache, true));
                 state.toasts.push("Play Mode Started", 2.f, {0.22, 0.86, 0.62});
             } else {
                 setPieCapture(false);
@@ -594,7 +895,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (actions.requestResetCamera)
             editorCam.reset();
 
-        // --- Pass 2: Offscreen Linear-HDR 3D Scene Viewport at EXACT current-frame dock.center ---
+        // --- Pass 2: Offscreen Linear-HDR 3D Scene Viewport ---
         stats.beginFrame();
         PixelSize hostWindow{winSz.x, winSz.y};
         PixelSize hostDrawable = drawablePixels(window);
@@ -658,8 +959,9 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 throw std::runtime_error("GL error during SosEditor smoke test");
             ++smokeFrame;
             if (smokeFrame >= 60) {
-                std::cout << "PASS SosEditor smoke test: 60 frames (Edit + Dock Resize + PIE "
-                             "Play/Pause/Step/Stop), GL_NO_ERROR\n";
+                std::cout << "PASS SosEditor smoke test: 60 frames (M2 Workspace + Assets Window + "
+                             "M3 Effects/Atmosphere/Particles/Trails/AudioDeck + PIE), "
+                             "GL_NO_ERROR\n";
                 break;
             }
         }
@@ -668,6 +970,10 @@ int runEditorApp(const EditorLaunchOptions &options) {
     setPieCapture(false);
     hud.clearExternalTextures();
     present.releaseOutput();
+    if (!smokeTempDir.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(smokeTempDir, ec);
+    }
     return 0;
 }
 

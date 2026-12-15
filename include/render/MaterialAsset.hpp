@@ -2,6 +2,7 @@
 #include "core/Math.hpp"
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 namespace sos {
 /// Built-in seed-driven procedural surface patterns generated on CPU and cached on GPU.
@@ -19,6 +20,7 @@ struct TextureImage {
     bool srgb = true;
     bool topDown = false; // false = OpenGL bottom-up rows (default); true = top-down UI/memory rows
     std::vector<std::uint8_t> pixels; // width * height * 4 bytes, row-major RGBA8
+    std::string sourcePath;           // Optional source file path (project-relative or UTF-8 path)
     bool valid() const {
         return width > 0 && height > 0 && width <= 65536u && height <= 65536u &&
                pixels.size() == std::size_t(width) * std::size_t(height) * 4;
@@ -59,6 +61,7 @@ struct MaterialAsset {
     BlendStyle blendStyle = BlendStyle::Alpha;
     float opacity = 1.f;             // Multiplies albedoMap.a for AlphaMode::Blend
     float alphaCutoff = 0.5f;        // Discard threshold for AlphaMode::Mask (color + shadows)
+    std::string sourcePath;          // Optional .sosmat.json path for reusable Material Assets
 
     static std::shared_ptr<MaterialAsset> stone(Vec3 tint = {.78, .75, .70}) {
         auto m = std::make_shared<MaterialAsset>();

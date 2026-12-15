@@ -3,6 +3,7 @@
 #include "audio/AudioDsp.hpp"
 #include "core/Math.hpp"
 #include <cstdint>
+#include <string>
 namespace sos {
 /// Attachable 2D or 3D positional audio emitter on any Entity.
 /// Follows the entity's WorldTransform (including parent hierarchies and animated bones)
@@ -38,6 +39,15 @@ struct AudioSourceComponent {
     void pause() { paused = true; }
     void resume() { paused = false; }
     bool isPlaying() const { return activeHandle != 0 && !paused && !wantStop; }
+    void resetPlaybackState() {
+        activeHandle = 0;
+        startedOnSpawn = false;
+        wantPlay = false;
+        wantStop = false;
+        paused = false;
+        lastPaused = false;
+        hasPrevPos = false;
+    }
 
     // Internal sync state managed by SceneAudio
     std::uint64_t activeHandle = 0;
@@ -49,5 +59,6 @@ struct AudioSourceComponent {
     float stopFadeSec = 0.01f;
     bool hasPrevPos = false;
     Vec3 prevWorldPos{};
+    std::string clipPath; // Optional project-relative UTF-8 path for SceneSerializer round-trip
 };
 } // namespace sos

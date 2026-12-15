@@ -69,4 +69,44 @@ FileDialogResult showSaveSceneDialog(const std::string &defaultPath) {
     return {true, std::nullopt};
 }
 
+FileDialogResult showOpenProjectDialog(const std::string &defaultPath) {
+    wchar_t fileBuf[4096]{};
+    std::wstring init = utf8ToWide(defaultPath);
+    if (!init.empty() && init.size() < 4095)
+        wcsncpy_s(fileBuf, init.c_str(), _TRUNCATE);
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = L"SOS Project (*.sosproj)\0*.sosproj\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = DWORD(std::size(fileBuf));
+    ofn.lpstrTitle = L"Open SOS Project";
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetOpenFileNameW(&ofn))
+        return {true, wideToUtf8(fileBuf)};
+    return {true, std::nullopt};
+}
+
+FileDialogResult showImportAssetDialog(const std::string &defaultPath) {
+    wchar_t fileBuf[4096]{};
+    std::wstring init = utf8ToWide(defaultPath);
+    if (!init.empty() && init.size() < 4095)
+        wcsncpy_s(fileBuf, init.c_str(), _TRUNCATE);
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = L"SOS Assets (*.glb;*.gltf;*.obj;*.png;*.jpg;*.wav;*.ttf;*.json)\0"
+                      L"*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.ttf;*.otf;*.json\0"
+                      L"All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = DWORD(std::size(fileBuf));
+    ofn.lpstrTitle = L"Import Asset into Project";
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetOpenFileNameW(&ofn))
+        return {true, wideToUtf8(fileBuf)};
+    return {true, std::nullopt};
+}
+
 } // namespace sos::editor

@@ -339,6 +339,7 @@ void AudioMixer::drainCommands() {
         case CmdKind::UpdateVoice:
             if (Voice *v = findVoice(cmd.handle)) {
                 VoiceParams clean = sanitizeParams(cmd.params);
+                v->params.bus = clean.bus;
                 v->params.volume = clean.volume;
                 v->params.pitch = clean.pitch;
                 v->params.loop = clean.loop;

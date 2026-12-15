@@ -1,16 +1,24 @@
+#include "assets/AssetCache.hpp"
+#include "assets/AssetPaths.hpp"
+#include "editor/AssetActions.hpp"
+#include "editor/AssetDatabase.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditorPanels.hpp"
 #include "editor/EditorState.hpp"
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
+#include "editor/ProjectWorkspace.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
 #include "game/UiDockLayout.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "render/DebugDraw.hpp"
 #include "scene/SceneSerializer.hpp"
+#include "scene/TimeOfDay.hpp"
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -321,6 +329,328 @@ void testUiDockAndEditorPanels() {
     check(scrubbed && val > 2.5f, "dragFloat scrubs value smoothly");
 }
 
+void writeTinyBmp(const std::filesystem::path &p) {
+    // Valid 2x2 24-bit uncompressed BMP (54-byte header + 16 bytes pixel data)
+    std::uint8_t bmp[70]{};
+    bmp[0] = 'B'; bmp[1] = 'M';
+    bmp[2] = 70; // file size
+    bmp[10] = 54; // pixel offset
+    bmp[14] = 40; // DIB header size
+    bmp[18] = 2;  // width
+    bmp[22] = 2;  // height
+    bmp[26] = 1;  // planes
+    bmp[28] = 24; // bpp
+    for (int i = 54; i < 70; ++i)
+        bmp[i] = 200;
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char *>(bmp), sizeof(bmp));
+}
+
+void writeTinyWav(const std::filesystem::path &p) {
+    // Valid 16-bit mono 44100Hz WAV with 16 samples
+    const std::uint32_t dataBytes = 32;
+    const std::uint32_t riffSize = 36 + dataBytes;
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char *>(&v), 2); };
+    auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char *>(&v), 4); };
+    f.write("RIFF", 4); u32(riffSize); f.write("WAVE", 4);
+    f.write("fmt ", 4); u32(16); u16(1); u16(1); u32(44100); u32(88200); u16(2); u16(16);
+    f.write("data", 4); u32(dataBytes);
+    for (int i = 0; i < 16; ++i)
+        u16(std::uint16_t(i * 500));
+}
+
+void testMilestone2WorkspaceAssetsAndSerialization() {
+    auto tmpRoot = std::filesystem::temp_directory_path() / "sos_m2_editor_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+
+    ProjectWorkspace ws;
+    check(ws.createProject(AssetPaths::pathToUtf8(tmpRoot), "TestGame"), "create .sosproj");
+    check(ws.isOpen() && std::filesystem::is_directory(tmpRoot / "Assets" / "Models"),
+          "scaffolds project folders");
+
+    // Reopen .sosproj manifest cleanly
+    ProjectWorkspace ws2;
+    check(ws2.openProject(ws.projectFilePath()) && ws2.manifest().name == "TestGame",
+          "openProject reloads .sosproj manifest");
+
+    // Create tiny .obj model, .bmp texture, and .wav audio inside Assets/
+    {
+        std::ofstream obj(tmpRoot / "Assets" / "Models" / "tri.obj", std::ios::binary);
+        obj << "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n";
+    }
+    writeTinyBmp(tmpRoot / "Assets" / "Textures" / "brick.bmp");
+    writeTinyWav(tmpRoot / "Assets" / "Audio" / "ping.wav");
+
+    // Create reusable material asset
+    std::string matRel = AssetActions::createMaterialAsset(ws, "Copper", 3);
+    check(!matRel.empty(), "creates .sosmat.json material asset");
+
+    AssetDatabase db;
+    db.setRoot(ws.rootDir());
+    auto models = db.query("", "", int(AssetKind::Model));
+    auto textures = db.query("", "", int(AssetKind::Texture));
+    auto mats = db.query("", "", int(AssetKind::Material));
+    auto wavs = db.query("", "", int(AssetKind::Audio));
+    check(models.size() == 1 && textures.size() == 1 && mats.size() == 1 && wavs.size() == 1,
+          "AssetDatabase classifies Model, Texture, Material, and Audio files");
+
+    // Thumbnail decode check
+    auto thumb = db.thumbnailFor(*textures[0], ws);
+    check(thumb && thumb->valid() && thumb->width == 64 && thumb->topDown,
+          "AssetDatabase builds 64x64 top-down thumbnail");
+
+    // Spawn model, assign 6-channel textures, apply material, assign audio, save prefab & scene!
+    EditorScene s;
+    s.buildBlank();
+    UndoStack undo;
+    EditorState state;
+    AssetCache cache;
+
+    std::uint64_t mRoot = AssetActions::spawnModelAsset(
+        s, undo, state, ws, cache, "Assets/Models/tri.obj", {2.0, 0.0, -1.0});
+    check(mRoot != 0 && s.find(mRoot) != nullptr, "spawns OBJ model asset");
+
+    // Find mesh child (ObjLoader creates a node entity under root)
+    std::uint64_t meshEntId = s.find(mRoot)->mesh ? mRoot : s.find(mRoot)->children()[0];
+    check(s.find(meshEntId) && s.find(meshEntId)->mesh &&
+              s.find(meshEntId)->mesh->sourceTag.rfind("asset:", 0) == 0,
+          "spawnInto tags MeshComponent with project-relative asset: sourceTag");
+
+    check(AssetActions::applyMaterialAssetToEntity(s, undo, state, ws, cache, meshEntId, matRel),
+          "applies .sosmat.json material asset");
+    check(AssetActions::assignTextureToMaterialSlot(s, undo, state, ws, cache, meshEntId,
+                                                    MaterialTextureSlot::Albedo,
+                                                    "Assets/Textures/brick.bmp"),
+          "assigns custom Albedo texture");
+    check(AssetActions::assignTextureToMaterialSlot(s, undo, state, ws, cache, meshEntId,
+                                                    MaterialTextureSlot::Normal,
+                                                    "Assets/Textures/brick.bmp"),
+          "assigns custom Normal texture");
+    check(AssetActions::assignAudioToEntity(s, undo, state, ws, cache, mRoot,
+                                            "Assets/Audio/ping.wav"),
+          "assigns AudioSourceComponent clip");
+    s.audio.setReverb(ReverbPreset::Hall);
+    s.audio.setBusVolume(AudioBus::Music, 0.45f);
+
+    // Save & reload full scene into fresh Scene + AssetCache
+    std::string scenePath = ws.resolveUtf8("Scenes/Level1.sos.json");
+    check(SceneSerializer::saveFile(scenePath, s, ws.rootDir()), "saves M2 scene");
+    EditorScene loaded;
+    AssetCache freshCache;
+    auto loadRes =
+        SceneSerializer::loadFile(scenePath, loaded, true, ws.serializeOptions(&freshCache, true));
+    check(loadRes.ok && loaded.find(meshEntId) != nullptr, "reloads M2 scene with IDs");
+    const Entity *le = loaded.find(meshEntId);
+    check(le->mesh && le->mesh->asset && !le->mesh->asset->empty(),
+          "OBJ mesh geometry restored from asset: sourceTag");
+    check(le->mesh->material && le->mesh->material->customAlbedo &&
+              le->mesh->material->customNormal,
+          "6-channel custom textures restored on scene load");
+    const Entity *la = loaded.find(mRoot);
+    check(la && la->audioSource && la->audioSource->clip && la->audioSource->clip->valid(),
+          "AudioSourceComponent clip restored on scene load");
+    check(loaded.audio.reverb() == ReverbPreset::Hall &&
+              std::abs(loaded.audio.busVolume(AudioBus::Music) - 0.45f) < 1e-4f,
+          "SceneAudio reverb and bus volumes restored");
+
+    // Save Prefab & instantiate at new position + Undo!
+    std::string pfbRel = AssetActions::saveSelectionAsPrefab(s, ws, mRoot, "TriPrefab");
+    check(!pfbRel.empty(), "saves .sosprefab.json");
+    std::uint64_t instId = AssetActions::instantiatePrefabAsset(
+        s, undo, state, ws, cache, pfbRel, {8.0, 1.0, 4.0});
+    check(instId != 0 && length(s.find(instId)->transform.position - Vec3{8, 1, 4}) < 1e-4,
+          "instantiates prefab at target position");
+    check(undo.undo(s) && s.find(instId) == nullptr, "Undo removes instantiated prefab");
+
+    // Unified UiContext Drag-and-Drop test
+    UiContext ui;
+    HudCanvas c;
+    UiInput di{};
+    di.windowWidth = 600.f;
+    di.windowHeight = 400.f;
+    UiRect srcR{10, 10, 80, 40};
+    UiRect dstR{200, 10, 120, 80};
+
+    di.mouseX = 30.f; di.mouseY = 25.f; di.mouseDown = true; di.mousePressed = true;
+    ui.beginFrame(c, di);
+    ui.beginDragSource("src", srcR, {"asset:model", "Assets/Models/tri.obj", "tri.obj"});
+    ui.endFrame();
+
+    di.mousePressed = false; di.mouseX = 240.f; di.mouseY = 40.f;
+    ui.beginFrame(c, di);
+    check(ui.hasActiveDrag("asset:model"), "drag becomes active past 5px threshold");
+    auto midDrop = ui.acceptDragDrop(dstR, "asset:model");
+    check(!midDrop.has_value(), "does not drop before release");
+    ui.endFrame();
+
+    di.mouseDown = false; di.mouseReleased = true;
+    ui.beginFrame(c, di);
+    auto finalDrop = ui.acceptDragDrop(dstR, "asset:model");
+    check(finalDrop.has_value() && finalDrop->data == "Assets/Models/tri.obj",
+          "delivers drag payload on release over drop target");
+    ui.endFrame();
+
+    // Headless smoke draw of full M2 Studio UI (Assets tab + Console tab + 6-channel Inspector)
+    EditorCamera cam;
+    EditorPanels panels;
+    state.selectedId = meshEntId;
+    state.dock.showBottom = true;
+    state.bottomTab = 0;
+    HudCanvas fullCanvas;
+    UiInput fi{};
+    fi.windowWidth = 1440.f;
+    fi.windowHeight = 900.f;
+    ui.beginFrame(fullCanvas, fi);
+    panels.draw(ui, s, state, undo, cam, &ws, &db, &cache);
+    ui.endFrame();
+    check(!fullCanvas.items.empty(), "M2 Assets Window + 6-channel Inspector render cleanly");
+
+    state.bottomTab = 2;
+    state.log("Hello Console", EditorState::LogEntry::Level::Info);
+    HudCanvas conCanvas;
+    ui.beginFrame(conCanvas, fi);
+    panels.draw(ui, s, state, undo, cam, &ws, &db, &cache);
+    ui.endFrame();
+    check(!conCanvas.items.empty(), "M2 Console tab renders cleanly");
+
+    std::filesystem::remove_all(tmpRoot, ec);
+}
+
+void testMilestone3EffectsAtmosphereAndAudio() {
+    // 1. ParticleEmitterComponent::prewarm / restart / setSeed determinism
+    ParticleEmitterComponent a = ParticleEmitterComponent::fire();
+    ParticleEmitterComponent b = ParticleEmitterComponent::fire();
+    a.setSeed(42);
+    b.setSeed(42);
+    a.prewarm(1.0, {0, 1, 0});
+    b.prewarm(1.0, {0, 1, 0});
+    check(!a.live.empty() && a.live.size() == b.live.size(),
+          "prewarm populates particles deterministically");
+    check(length(a.live.front().position - b.live.front().position) < 1e-6,
+          "same seed produces identical particle positions");
+    a.restart();
+    check(a.live.empty() && !a.rngInit, "restart clears live particles and resets RNG");
+    a.prewarm(1.0, {0, 1, 0});
+    check(a.live.size() == b.live.size() &&
+              length(a.live.front().position - b.live.front().position) < 1e-6,
+          "restart + prewarm reproduces exact deterministic stream");
+
+    // 2. Scene::stepEffects advances particles & trails WITHOUT stepping physics bodies
+    EditorScene s;
+    s.buildBlank();
+    auto &rbEnt = s.spawn("FallingBox", {0, 5, 0});
+    rbEnt.body = RigidBodyComponent{};
+    auto &fxEnt = s.spawn("VfxNode", {1, 2, 0});
+    fxEnt.particles = ParticleEmitterComponent::fire();
+    fxEnt.trail = TrailComponent{};
+    auto &probeEnt = s.spawn("Probe", {0, 2, 0});
+    probeEnt.reflectionProbe = ReflectionProbeComponent{12.f, 1.f, false};
+
+    for (int i = 0; i < 10; ++i) {
+        fxEnt.transform.position.x += 0.2;
+        s.stepEffects(1.0 / 60.0);
+    }
+    check(std::abs(rbEnt.transform.position.y - 5.0) < 1e-9,
+          "stepEffects does not simulate physics bodies");
+    check(!fxEnt.particles->live.empty(), "stepEffects advances particle emitters");
+    check(fxEnt.trail->points.size() >= 3, "stepEffects advances ribbon trails");
+
+    // 3. Scene::invalidateReflectionProbes marks probes dirty
+    check(!probeEnt.reflectionProbe->dirty, "probe starts clean");
+    s.invalidateReflectionProbes();
+    check(probeEnt.reflectionProbe->dirty, "invalidateReflectionProbes marks probe dirty");
+
+    // 4. TimeOfDay::apply respects autoEnableNightStars=false while default true sets it
+    SceneLighting lit{};
+    lit.nightStars = false;
+    TimeOfDay::apply(lit, 0.0, 0.32, false);
+    check(!lit.nightStars, "TimeOfDay(autoEnableNightStars=false) preserves user nightStars=false");
+    TimeOfDay::apply(lit, 0.0, 0.32, true);
+    check(lit.nightStars, "TimeOfDay(autoEnableNightStars=true) enables nightStars at midnight");
+
+    // 5. AudioMixer bus update + SceneAudio Edit-Mode sync (allowPlayOnStart=false) + musicVolume
+    AudioMixer mixer(48000);
+    s.audio.attach(&mixer);
+    auto clip = std::make_shared<AudioClip>();
+    clip->sampleRate = 48000;
+    clip->channels = 1;
+    clip->samples.assign(4800, 0.5f);
+    auto &audEnt = s.spawn("Ambience", {0, 1, 0});
+    audEnt.audioSource = AudioSourceComponent{};
+    audEnt.audioSource->clip = clip;
+    audEnt.audioSource->playOnStart = true;
+    audEnt.audioSource->loop = true;
+
+    EditorCamera edCam;
+    s.audio.sync(s, 1.0 / 60.0, false, &edCam.camera());
+    std::vector<float> pcm(512 * 2, 0.f);
+    mixer.renderFrames(pcm.data(), 512);
+    check(mixer.telemetry().activeVoices == 0,
+          "Edit-Mode audio.sync(allowPlayOnStart=false) does not auto-fire playOnStart");
+
+    VoiceParams vp{};
+    vp.bus = AudioBus::Sfx;
+    vp.volume = 0.8f;
+    vp.loop = true;
+    vp.fadeInSec = 0.f;
+    std::uint64_t vh = mixer.play(clip, vp);
+    mixer.renderFrames(pcm.data(), 256);
+    check(mixer.telemetry().activeVoices == 1, "voice plays on Sfx bus");
+
+    vp.bus = AudioBus::Ambience;
+    mixer.updateVoice(vh, vp);
+    mixer.setBusMuted(AudioBus::Ambience, true);
+    mixer.renderFrames(pcm.data(), 512); // ramp down smoothly
+    mixer.renderFrames(pcm.data(), 512); // settled silence
+    float peakAfterMute = 0.f;
+    for (float v : pcm)
+        peakAfterMute = std::max(peakAfterMute, std::abs(v));
+    check(peakAfterMute < 1e-4f, "AudioMixer::updateVoice applies bus change cleanly");
+
+    s.audio.setMusicVolume(0.35f);
+    check(std::abs(s.audio.musicVolume() - 0.35f) < 1e-5f, "SceneAudio::setMusicVolume updates");
+    s.audio.detach(0.f);
+
+    // 6. AudioSettingsCommand Undo/Redo
+    UndoStack undo;
+    auto beforeAud = AudioSettingsSnapshot::capture(s.audio);
+    s.audio.setReverb(ReverbPreset::Cave);
+    s.audio.setBusVolume(AudioBus::Sfx, 0.4f);
+    s.audio.setBusMuted(AudioBus::Ui, true);
+    auto afterAud = AudioSettingsSnapshot::capture(s.audio);
+    undo.pushAlreadyExecuted(
+        std::make_unique<AudioSettingsCommand>("Edit Audio", beforeAud, afterAud));
+    check(undo.undo(s) && s.audio.reverb() == ReverbPreset::None &&
+              std::abs(s.audio.busVolume(AudioBus::Sfx) - 1.f) < 1e-4f &&
+              !s.audio.busMuted(AudioBus::Ui),
+          "AudioSettingsCommand undo restores reverb and bus states");
+    check(undo.redo(s) && s.audio.reverb() == ReverbPreset::Cave &&
+              std::abs(s.audio.busVolume(AudioBus::Sfx) - 0.4f) < 1e-4f &&
+              s.audio.busMuted(AudioBus::Ui),
+          "AudioSettingsCommand redo reapplies reverb and bus states");
+
+    // 7. Headless render of all 4 Effects & Atmosphere sub-tabs
+    EditorState state;
+    EditorPanels panels;
+    state.selectedId = fxEnt.id;
+    state.dock.showBottom = true;
+    state.bottomTab = 1; // EFFECTS
+    UiContext ui;
+    UiInput fi{};
+    fi.windowWidth = 1440.f;
+    fi.windowHeight = 900.f;
+    for (int sub = 0; sub < 4; ++sub) {
+        state.effectsSubTab = sub;
+        HudCanvas fxCanvas;
+        ui.beginFrame(fxCanvas, fi);
+        panels.draw(ui, s, state, undo, edCam);
+        ui.endFrame();
+        check(!fxCanvas.items.empty(), "Effects sub-tab renders cleanly headlessly");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -331,6 +661,8 @@ int main() {
         testGizmoController();
         testPieController();
         testUiDockAndEditorPanels();
+        testMilestone2WorkspaceAssetsAndSerialization();
+        testMilestone3EffectsAtmosphereAndAudio();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {

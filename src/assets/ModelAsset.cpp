@@ -129,21 +129,26 @@ void ModelAsset::recomputeBounds() {
     }
 }
 
-Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position) const {
+Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
+                              std::string_view assetTagPath) const {
     auto selfPtr = std::make_shared<ModelAsset>(*this);
     Entity &root = scene.spawn(std::move(name), position);
     const std::uint64_t rootId = root.id;
+    const std::string tagBase =
+        !assetTagPath.empty() ? std::string(assetTagPath) : sourcePath;
 
     std::vector<std::uint64_t> nodeIds(nodes.size(), 0);
     std::vector<std::uint64_t> skinnedIds;
 
-    auto attachSubMesh = [&](Entity &target, const SubMesh &sm) {
+    auto attachSubMesh = [&](Entity &target, const SubMesh &sm, std::size_t smIndex) {
         MeshComponent mc;
         mc.asset = sm.mesh;
         mc.uvs = sm.uvs;
         mc.skin = sm.skin;
         mc.material = sm.material;
         mc.doubleSided = sm.doubleSided || (sm.material && sm.material->doubleSided);
+        if (!tagBase.empty())
+            mc.sourceTag = "asset:" + tagBase + "#" + std::to_string(smIndex);
         target.mesh = std::move(mc);
         if (sm.skin && sm.skeletonIndex >= 0 && size_t(sm.skeletonIndex) < skeletons.size()) {
             SkinnedMeshComponent sk;
@@ -157,11 +162,11 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position) con
         for (size_t i = 0; i < subMeshes.size(); ++i) {
             const auto &sm = subMeshes[i];
             if (subMeshes.size() == 1) {
-                attachSubMesh(root, sm);
+                attachSubMesh(root, sm, i);
             } else {
                 auto &child = scene.spawn(sm.name.empty() ? "SubMesh_" + std::to_string(i) : sm.name);
                 child.setParent(rootId);
-                attachSubMesh(child, sm);
+                attachSubMesh(child, sm, i);
             }
         }
     } else {
@@ -199,7 +204,7 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position) con
             if (n.subMeshes.size() == 1) {
                 int smIdx = n.subMeshes[0];
                 if (smIdx >= 0 && size_t(smIdx) < subMeshes.size())
-                    attachSubMesh(*ne, subMeshes[size_t(smIdx)]);
+                    attachSubMesh(*ne, subMeshes[size_t(smIdx)], size_t(smIdx));
             } else {
                 for (int smIdx : n.subMeshes) {
                     if (smIdx < 0 || size_t(smIdx) >= subMeshes.size())
@@ -207,7 +212,7 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position) con
                     const auto &sm = subMeshes[size_t(smIdx)];
                     auto &sub = scene.spawn(sm.name.empty() ? n.name + "_part" : sm.name);
                     sub.setParent(nodeIds[i]);
-                    attachSubMesh(sub, sm);
+                    attachSubMesh(sub, sm, size_t(smIdx));
                 }
             }
         }

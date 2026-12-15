@@ -148,6 +148,9 @@ if(SOS_BUILD_EDITOR)
         editor/src/ViewportPicker.cpp
         editor/src/GizmoController.cpp
         editor/src/PieController.cpp
+        editor/src/ProjectWorkspace.cpp
+        editor/src/AssetDatabase.cpp
+        editor/src/AssetActions.cpp
         editor/src/EditorPanels.cpp)
     target_include_directories(SosEditorLib PUBLIC editor/include)
     target_link_libraries(SosEditorLib PUBLIC SosCore)

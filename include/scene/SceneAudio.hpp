@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 namespace sos {
+class Camera;
 class Scene;
 
 /// High-level scene audio controller owned by Scene (`scene.audio`).
@@ -51,6 +52,9 @@ class SceneAudio {
     /// Loops a 2D background music track with smooth equal-power cross-fade from the previous track.
     void playMusic(AudioClipPtr clip, float volume = 0.7f, float fadeSeconds = 0.8f);
     void stopMusic(float fadeSeconds = 0.5f);
+    bool isMusicPlaying() const { return musicHandle_ != 0 || hasPendingMusic_; }
+    float musicVolume() const { return pendingMusicVol_; }
+    void setMusicVolume(float volume);
 
     void setMasterVolume(float volume) { setBusVolume(AudioBus::Master, volume); }
     void setBusVolume(AudioBus bus, float volume);
@@ -65,6 +69,7 @@ class SceneAudio {
 
     /// Syncs camera listener pose, entity AudioSourceComponents (including destroyed cleanup),
     /// and retires finished AudioClip references on the main thread.
-    void sync(Scene &scene, double dt);
+    void sync(Scene &scene, double dt, bool allowPlayOnStart = true,
+              const Camera *listenerOverride = nullptr);
 };
 } // namespace sos
