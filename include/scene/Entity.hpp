@@ -8,6 +8,7 @@
 #include "scene/PointLightComponent.hpp"
 #include "scene/ReflectionProbeComponent.hpp"
 #include "scene/RigidBodyComponent.hpp"
+#include "scene/ScriptBehavior.hpp"
 #include "scene/SkinnedMeshComponent.hpp"
 #include "scene/TerrainAsset.hpp"
 #include "scene/TrailComponent.hpp"
@@ -59,6 +60,7 @@ class Entity {
     std::optional<TrailComponent> trail;
     std::optional<RigidBodyComponent> body;
     std::optional<ColliderComponent> collider;
+    std::optional<ScriptComponent> script;
     Scene &scene() const { return parent; }
     /// Marks this entity and all descendants for destruction at the end of the tick.
     void destroy();
@@ -70,6 +72,15 @@ class Entity {
     std::span<const std::uint64_t> children() const { return childEntities; }
     std::uint64_t worldVersion() const { return worldVer; }
 
+    /// Attaches a pre-constructed behavior instance (used by BehaviorRegistry).
+    Behavior *attachBehavior(std::unique_ptr<Behavior> p) {
+        if (!p)
+            return nullptr;
+        auto *raw = p.get();
+        p->owner = this;
+        scripts.push_back(std::move(p));
+        return raw;
+    }
     /// Attaches a behavior to this entity. Multiple behaviors may be attached to the same entity.
     template <class T, class... Args> T &attach(Args &&...args) {
         auto p = std::make_unique<T>(std::forward<Args>(args)...);

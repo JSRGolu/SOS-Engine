@@ -35,7 +35,9 @@ SOS provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (Op
 | Target | Purpose | Includes |
 | --- | --- | --- |
 | **`SosEngineLib`** | Full desktop application target | `SosCore`, SFML 2.6 window/input, OpenGL 3.3 Core renderer, native OS audio output (CoreAudio / WASAPI / ALSA), and native-resolution HUD |
-| **`SosCore`** | Headless simulation, tooling, or server target | Scene graph, behaviors, physics, raycasting, asset loaders, skeletal animation, particle simulation, audio mixer/DSP/WAV loader, and procedural world generation (no OpenGL or window required) |
+| **`SosCore`** | Headless simulation, tooling, or server target | Scene graph, behaviors, `BehaviorRegistry`/`ScriptBehavior`, `TerrainAsset`, `DataDrivenScene`, physics, raycasting, asset loaders, skeletal animation, particle simulation, audio mixer/DSP/WAV loader, UI v2 core, and procedural world generation (no OpenGL or window required) |
+| **`SosEditor` / `SosEditorLib`** | Standalone desktop **SOS Studio** IDE (`SOS_BUILD_EDITOR=ON`) | 100% native SOS UI v2 docked studio: HDR 3D Viewport + Gizmos, Hierarchy, Inspector, Assets Window, 4-tab Effects & Atmosphere Window, Blank-Canvas Sculptable Terrain Editor, 3D Debug Wireframes, Visual `.ui.json` Designer, Script Inspector, Play-in-Editor (PIE), and Standalone Game Exporter |
+| **`SosRuntime`** | Thin standalone game player (`SOS_BUILD_RUNTIME=ON`) | Links `SosEngineLib` only (zero editor code); boots `game.sos.json` packages exported from SOS Studio |
 
 ---
 
@@ -73,6 +75,13 @@ SOS provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (Op
 - **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load, serialize, and live-reload (`reloadIfModified`) declarative `.ui.json` screens & HUDs that render directly through `UiContext` — bind C++ callbacks, live values, visibility predicates, and embedded `"custom"` immediate-mode slots (`bindCustom`) in one unified pipeline, with path-traversal sandboxing.
 - **Built-In Live Settings Overlay & Host Chrome Control (`SettingsMenu`, `SettingsCodec`, `GraphicsSettings::showHostBar`):** Press **`F1`** or **`Esc`** (or **`Pad Start`**) in any `GameHost` app to open the host-layered 4-tab Settings menu (**Graphics**, **Post**, **Audio**, **Controls**) with `.cfg` persistence; `Esc` cleanly arbitrates scene `textInput`/modals/popups first, and set `graphics.showHostBar = false` when a game wants 100% control over screen chrome.
 - **Expanded Input, Text Entry & Gamepad (`InputMap` & `GameInput`):** Engine-owned `KeyCode`/`MouseButton`/`GamepadButton` actions (`input.actionPressed("Dash")`), Left/Right/Middle mouse transitions, scroll wheel, `sf::Event::TextEntered` & clipboard routing (suppressing gameplay hotkeys while typing), and cross-platform SFML `sf::Joystick` sticks & triggers.
+
+### SOS Studio (Desktop Editor — Milestones 1–5)
+- **100% Native SOS UI v2 Workspace (`SosEditor`):** Docked resizable panes (Hierarchy, Live HDR 3D Viewport + Translate/Rotate/Scale Gizmos + Orbit/Fly Camera, Inspector, Bottom Dock) with full command-pattern **Undo/Redo** (`Ctrl+Z`/`Ctrl+Y`) and **Play-in-Editor (PIE)** snapshot/restore.
+- **Projects, Assets & Prefabs:** `.sosproj` workspace management, searchable folder/grid Assets Window with native drag-and-drop into the 3D viewport and material/audio slots, `.sosmat.json` materials, `.sosprefab.json` prefabs, and Console log.
+- **Effects & Atmosphere Window:** 4-tab live editor for 24h Time-of-Day/Sky/Height Fog, Post-FX & Grading, live Edit-Mode Particles & 3D Ribbon Trails, and 5-bus Audio Mixer + Reverb deck.
+- **Blank-Canvas Sculptable Terrain, Debug Wireframes & Visual UI Designer:** Unity/Unreal-style heightfield terrain (`65×65` to `513×513`) with live GPU patch streaming, 4-layer PBR splat painting + triplanar cliffs, GPU-instanced Foliage Scatter brush, one-click planar Water Plane, `.sosterrain` binary storage, 3D collider/light/audio/probe/frustum/NavGrid wireframes, and a virtual-resolution `.ui.json` Visual UI Designer.
+- **Data-Driven Scripting & 1-Click Game Export (`SosRuntime` & `ProjectExporter`):** Attach deterministic `ScriptComponent` rules (`OnStart`, `OnUpdate`, `OnTimer`, `OnTriggerEnter`, `OnCollisionEnter`, `OnKeyPressed`) or C++ behaviors via `BehaviorRegistry`, then export via **File → Export Game...** into either a ready-to-run **Standalone App** (`<GameName>.exe` + `game.sos.json` + assets) or a clean **C++20 CMake Project**.
 
 ### Physics, AI Navigation, Serialization & Procedural Worlds (v0.3 M5)
 - **3D Physics, OBBs & Volumetric Queries:** Oriented Box (OBB) 15-axis SAT + exact Segment-OBB capsule/ramp collision, symmetrical 32-bit `PhysicsLayer` bitmask filtering (`ColliderComponent::layer`/`mask`), full `onCollisionEnter/Stay/Exit` & `onTriggerEnter/Stay/Exit` lifecycle (including destroy-inside-trigger safety), OBB-aware `raycast`, exact Minkowski `sphereCast`, conservative-advancement `capsuleCast`, `overlapSphere`/`overlapBox`, and one-line third-person camera wall avoidance (`CameraRig::avoidCollisions = true`).
@@ -506,6 +515,14 @@ ctest --test-dir build --output-on-failure
 | **`SosScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `FontLoader` (TrueType `.ttf` baking & `wrapText`), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `CameraRig::worldToScreen`, `UiContext` anchors/stacks/grids/modals/dropdowns/`textInput`/`interact()`, `UiDocument` JSON parse/serialize/bindings/security/`reloadIfModified`, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
 | **`SosAudio`** | Offline WAV (8/16/24/32-bit float + malformed-chunk/NaN safety) decoding, `SoundSynth`, `AssetCache::sound`, 44.1→48 kHz Hermite resampling, 3D panning/attenuation/air-absorption, Doppler shifts, Cave & 96 kHz reverb tails, per-voice Biquad filtering, bus mute isolation, 64-voice stealing, Master soft limiter, SPSC RT-safety, and `SceneAudio`/`AudioSourceComponent` lifecycle |
 | **`SosEngineLink`** | Headless compile/link smoke test for `SosEngineLib` platform backends (`AudioDevice`, `GameHost`, `FrameSize`, `NOMINMAX` hygiene, and stack-footprint bounds) |
+| **`SosEditor`** | Headless Studio suite covering Undo/Redo, Gizmo math, PIE snapshot round-trip, `.sosproj`/Assets/Prefabs/Materials, M3 Effects/Audio, M4 Terrain/DebugVis/UiDesigner, and M5 `BehaviorRegistry`/`ScriptBehavior`/`DataDrivenScene`/`ProjectExporter` |
+
+### Launching SOS Studio & Standalone Runtime
+```powershell
+.\build\Release\SosEditor.exe                  # Launch SOS Studio desktop IDE
+.\build\Release\SosEditor.exe --smoke-test     # 60-frame GPU smoke verification
+.\build\Release\SosRuntime.exe --manifest path\to\game.sos.json --smoke-test
+```
 
 ### CMake Build Options & Sanitizers
 
@@ -567,6 +584,8 @@ SOS Engine Core/
 │   ├── scene/               # Scene, Entity, Behavior, AnimationPlayer, ParticleEmitter, Trail, TimeOfDay, ...
 │   └── world/               # ChunkStreamer
 ├── src/                     # Implementations matching include/ (plus platform AudioDevice/Mouse/Surface)
+├── editor/                  # SOS Studio IDE (SosEditorLib + SosEditor)
+├── runtime/                 # Thin standalone SosRuntime executable (zero editor code)
 ├── third_party/             # Privately vendored stb_image.h & stb_truetype.h (internal only, never in public headers)
 ├── tests/                   # Headless CTests + SosGpuTests + macOS input suites
 └── docs/                    # Lighting comparisons (docs/lighting/) and Apple M4 benchmarks (docs/perf/)

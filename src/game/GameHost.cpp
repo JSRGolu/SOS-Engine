@@ -91,10 +91,11 @@ int GameHost::run(SceneManager &games, bool smoke) {
     if (!smoke && !settings.settingsPath.empty())
         SettingsCodec::loadFile(settings.settingsPath, settings, audioState, bindings);
 
+    const std::string baseTitle = settings.windowTitle.empty() ? "SOS" : settings.windowTitle;
     const bool fullscreen = settings.mode == WindowMode::Fullscreen;
     sf::Window window(fullscreen ? sf::VideoMode::getDesktopMode()
                                  : sf::VideoMode(settings.width, settings.height),
-                      "SOS", fullscreen ? sf::Style::Fullscreen : sf::Style::Default,
+                      baseTitle, fullscreen ? sf::Style::Fullscreen : sf::Style::Default,
                       sf::ContextSettings(24, 0, 0, 3, 3, sf::ContextSettings::Core));
     auto context = window.getSettings();
     if (!window.isOpen() || !(context.attributeFlags & sf::ContextSettings::Core) ||
@@ -164,7 +165,7 @@ int GameHost::run(SceneManager &games, bool smoke) {
         renderer->observe(s.terrain);
         for (auto &c : s.terrain.residents())
             renderer->upload(c.coord, ChunkMesher::build(c, s.terrain.router.seeds()));
-        window.setTitle("SOS  /  " + games.title());
+        window.setTitle(games.count() > 1 ? (baseTitle + "  /  " + games.title()) : baseTitle);
     };
 
     std::string selector;
@@ -236,12 +237,12 @@ int GameHost::run(SceneManager &games, bool smoke) {
                 overlay = true;
             }
         }
-        if (frame.selection && *frame.selection < games.count()) {
+        if (settings.enableHostHotkeys && frame.selection && *frame.selection < games.count()) {
             load(*frame.selection);
             clock.restart();
             continue;
         }
-        if (frame.restart) {
+        if (settings.enableHostHotkeys && frame.restart) {
             load(games.index());
             clock.restart();
             continue;
@@ -254,6 +255,18 @@ int GameHost::run(SceneManager &games, bool smoke) {
         if (!simPaused) {
             s.tick(stepDt, frame.game);
             renderer->advanceTime(stepDt);
+        }
+        if (s.takeRequestedQuit())
+            break;
+        if (auto nextSceneName = s.takeRequestedScene(); nextSceneName && !nextSceneName->empty()) {
+            for (size_t i = 0; i < games.count(); ++i) {
+                if (games.title(i) == *nextSceneName) {
+                    load(i);
+                    clock.restart();
+                    break;
+                }
+            }
+            continue;
         }
         s.audio.sync(s, stepDt);
 

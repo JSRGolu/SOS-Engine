@@ -25,6 +25,8 @@ class Scene {
     std::uint64_t sceneGeneration = 0;
     std::uint32_t dispatchDepth = 0;
     FixedClock clock;
+    std::optional<std::string> requestedScene_;
+    bool requestedQuit_ = false;
     struct DispatchScope {
         Scene &scene;
         explicit DispatchScope(Scene &s) : scene(s) { ++scene.dispatchDepth; }
@@ -68,6 +70,8 @@ class Scene {
     void flushDestroyed();
     /// O(1) lookup by entity ID. Returns nullptr if destroyed or unknown.
     Entity *find(std::uint64_t) const;
+    /// Finds the first active entity with matching name, or nullptr.
+    Entity *findByName(std::string_view name) const;
     /// Resolves and caches the entity's world transform across any parent-child hierarchy.
     /// Static subtrees are never recomputed. When `interpolated` is true, physics bodies
     /// blend smoothly between 60 Hz ticks and propagate down to children.
@@ -81,5 +85,19 @@ class Scene {
     void stepEffects(double dt);
     /// Marks all ReflectionProbeComponents in the scene dirty so cubemaps rebake on next render.
     void invalidateReflectionProbes();
+    /// Requests the host (GameHost / SosRuntime) to switch to a registered scene by name.
+    void requestScene(std::string sceneName) { requestedScene_ = std::move(sceneName); }
+    /// Requests the host (GameHost / SosRuntime) to exit cleanly.
+    void requestQuit() { requestedQuit_ = true; }
+    std::optional<std::string> takeRequestedScene() {
+        auto out = std::move(requestedScene_);
+        requestedScene_.reset();
+        return out;
+    }
+    bool takeRequestedQuit() {
+        bool q = requestedQuit_;
+        requestedQuit_ = false;
+        return q;
+    }
 };
 } // namespace sos

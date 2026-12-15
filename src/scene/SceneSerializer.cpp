@@ -753,6 +753,44 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "        ]\n      }";
     }
 
+    if (e.script) {
+        const auto &sc = *e.script;
+        out << ",\n      \"script\": {\n";
+        out << "        \"enabled\": " << (sc.enabled ? "true" : "false") << ",\n";
+        out << "        \"behaviorId\": "; writeEscaped(out, sc.behaviorId); out << ",\n";
+        out << "        \"properties\": {";
+        bool firstProp = true;
+        for (const auto &[pk, pv] : sc.properties) {
+            if (!firstProp)
+                out << ", ";
+            firstProp = false;
+            writeEscaped(out, pk);
+            out << ": ";
+            writeEscaped(out, pv);
+        }
+        out << "},\n";
+        out << "        \"rules\": [\n";
+        for (std::size_t ri = 0; ri < sc.rules.size(); ++ri) {
+            const auto &r = sc.rules[ri];
+            out << "          {\"enabled\": " << (r.enabled ? "true" : "false")
+                << ", \"trigger\": " << int(r.trigger)
+                << ", \"action\": " << int(r.action)
+                << ", \"interval\": " << r.interval
+                << ", \"keyName\": ";
+            writeEscaped(out, r.keyName);
+            out << ", \"vecParam\": ";
+            writeVec3(out, r.vecParam);
+            out << ", \"floatParam\": " << r.floatParam
+                << ", \"stringParam\": ";
+            writeEscaped(out, r.stringParam);
+            out << "}";
+            if (ri + 1 < sc.rules.size())
+                out << ",";
+            out << "\n";
+        }
+        out << "        ]\n      }";
+    }
+
     out << "\n    }";
 }
 
@@ -1002,6 +1040,40 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         e.terrain = std::move(tc);
     } else {
         e.terrain.reset();
+    }
+
+    if (const auto *scj = item.get("script"); scj && scj->isObj()) {
+        ScriptComponent sc;
+        sc.enabled = scj->flag("enabled", true);
+        sc.behaviorId = scj->str("behaviorId", "ScriptRules");
+        if (const auto *pj = scj->get("properties"); pj && pj->isObj()) {
+            const auto &obj = std::get<JsonVal::Obj>(pj->v);
+            for (const auto &[pk, pv] : obj) {
+                if (const auto *s = std::get_if<std::string>(&pv.v))
+                    sc.properties[pk] = *s;
+            }
+        }
+        if (const auto *rj = scj->get("rules"); rj && rj->isArr()) {
+            const auto &arr = std::get<JsonVal::Arr>(rj->v);
+            for (const auto &rv : arr) {
+                if (!rv.isObj())
+                    continue;
+                ScriptRule r;
+                r.enabled = rv.flag("enabled", true);
+                r.trigger = ScriptTrigger(std::clamp(rv.i32("trigger", 1), 0, 5));
+                r.action = ScriptAction(std::clamp(rv.i32("action", 0), 0, 10));
+                r.interval = std::clamp(rv.flt("interval", 1.f), 0.01f, 3600.f);
+                r.keyName = rv.str("keyName", "Space");
+                r.vecParam = rv.vec3("vecParam", {0.0, 1.0, 0.0});
+                r.floatParam = rv.flt("floatParam", 1.f);
+                r.stringParam = rv.str("stringParam");
+                sc.rules.push_back(std::move(r));
+            }
+        }
+        sc.runtimeAttached = false;
+        e.script = std::move(sc);
+    } else {
+        e.script.reset();
     }
 }
 

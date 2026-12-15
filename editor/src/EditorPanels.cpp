@@ -354,6 +354,8 @@ void EditorPanels::drawMenuBar(UiContext &ui, Scene &scene, EditorState &state, 
             act.requestSave = true;
         if (ui.menuItem("Save As...", "Ctrl+Sh+S", inEdit))
             act.requestSaveAs = true;
+        if (ui.menuItem("Export Game...", {}, inEdit))
+            act.requestExportGame = true;
         if (ui.menuItem("Exit", "Alt+F4"))
             act.requestExit = true;
         ui.endMenu();
@@ -1481,12 +1483,118 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
     }
 
+    // --- Script / Behavior (Milestone 5) ---
+    if (e.script && ui.collapsingHeader("ins_script", "Script / Behavior", openScript_)) {
+        auto &sc = *e.script;
+        {
+            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+            if (ui.checkbox("Enabled", sc.enabled))
+                commitDiscrete("Toggle Script Enabled", before);
+        }
+        static constexpr std::array<std::string_view, 5> kBehPresets{
+            "ScriptRules", "Spinner", "Floater", "ThirdPersonMover", "Custom"};
+        int presetIdx = 4;
+        for (int i = 0; i < 4; ++i)
+            if (sc.behaviorId == kBehPresets[std::size_t(i)])
+                presetIdx = i;
+        if (ui.dropdown("sc_beh", "Behavior", presetIdx, kBehPresets)) {
+            if (presetIdx < 4) {
+                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                sc.behaviorId = std::string(kBehPresets[std::size_t(presetIdx)]);
+                commitDiscrete("Change Script Behavior", before);
+            }
+        }
+        {
+            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+            if (ui.textInput("sc_id", "Behavior ID", sc.behaviorId, 64, "ScriptRules"))
+                commitDiscrete("Edit Behavior ID", before);
+        }
+
+        if (sc.behaviorId == "ScriptRules" || !sc.rules.empty()) {
+            if (ui.button("+ Add Rule")) {
+                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                ScriptRule r;
+                r.trigger = ScriptTrigger::OnUpdate;
+                r.action = ScriptAction::Rotate;
+                r.vecParam = {0.0, 1.0, 0.0};
+                sc.rules.push_back(std::move(r));
+                commitDiscrete("Add Script Rule", before);
+            }
+            static constexpr std::array<std::string_view, 6> kTriggers{
+                "OnStart", "OnUpdate", "OnTimer", "OnTrigger", "OnCollision", "OnKey"};
+            static constexpr std::array<std::string_view, 11> kActions{
+                "Rotate",      "Translate",     "OscillateY", "SetVelocity",
+                "ToggleLight", "SetVisible",    "EmitBurst",  "PlaySound",
+                "DestroySelf", "LoadScene",     "QuitGame"};
+
+            int removeIdx = -1;
+            for (std::size_t ri = 0; ri < sc.rules.size(); ++ri) {
+                auto &r = sc.rules[ri];
+                std::string pfx = "sr_" + std::to_string(ri);
+                ui.separator();
+                int trigIdx = int(r.trigger);
+                if (ui.dropdown(pfx + "_t", "Trigger #" + std::to_string(ri + 1), trigIdx,
+                                kTriggers)) {
+                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                    r.trigger = ScriptTrigger(trigIdx);
+                    commitDiscrete("Change Rule Trigger", before);
+                }
+                int actIdx = int(r.action);
+                if (ui.dropdown(pfx + "_a", "Action", actIdx, kActions)) {
+                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                    r.action = ScriptAction(actIdx);
+                    commitDiscrete("Change Rule Action", before);
+                }
+                if (r.trigger == ScriptTrigger::OnTimer) {
+                    ui.dragFloat(pfx + "_iv", "Interval (s)", r.interval, 0.1f, 0.05f, 120.f,
+                                 "%.2f");
+                    if (ui.lastItemEditStarted()) beginContinuous();
+                    if (ui.lastItemEditFinished()) finishContinuous("Edit Rule Interval");
+                } else if (r.trigger == ScriptTrigger::OnKeyPressed) {
+                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                    if (ui.textInput(pfx + "_k", "Key / Action", r.keyName, 32, "Space"))
+                        commitDiscrete("Edit Rule Key", before);
+                }
+                if (r.action == ScriptAction::Rotate || r.action == ScriptAction::Translate ||
+                    r.action == ScriptAction::OscillateY || r.action == ScriptAction::SetVelocity) {
+                    ui.vec3Field(pfx + "_v", "Vec Param", r.vecParam, 0.1f);
+                    if (ui.lastItemEditStarted()) beginContinuous();
+                    if (ui.lastItemEditFinished()) finishContinuous("Edit Rule Vec3");
+                }
+                if (r.action == ScriptAction::OscillateY || r.action == ScriptAction::ToggleLight ||
+                    r.action == ScriptAction::SetVisible || r.action == ScriptAction::EmitParticles) {
+                    ui.dragFloat(pfx + "_f", "Value", r.floatParam, 0.1f, 0.f, 100.f, "%.2f");
+                    if (ui.lastItemEditStarted()) beginContinuous();
+                    if (ui.lastItemEditFinished()) finishContinuous("Edit Rule Value");
+                }
+                if (r.action == ScriptAction::LoadScene) {
+                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                    if (ui.textInput(pfx + "_s", "Target Scene", r.stringParam, 64, "Main"))
+                        commitDiscrete("Edit Target Scene", before);
+                }
+                if (ui.button("Delete Rule #" + std::to_string(ri + 1)))
+                    removeIdx = int(ri);
+            }
+            if (removeIdx >= 0 && std::size_t(removeIdx) < sc.rules.size()) {
+                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+                sc.rules.erase(sc.rules.begin() + removeIdx);
+                commitDiscrete("Delete Script Rule", before);
+            }
+        }
+
+        if (ui.button("Remove Script")) {
+            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
+            e.script.reset();
+            commitDiscrete("Remove Script", before);
+        }
+    }
+
     ui.separator();
 
-    static constexpr std::array<std::string_view, 10> kAddComps{
+    static constexpr std::array<std::string_view, 11> kAddComps{
         "+ Add Component...", "Mesh (Cube)",     "Point Light",      "Collider (Box)",
         "RigidBody",          "Reflection Probe", "Particle Emitter", "Ribbon Trail",
-        "Blank Terrain",      "Audio Source"};
+        "Blank Terrain",      "Audio Source",     "Script / Behavior"};
     int addChoice = 0;
     if (ui.dropdown("ins_add", {}, addChoice, kAddComps) && addChoice > 0) {
         std::string before = SceneSerializer::serializeEntity(e, assetRoot);
@@ -1515,6 +1623,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
             e.terrain = std::move(tc);
         } else if (addChoice == 9 && !e.audioSource) {
             e.audioSource = AudioSourceComponent{};
+        } else if (addChoice == 10 && !e.script) {
+            ScriptComponent sc;
+            sc.behaviorId = "ScriptRules";
+            ScriptRule r;
+            r.trigger = ScriptTrigger::OnUpdate;
+            r.action = ScriptAction::Rotate;
+            r.vecParam = {0.0, 1.0, 0.0};
+            sc.rules.push_back(std::move(r));
+            e.script = std::move(sc);
         }
         commitDiscrete("Add Component", before);
     }
@@ -3184,7 +3301,7 @@ void EditorPanels::drawStatusBar(UiContext &ui, const Scene &scene, const Editor
                   TextAlign::Start, TextAlign::Center, 0.95f, th.font);
 
     char rightTxt[64]{};
-    std::snprintf(rightTxt, sizeof(rightTxt), "SOS Studio M4  |  %.1f ms", double(state.frameMs));
+    std::snprintf(rightTxt, sizeof(rightTxt), "SOS Studio M5  |  %.1f ms", double(state.frameMs));
     c.textAligned(bounds.x + bounds.w * 0.74f, bounds.y, bounds.w * 0.26f - 10.f, bounds.h,
                   rightTxt, 1.1f, th.accent, TextAlign::End, TextAlign::Center, 0.95f, th.font);
 }
@@ -3247,6 +3364,34 @@ void EditorPanels::drawModals(UiContext &ui, EditorState &state, EditorPanelActi
             }
             if (ui.button("Cancel"))
                 state.newProjectModalOpen = false;
+            ui.endRow();
+            ui.endModal();
+        }
+    }
+
+    if (state.exportModalOpen) {
+        if (ui.beginModal("m_export", 500.f, 360.f, "Export Standalone Game",
+                          &state.exportModalOpen)) {
+            static constexpr std::array<std::string_view, 2> kExpModes{
+                "Standalone App (SosRuntime)", "C++20 CMake Project"};
+            ui.dropdown("exp_mode", "Export Mode", state.exportModeIdx, kExpModes);
+            ui.textInput("exp_title", "Game Title", state.exportTitleBuffer, 64, "My SOS Game");
+            ui.textInput("exp_out", "Output Folder", state.exportOutputDirBuffer, 240, "dist");
+            ui.textInput("exp_sc", "Startup Scene", state.exportStartupSceneBuffer, 160,
+                         "Scenes/Main.sos.json");
+            ui.textInput("exp_ui", "Optional HUD (.ui.json)", state.exportUiHudBuffer, 160, "");
+            static constexpr std::array<std::string_view, 3> kResList{
+                "1280 x 720 (HD)", "1920 x 1080 (Full HD)", "1600 x 900"};
+            ui.dropdown("exp_res", "Window Size", state.exportResIdx, kResList);
+            ui.checkbox("Launch Fullscreen", state.exportFullscreen);
+            ui.spacing(8.f);
+            ui.beginRow(2, 30.f);
+            if (ui.button("Export Game", 0.f, true)) {
+                act.exportGameConfirmed = true;
+                state.exportModalOpen = false;
+            }
+            if (ui.button("Cancel"))
+                state.exportModalOpen = false;
             ui.endRow();
             ui.endModal();
         }

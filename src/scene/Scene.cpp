@@ -1,4 +1,5 @@
 #include "scene/Scene.hpp"
+#include "scene/BehaviorRegistry.hpp"
 #include <algorithm>
 #include <stdexcept>
 namespace sos {
@@ -18,6 +19,8 @@ void Scene::clear() {
     previous.clear();
     next = 1;
     cameraTarget = 0;
+    requestedScene_.reset();
+    requestedQuit_ = false;
     clock.reset();
 }
 Entity &Scene::spawn(std::string name, Vec3 position) {
@@ -58,6 +61,12 @@ Entity *Scene::find(std::uint64_t id) const {
         return nullptr;
     auto *e = objects[it->second].get();
     return e->active() ? e : nullptr;
+}
+Entity *Scene::findByName(std::string_view name) const {
+    for (const auto &obj : objects)
+        if (obj->active() && obj->name == name)
+            return obj.get();
+    return nullptr;
 }
 void Scene::reparent(Entity &child, std::uint64_t newParentId) {
     if (!child.alive)
@@ -195,6 +204,10 @@ void Scene::startScripts() {
         auto &e = *objects[i];
         if (!e.active())
             continue;
+        if (e.script && e.script->enabled && !e.script->runtimeAttached) {
+            e.script->runtimeAttached = true;
+            BehaviorRegistry::global().attachToEntity(e, *e.script);
+        }
         auto sc = e.scripts.size();
         for (size_t k = 0; k < sc; ++k) {
             if (sceneGeneration != gen || !e.active())

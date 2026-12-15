@@ -8,13 +8,16 @@
 #include "editor/EditorState.hpp"
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
+#include "editor/ProjectExporter.hpp"
 #include "editor/ProjectWorkspace.hpp"
 #include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
+#include "game/DataDrivenScene.hpp"
 #include "game/UiDockLayout.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "render/DebugDraw.hpp"
+#include "scene/BehaviorRegistry.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
 #include <cmath>
@@ -801,6 +804,132 @@ void testMilestone4TerrainDebugAndUiDesigner() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testMilestone5ScriptingRuntimeAndExport() {
+    auto tmpDir = std::filesystem::temp_directory_path() / "sos_m5_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    // 1. BehaviorRegistry custom C++ behavior + Scene::requestScene / requestQuit
+    bool customRan = false;
+    struct CustomProbeBehavior : public Behavior {
+        bool *flag = nullptr;
+        double boost = 0.0;
+        CustomProbeBehavior(bool *f, double b) : flag(f), boost(b) {}
+        void onStart() override {
+            if (flag)
+                *flag = true;
+            entity().transform.position.x += boost;
+        }
+    };
+    BehaviorRegistry::global().registerBehavior(
+        "M5TestProbe", [&customRan](const BehaviorRegistry::PropertyMap &props) {
+            double b = props.count("boost") ? std::stod(props.at("boost")) : 0.0;
+            return std::make_unique<CustomProbeBehavior>(&customRan, b);
+        });
+    check(BehaviorRegistry::global().has("M5TestProbe"), "BehaviorRegistry registers custom C++ behavior");
+
+    // 2. ScriptComponent rules + SceneSerializer round-trip + execution
+    EditorScene s;
+    s.buildBlank();
+    auto &actor = s.spawn("ScriptedCube", {1.0, 2.0, 0.0});
+    actor.pointLight = PointLightComponent{{1, 1, 1}, 2.5f, 10.f};
+    ScriptComponent sc;
+    sc.behaviorId = "M5TestProbe";
+    sc.properties["boost"] = "3.5";
+    ScriptRule rRot;
+    rRot.trigger = ScriptTrigger::OnUpdate;
+    rRot.action = ScriptAction::Rotate;
+    rRot.vecParam = {0.0, 2.0, 0.0};
+    sc.rules.push_back(rRot);
+    ScriptRule rKey;
+    rKey.trigger = ScriptTrigger::OnKeyPressed;
+    rKey.action = ScriptAction::LoadScene;
+    rKey.keyName = "Space";
+    rKey.stringParam = "Level2";
+    sc.rules.push_back(rKey);
+    ScriptRule rLight;
+    rLight.trigger = ScriptTrigger::OnStart;
+    rLight.action = ScriptAction::ToggleLight;
+    sc.rules.push_back(rLight);
+    actor.script = sc;
+
+    std::string json = SceneSerializer::serialize(s);
+    EditorScene s2;
+    auto loadRes = SceneSerializer::deserialize(json, s2, true, true);
+    check(loadRes.ok, "SceneSerializer round-trips ScriptComponent");
+    Entity *a2 = s2.findByName("ScriptedCube");
+    check(a2 && a2->script && a2->script->behaviorId == "M5TestProbe" &&
+              a2->script->properties["boost"] == "3.5" && a2->script->rules.size() == 3,
+          "Deserialized ScriptComponent preserves behaviorId, properties, and rules");
+
+    GameInput gi{};
+    s2.tick(0.1, gi);
+    check(customRan && std::abs(a2->transform.position.x - 4.5) < 1e-4,
+          "Custom registered behavior runs onStart and reads property bag");
+    check(a2->pointLight && std::abs(a2->pointLight->intensity) < 1e-4f,
+          "ScriptBehavior OnStart ToggleLight rule executes cleanly");
+    check(std::abs(a2->transform.rotation.y - 0.2) < 1e-4,
+          "ScriptBehavior OnUpdate Rotate rule executes cleanly");
+
+    gi.jump = true; // Space
+    s2.tick(0.05, gi);
+    auto reqSc = s2.takeRequestedScene();
+    check(reqSc && *reqSc == "Level2",
+          "ScriptBehavior OnKeyPressed LoadScene triggers Scene::requestScene");
+    s2.requestQuit();
+    check(s2.takeRequestedQuit() && !s2.takeRequestedQuit(),
+          "Scene::requestQuit / takeRequestedQuit round-trips and resets");
+
+    // 3. ProjectExporter StandaloneApp & CppCMakeProject + GameManifest + DataDrivenScene
+    ProjectWorkspace ws;
+    check(ws.createProject(AssetPaths::pathToUtf8(tmpDir / "MyProj"), "TestArcade"),
+          "Create workspace for M5 export");
+    SceneSerializer::saveFile(ws.resolveUtf8("Scenes/Main.sos.json"), s, ws.rootDir());
+
+    // Create a dummy runtime binary to test copy & rename in headless unit test
+    auto fakeRt = tmpDir / "FakeSosRuntime.bin";
+    {
+        std::ofstream f(fakeRt, std::ios::binary);
+        f << "SOSRT";
+    }
+
+    ExportOptions stOpt;
+    stOpt.mode = ExportMode::StandaloneApp;
+    stOpt.gameTitle = "Test Arcade";
+    stOpt.startupScene = "Scenes/Main.sos.json";
+    stOpt.outputDir = AssetPaths::pathToUtf8(tmpDir / "dist_app");
+    stOpt.runtimeBinaryPath = AssetPaths::pathToUtf8(fakeRt);
+    stOpt.requireRuntimeBinary = true;
+    auto stRes = ProjectExporter::exportGame(ws, stOpt, &s, "Scenes/Main.sos.json");
+    check(stRes.ok && !stRes.executablePath.empty() &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(stRes.executablePath)) &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(stRes.manifestPath)),
+          "ProjectExporter StandaloneApp packages runtime binary, manifest, and scenes");
+
+    auto mLoaded = loadGameManifest(AssetPaths::utf8ToPath(stRes.manifestPath));
+    check(mLoaded.ok && mLoaded.manifest.title == "Test Arcade" &&
+              !mLoaded.manifest.scenes.empty() && !mLoaded.manifest.enableHostHotkeys,
+          "GameManifest round-trips exported game.sos.json");
+
+    DataDrivenScene dds(mLoaded.manifest.startupScene, stRes.outputPath);
+    dds.build();
+    check(dds.isLoaded() && dds.findByName("ScriptedCube") != nullptr,
+          "DataDrivenScene boots exported scene headlessly");
+
+    ExportOptions cppOpt = stOpt;
+    cppOpt.mode = ExportMode::CppCMakeProject;
+    cppOpt.outputDir = AssetPaths::pathToUtf8(tmpDir / "dist_cpp");
+    auto cppRes = ProjectExporter::exportGame(ws, cppOpt, &s, "Scenes/Main.sos.json");
+    check(cppRes.ok &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "CMakeLists.txt") &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "src" / "main.cpp") &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "src" / "CustomBehaviors.hpp"),
+          "ProjectExporter CppCMakeProject generates CMakeLists.txt, main.cpp, and CustomBehaviors.hpp");
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -814,6 +943,7 @@ int main() {
         testMilestone2WorkspaceAssetsAndSerialization();
         testMilestone3EffectsAtmosphereAndAudio();
         testMilestone4TerrainDebugAndUiDesigner();
+        testMilestone5ScriptingRuntimeAndExport();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {

@@ -147,6 +147,16 @@ struct EditorState {
     std::string newProjectDirBuffer;
     std::string newProjectNameBuffer = "MySosGame";
 
+    // Milestone 5: Export Game modal state
+    bool exportModalOpen = false;
+    int exportModeIdx = 0; // 0 = Standalone App, 1 = C++20 CMake Project
+    std::string exportTitleBuffer = "My SOS Game";
+    std::string exportOutputDirBuffer;
+    std::string exportStartupSceneBuffer = "Scenes/Main.sos.json";
+    std::string exportUiHudBuffer;
+    int exportResIdx = 0; // 0 = 1280x720, 1 = 1920x1080, 2 = 1600x900
+    bool exportFullscreen = false;
+
     UiToastQueue toasts;
 
     UiTheme resolvedTheme() const;

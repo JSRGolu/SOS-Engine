@@ -33,6 +33,8 @@ struct GraphicsSettings {
     bool settingsMenu = true;             // Milestone 4: F1 / Esc live in-game settings overlay
     bool pauseOnSettingsMenu = false;     // keep 3D scene running live behind settings by default
     bool showHostBar = true;              // UI v2: set false to hide GameHost's bottom selector strip
+    bool enableHostHotkeys = true;        // M5: set false in standalone games to disable 1-9 / R dev hotkeys
+    std::string windowTitle = "SOS";      // M5: standalone window title
     std::string settingsPath;             // optional .cfg file path for auto load/save
 #ifdef NDEBUG
     bool debugOverlay = false;            // F3 frame stats and render-scale cycling

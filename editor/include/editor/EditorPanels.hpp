@@ -60,6 +60,10 @@ struct EditorPanelActions {
     std::string newProjectDir;
     std::string newProjectName;
 
+    // Milestone 5: Export Game actions
+    bool requestExportGame = false;
+    bool exportGameConfirmed = false;
+
     bool requestPlayToggle = false;
     bool requestPauseToggle = false;
     bool requestStepFrame = false;
@@ -103,6 +107,7 @@ class EditorPanels {
     bool openTrail_ = true;
     bool openTerrain_ = true;
     bool openAudio_ = true;
+    bool openScript_ = true;
     bool openCameraRig_ = true;
     bool openLighting_ = true;
 

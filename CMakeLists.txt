@@ -12,6 +12,7 @@ endif()
 
 option(SOS_BUILD_TESTS "Build regression suites" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_BUILD_EDITOR "Build SOS Studio desktop editor" ${PROJECT_IS_TOP_LEVEL})
+option(SOS_BUILD_RUNTIME "Build standalone SosRuntime game executable" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_WARNINGS "Enable compiler warnings on SOS targets" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_IPO "Enable Link-Time Optimization (IPO/LTO) for Release builds" OFF)
 option(SOS_ENABLE_ASAN "Enable AddressSanitizer on SOS targets" OFF)
@@ -99,14 +100,15 @@ target_sources(SosCore PRIVATE
     src/scene/Scene.cpp src/scene/ScenePhysics.cpp src/scene/SceneManager.cpp src/scene/Entity.cpp
     src/scene/TransformComponent.cpp src/scene/ProceduralWorld.cpp src/scene/AnimationPlayer.cpp
     src/scene/SceneAudio.cpp src/scene/ParticleSystem.cpp src/scene/TimeOfDay.cpp
-    src/scene/TerrainAsset.cpp src/scene/SceneSerializer.cpp
+    src/scene/TerrainAsset.cpp src/scene/ScriptBehavior.cpp src/scene/BehaviorRegistry.cpp
+    src/scene/SceneSerializer.cpp
     src/ai/NavGrid.cpp src/ai/NavAgent.cpp
     src/assets/TextureLoader.cpp src/assets/FontLoader.cpp src/assets/ModelAsset.cpp src/assets/ObjLoader.cpp src/assets/GltfLoader.cpp
     src/audio/AudioLoader.cpp src/audio/SoundSynth.cpp src/audio/AudioMixer.cpp
     src/mesh/PrimitiveFactory.cpp
     src/render/CameraRig.cpp src/render/DebugDraw.cpp
     src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDockLayout.cpp src/game/UiDocument.cpp
-    src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp
+    src/game/DataDrivenScene.cpp src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp
     src/game/CharacterMotor.cpp src/physics/Raycast.cpp src/physics/Sweep.cpp)
 target_compile_features(SosCore PUBLIC cxx_std_20)
 target_include_directories(SosCore PUBLIC include)
@@ -153,6 +155,7 @@ if(SOS_BUILD_EDITOR)
         editor/src/AssetActions.cpp
         editor/src/TerrainBrushTool.cpp
         editor/src/DebugVisualizer.cpp
+        editor/src/ProjectExporter.cpp
         editor/src/EditorPanels.cpp)
     target_include_directories(SosEditorLib PUBLIC editor/include)
     target_link_libraries(SosEditorLib PUBLIC SosCore)
@@ -173,6 +176,12 @@ if(SOS_BUILD_EDITOR)
     endif()
     target_link_libraries(SosEditor PRIVATE SosEditorLib SosEngineLib)
     sos_apply_build_options(SosEditor)
+endif()
+
+if(SOS_BUILD_RUNTIME)
+    add_executable(SosRuntime runtime/main.cpp)
+    target_link_libraries(SosRuntime PRIVATE SosEngineLib)
+    sos_apply_build_options(SosRuntime)
 endif()
 
 if(SOS_BUILD_TESTS)

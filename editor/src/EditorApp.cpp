@@ -11,6 +11,7 @@
 #include "editor/FileDialog.hpp"
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
+#include "editor/ProjectExporter.hpp"
 #include "editor/ProjectWorkspace.hpp"
 #include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
@@ -912,6 +913,47 @@ int runEditorApp(const EditorLaunchOptions &options) {
             else performSave(state.currentScenePath);
         }
         if (actions.requestSaveAs) openSaveAs();
+        if (actions.requestExportGame) {
+            state.exportTitleBuffer =
+                workspace.isOpen() ? workspace.manifest().name : "My SOS Game";
+            state.exportStartupSceneBuffer = state.currentScenePath.empty()
+                                                 ? "Scenes/Main.sos.json"
+                                                 : state.currentScenePath;
+            state.exportUiHudBuffer = state.uiDocPath;
+            if (state.exportOutputDirBuffer.empty()) {
+                auto base = workspace.isOpen() ? AssetPaths::utf8ToPath(workspace.rootDir())
+                                               : std::filesystem::current_path();
+                state.exportOutputDirBuffer = AssetPaths::pathToUtf8(base / "dist");
+            }
+            state.exportModalOpen = true;
+        }
+        if (actions.exportGameConfirmed) {
+            static constexpr unsigned kExpW[3] = {1280u, 1920u, 1600u};
+            static constexpr unsigned kExpH[3] = {720u, 1080u, 900u};
+            int rIdx = std::clamp(state.exportResIdx, 0, 2);
+            ExportOptions eOpt;
+            eOpt.mode = state.exportModeIdx == 1 ? ExportMode::CppCMakeProject
+                                                 : ExportMode::StandaloneApp;
+            eOpt.gameTitle = state.exportTitleBuffer;
+            eOpt.startupScene = state.exportStartupSceneBuffer;
+            eOpt.uiHudPath = state.exportUiHudBuffer;
+            eOpt.outputDir = state.exportOutputDirBuffer;
+            eOpt.width = kExpW[rIdx];
+            eOpt.height = kExpH[rIdx];
+            eOpt.fullscreen = state.exportFullscreen;
+            eOpt.antialiasing = state.antialiasing;
+            eOpt.runtimeBinaryPath = ProjectExporter::locateRuntimeBinary();
+            auto eRes = ProjectExporter::exportGame(workspace, eOpt, &scene, state.currentScenePath);
+            if (eRes) {
+                state.toasts.push("Exported to " + eRes.outputPath, 3.5f, {0.22, 0.86, 0.62});
+                state.log("Exported game (" + std::to_string(eRes.filesCopied) + " files) -> " +
+                              eRes.outputPath,
+                          EditorState::LogEntry::Level::Success);
+            } else {
+                state.toasts.push("Export failed: " + eRes.error, 4.f, {0.90, 0.26, 0.24});
+                state.log("Export failed: " + eRes.error, EditorState::LogEntry::Level::Error);
+            }
+        }
         if (actions.requestExit) requestGuarded(EditorState::PendingAction::ExitApp);
 
         if (actions.unsavedSaveAndContinue) {
