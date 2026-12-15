@@ -99,7 +99,7 @@ target_sources(SosCore PRIVATE
     src/scene/Scene.cpp src/scene/ScenePhysics.cpp src/scene/SceneManager.cpp src/scene/Entity.cpp
     src/scene/TransformComponent.cpp src/scene/ProceduralWorld.cpp src/scene/AnimationPlayer.cpp
     src/scene/SceneAudio.cpp src/scene/ParticleSystem.cpp src/scene/TimeOfDay.cpp
-    src/scene/SceneSerializer.cpp
+    src/scene/TerrainAsset.cpp src/scene/SceneSerializer.cpp
     src/ai/NavGrid.cpp src/ai/NavAgent.cpp
     src/assets/TextureLoader.cpp src/assets/FontLoader.cpp src/assets/ModelAsset.cpp src/assets/ObjLoader.cpp src/assets/GltfLoader.cpp
     src/audio/AudioLoader.cpp src/audio/SoundSynth.cpp src/audio/AudioMixer.cpp
@@ -151,6 +151,8 @@ if(SOS_BUILD_EDITOR)
         editor/src/ProjectWorkspace.cpp
         editor/src/AssetDatabase.cpp
         editor/src/AssetActions.cpp
+        editor/src/TerrainBrushTool.cpp
+        editor/src/DebugVisualizer.cpp
         editor/src/EditorPanels.cpp)
     target_include_directories(SosEditorLib PUBLIC editor/include)
     target_link_libraries(SosEditorLib PUBLIC SosCore)

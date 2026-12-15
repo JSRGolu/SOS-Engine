@@ -109,6 +109,9 @@ class HudOverlay {
     void draw(const HudCanvas &, unsigned width, unsigned height);
     /// Draws at frame.drawable pixels into the bound framebuffer, laid out in window units.
     void draw(const HudCanvas &, const FrameSize &);
+    /// Draws a virtual-resolution HudCanvas strictly sandboxed inside a destination window rect.
+    void drawInRect(const HudCanvas &canvas, PixelSize virtualFrame, float dstX, float dstY,
+                    float dstW, float dstH, const FrameSize &hostFrame);
     void observe(WorldState &, TemporalEngine &);
     void draw(unsigned width, unsigned height, const Camera &, int fps, bool captured, bool flying,
               const char *biome, const SeedEditor &);

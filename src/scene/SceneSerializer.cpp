@@ -712,6 +712,47 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
+    if (e.terrain && e.terrain->asset && e.terrain->asset->valid()) {
+        const auto &tc = *e.terrain;
+        const auto &ta = *tc.asset;
+        std::string tPath = !tc.terrainPath.empty() ? tc.terrainPath : ta.sourcePath;
+        if (!tPath.empty() && !assetRoot.empty()) {
+            auto full = AssetPaths::utf8ToPath(std::string(assetRoot)) /
+                        AssetPaths::utf8ToPath(toRelativeAssetPath(tPath, assetRoot));
+            ta.saveBinary(AssetPaths::pathToUtf8(full));
+        }
+        out << ",\n      \"terrain\": {\n";
+        out << "        \"terrainPath\": "; writeEscaped(out, toRelativeAssetPath(tPath, assetRoot)); out << ",\n";
+        out << "        \"width\": " << ta.width << ",\n";
+        out << "        \"height\": " << ta.height << ",\n";
+        out << "        \"cellSize\": " << ta.cellSize << ",\n";
+        out << "        \"visible\": " << (tc.visible ? "true" : "false") << ",\n";
+        out << "        \"castsShadow\": " << (tc.castsShadow ? "true" : "false") << ",\n";
+        out << "        \"layer\": " << tc.layer << ",\n";
+        out << "        \"mask\": " << tc.mask << ",\n";
+        out << "        \"layers\": [\n";
+        for (int li = 0; li < 4; ++li) {
+            const auto &ly = ta.layers[std::size_t(li)];
+            out << "          {\"name\": "; writeEscaped(out, ly.name);
+            out << ", \"texture\": " << int(ly.texture);
+            out << ", \"uvScale\": " << ly.uvScale;
+            out << ", \"roughness\": " << ly.roughness;
+            out << ", \"metallic\": " << ly.metallic;
+            out << ", \"normalStrength\": " << ly.normalStrength;
+            out << ", \"tint\": "; writeVec3(out, ly.tint);
+            if (ly.customAlbedo && !ly.customAlbedo->sourcePath.empty()) {
+                out << ", \"albedoPath\": ";
+                writeEscaped(out, toRelativeAssetPath(ly.customAlbedo->sourcePath, assetRoot));
+            }
+            if (ly.customNormal && !ly.customNormal->sourcePath.empty()) {
+                out << ", \"normalPath\": ";
+                writeEscaped(out, toRelativeAssetPath(ly.customNormal->sourcePath, assetRoot));
+            }
+            out << "}" << (li < 3 ? ",\n" : "\n");
+        }
+        out << "        ]\n      }";
+    }
+
     out << "\n    }";
 }
 
@@ -911,6 +952,56 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         e.audioSource = std::move(as);
     } else {
         e.audioSource.reset();
+    }
+
+    if (const auto *tj = item.get("terrain"); tj && tj->isObj()) {
+        TerrainComponent tc;
+        tc.terrainPath = tj->str("terrainPath");
+        tc.visible = tj->flag("visible", true);
+        tc.castsShadow = tj->flag("castsShadow", false);
+        tc.layer = tj->u32("layer", PhysicsLayer::World);
+        tc.mask = tj->u32("mask", PhysicsLayer::All);
+        int tw = std::clamp(tj->i32("width", 129), 2, 1025);
+        int th = std::clamp(tj->i32("height", 129), 2, 1025);
+        float tcs = std::clamp(tj->flt("cellSize", 1.f), 0.1f, 64.f);
+
+        TerrainAssetPtr asset;
+        if (e.terrain && e.terrain->asset && e.terrain->asset->width == tw &&
+            e.terrain->asset->height == th) {
+            asset = e.terrain->asset;
+        } else {
+            asset = TerrainAsset::createFlat(tw, tcs);
+            if (tw != th)
+                asset->reset(tw, th, tcs);
+        }
+        if (!tc.terrainPath.empty()) {
+            auto full = resolveAssetFilePath(tc.terrainPath, opt);
+            asset->loadBinary(AssetPaths::pathToUtf8(full));
+            asset->sourcePath = tc.terrainPath;
+        }
+        if (const auto *larr = tj->get("layers"); larr && larr->isArr()) {
+            const auto &arr = std::get<JsonVal::Arr>(larr->v);
+            for (std::size_t li = 0; li < std::min<std::size_t>(4, arr.size()); ++li) {
+                if (!arr[li].isObj())
+                    continue;
+                auto &ly = asset->layers[li];
+                ly.name = arr[li].str("name", ly.name);
+                ly.texture = ProceduralTexture(std::clamp(arr[li].i32("texture", int(ly.texture)), 0, 7));
+                ly.uvScale = std::clamp(arr[li].flt("uvScale", ly.uvScale), 0.01f, 32.f);
+                ly.roughness = std::clamp(arr[li].flt("roughness", ly.roughness), 0.04f, 1.f);
+                ly.metallic = std::clamp(arr[li].flt("metallic", ly.metallic), 0.f, 1.f);
+                ly.normalStrength = std::clamp(arr[li].flt("normalStrength", ly.normalStrength), 0.f, 3.f);
+                ly.tint = arr[li].vec3("tint", ly.tint);
+                if (std::string ap = arr[li].str("albedoPath"); !ap.empty())
+                    ly.customAlbedo = loadTextureAsset(ap, true, opt);
+                if (std::string np = arr[li].str("normalPath"); !np.empty())
+                    ly.customNormal = loadTextureAsset(np, false, opt);
+            }
+        }
+        tc.asset = std::move(asset);
+        e.terrain = std::move(tc);
+    } else {
+        e.terrain.reset();
     }
 }
 

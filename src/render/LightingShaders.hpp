@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 namespace sos::shaders {
 
 inline constexpr auto vertex = R"(#version 330 core
@@ -137,7 +138,7 @@ void main() {
     }
 })";
 
-inline constexpr auto fragment = R"(#version 330 core
+inline const std::string fragment = std::string(R"(#version 330 core
 layout(std140) uniform FrameBlock {
     vec4 forwardAspect;
     vec4 rightFocal;
@@ -359,7 +360,18 @@ void main() {
     float texAlpha = 1.;
     vec3 emissiveTerm = vec3(0.);
 
-    if (terrainMode != 0) {
+    if (terrainMode == 2) {
+        vec4 splat = texture(aoMap, fragUv);
+        float sumW = max(0.001, splat.r + splat.g + splat.b + splat.a);
+        splat /= sumW;
+        vec3 l0 = sampleTriplanar(albedoMap, worldTexPos, n, uvScale);
+        vec3 l1 = sampleTriplanar(detailMap, worldTexPos, n, uvScale * 1.05);
+        vec3 l2 = sampleTriplanar(roughnessMap, worldTexPos, n, uvScale * .78);
+        vec3 l3 = sampleTriplanar(emissiveMap, worldTexPos, n, uvScale * 1.12);
+        vec3 surface = l0 * splat.r + l1 * splat.g + l2 * splat.b + l3 * splat.a;
+        baseLinear = surface * srgbToLinear(albedo) * srgbToLinear(vTint);
+        effRoughness = clamp(roughness, .04, 1.);
+    } else if (terrainMode != 0) {
         vec3 grassCol = sampleTriplanar(albedoMap, worldTexPos, n, uvScale);
         vec3 cliffCol = sampleTriplanar(roughnessMap, worldTexPos, n, uvScale * .75);
         vec3 dirtCol = sampleTriplanar(detailMap, worldTexPos, n, uvScale * 1.05);
@@ -477,6 +489,7 @@ void main() {
         float gloss = (1. - effRoughness) * (1. - effRoughness);
         vec3 envSpec = env * Fenv * envIntensity * mix(.12, 1., gloss) * matAo;
         lit = diffuseAmbient + direct + envSpec + baseLinear * vEmission + emissiveTerm;
+)") + R"(
         if (alphaMode == 2) {
             // Fresnel boosts grazing reflection opacity on clear glass while keeping straight-on clear.
             float fresnelAlpha = max(Fenv.r, max(Fenv.g, Fenv.b)) * gloss * .85;

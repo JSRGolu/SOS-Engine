@@ -4,6 +4,7 @@
 #include "editor/EditorCamera.hpp"
 #include "editor/EditorState.hpp"
 #include "editor/ProjectWorkspace.hpp"
+#include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "game/UiContext.hpp"
 #include "scene/Scene.hpp"
@@ -24,6 +25,7 @@ enum class CreateEntityKind : std::uint8_t {
     ReflectionProbe,
     ParticleEmitter,
     Trail,
+    Terrain,
     AudioSource
 };
 
@@ -64,6 +66,8 @@ struct EditorPanelActions {
 
     bool requestFocusSelected = false;
     bool requestResetCamera = false;
+    bool requestBakeNavGrid = false;
+    std::string requestOpenUiDocPath;
 
     bool pathModalConfirmed = false;
     std::string pathModalValue;
@@ -97,6 +101,7 @@ class EditorPanels {
     bool openProbe_ = true;
     bool openParticles_ = true;
     bool openTrail_ = true;
+    bool openTerrain_ = true;
     bool openAudio_ = true;
     bool openCameraRig_ = true;
     bool openLighting_ = true;
@@ -122,7 +127,8 @@ class EditorPanels {
                             const EditorCamera &edCam);
     void drawBottomDock(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                         UiRect bounds, EditorPanelActions &act, ProjectWorkspace *ws,
-                        AssetDatabase *assetDb, AssetCache *assets);
+                        AssetDatabase *assetDb, AssetCache *assets,
+                        TerrainBrushSettings *terrainBrush);
     void drawAssetsTab(UiContext &ui, Scene &scene, EditorState &state, UiRect bounds,
                        EditorPanelActions &act, ProjectWorkspace *ws, AssetDatabase *assetDb);
     void drawEffectsTab(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
@@ -133,6 +139,11 @@ class EditorPanels {
                                     UndoStack &undo, const ProjectWorkspace *ws,
                                     AssetCache *assets);
     void drawEffectsAudioDeck(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo);
+    void drawTerrainTab(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
+                        UiRect bounds, const ProjectWorkspace *ws, AssetCache *assets,
+                        TerrainBrushSettings *terrainBrush);
+    void drawUiDesignerTab(UiContext &ui, EditorState &state, UiRect bounds, ProjectWorkspace *ws,
+                           AssetDatabase *assetDb);
     void drawConsoleTab(UiContext &ui, EditorState &state, UiRect bounds);
     void drawStatusBar(UiContext &ui, const Scene &scene, const EditorState &state,
                        const UndoStack &undo, const ProjectWorkspace *ws, UiRect bounds);
@@ -152,7 +163,8 @@ class EditorPanels {
 
     EditorPanelActions draw(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                             const EditorCamera &edCam, ProjectWorkspace *ws = nullptr,
-                            AssetDatabase *assetDb = nullptr, AssetCache *assets = nullptr);
+                            AssetDatabase *assetDb = nullptr, AssetCache *assets = nullptr,
+                            TerrainBrushSettings *terrainBrush = nullptr);
 };
 
 } // namespace sos::editor

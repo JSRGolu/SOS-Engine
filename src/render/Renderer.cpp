@@ -116,7 +116,7 @@ bool Renderer::BatchKey::operator<(const BatchKey &o) const {
 }
 
 Renderer::Renderer(GlFunctions &api)
-    : gl(api), scene(api, shaders::vertex, shaders::fragment),
+    : gl(api), scene(api, shaders::vertex, shaders::fragment.c_str()),
       sky(api, shaders::skyVertex, shaders::skyFragment),
       depthOnly(api, shaders::vertex, shaders::depthFragment),
       particleProg(api, shaders::particleVertex, shaders::particleFragment),
@@ -170,6 +170,11 @@ Renderer::Renderer(GlFunctions &api)
                         {-1, 3, 0, 0, 0, 0, 0, 0, 0}});
 }
 Renderer::~Renderer() {
+    for (auto &[_, tg] : terrainGpus) {
+        if (tg.splatTex)
+            glDeleteTextures(1, &tg.splatTex);
+    }
+    terrainGpus.clear();
     if (debugVbo)
         gl.DeleteBuffers(1, &debugVbo);
     if (debugVao)
@@ -1274,6 +1279,204 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
 
     if (!entities)
         return;
+
+    // 2.5 Authored Blank-Canvas Heightfield Terrains (4-layer PBR splatmap + dirty 32x32 patches)
+    {
+        for (auto it = terrainGpus.begin(); it != terrainGpus.end();) {
+            const Entity *te = entities->find(it->first);
+            if (!te || !te->active() || !te->terrain || !te->terrain->asset ||
+                !te->terrain->asset->valid()) {
+                if (it->second.splatTex)
+                    glDeleteTextures(1, &it->second.splatTex);
+                it = terrainGpus.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        auto resolveLayerTex = [&](const TerrainLayer &ly) -> GLuint {
+            if (ly.customAlbedo && ly.customAlbedo->valid())
+                return textures.get(ly.customAlbedo);
+            if (ly.texture != ProceduralTexture::None)
+                return textures.get(ly.texture, terrainSeed);
+            return textures.whiteTexture();
+        };
+
+        auto smoothVertexNormal = [](const TerrainAsset &ta, int vx, int vz) -> Vec3 {
+            float hL = ta.heightAt(vx - 1, vz);
+            float hR = ta.heightAt(vx + 1, vz);
+            float hD = ta.heightAt(vx, vz - 1);
+            float hU = ta.heightAt(vx, vz + 1);
+            double step = double(ta.cellSize) * 2.0;
+            return unit(Vec3{double(hL - hR), step, double(hD - hU)}, {0, 1, 0});
+        };
+
+        for (const auto &ep : entities->entities()) {
+            if (!ep->active() || !ep->terrain || !ep->terrain->visible || !ep->terrain->asset ||
+                !ep->terrain->asset->valid())
+                continue;
+            const auto &tc = *ep->terrain;
+            if (depthMode == 1 && !tc.castsShadow)
+                continue;
+            const auto &ta = *tc.asset;
+            auto &tg = terrainGpus[ep->id];
+
+            if (tg.layoutVersion != ta.layoutVersion || tg.patches.size() != ta.patches.size()) {
+                tg.patches.clear();
+                tg.patches.resize(ta.patches.size());
+                tg.layoutVersion = ta.layoutVersion;
+            }
+
+            // Upload / sub-update live RGBA8 splatmap texture
+            if (!tg.splatTex) {
+                glGenTextures(1, &tg.splatTex);
+                glBindTexture(GL_TEXTURE_2D, tg.splatTex);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, ClampToEdge);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, ClampToEdge);
+                tg.splatW = 0;
+                tg.splatH = 0;
+                tg.splatVersion = 0;
+            }
+            if (tg.splatW != ta.width || tg.splatH != ta.height ||
+                tg.splatVersion != ta.splatVersion) {
+                glBindTexture(GL_TEXTURE_2D, tg.splatTex);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                if (tg.splatW != ta.width || tg.splatH != ta.height) {
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ta.width, ta.height, 0, GL_RGBA,
+                                 GL_UNSIGNED_BYTE, ta.splats.data());
+                    tg.splatW = ta.width;
+                    tg.splatH = ta.height;
+                } else {
+                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ta.width, ta.height, GL_RGBA,
+                                    GL_UNSIGNED_BYTE, ta.splats.data());
+                }
+                tg.splatVersion = ta.splatVersion;
+            }
+
+            // Rebuild only dirty 32x32 patches
+            const double invW = 1.0 / double(std::max(1, ta.width - 1));
+            const double invH = 1.0 / double(std::max(1, ta.height - 1));
+            for (std::size_t patchIdx = 0; patchIdx < ta.patches.size(); ++patchIdx) {
+                const auto &p = ta.patches[patchIdx];
+                auto &gp = tg.patches[patchIdx];
+                if (!gp.mesh)
+                    gp.mesh = std::make_unique<GpuMesh>(gl);
+                if (gp.version == p.version)
+                    continue;
+                Mesh patchMesh;
+                std::vector<float> patchUvs;
+                const std::size_t maxVerts =
+                    std::size_t(p.x1 - p.x0) * std::size_t(p.z1 - p.z0) * 6u;
+                patchMesh.reserve(maxVerts);
+                patchUvs.reserve(maxVerts * 2u);
+
+                auto emitVert = [&](int vx, int vz) {
+                    Vec3 pos = ta.gridToLocal(vx, vz);
+                    Vec3 nrm = smoothVertexNormal(ta, vx, vz);
+                    auto sp = ta.splatAt(vx, vz);
+                    float wSum = std::max(1.f, float(sp[0]) + float(sp[1]) + float(sp[2]) + float(sp[3]));
+                    Vec3 tint = (ta.layers[0].tint * (float(sp[0]) / wSum)) +
+                                (ta.layers[1].tint * (float(sp[1]) / wSum)) +
+                                (ta.layers[2].tint * (float(sp[2]) / wSum)) +
+                                (ta.layers[3].tint * (float(sp[3]) / wSum));
+                    patchMesh.push_back({float(pos.x), float(pos.y), float(pos.z), float(nrm.x),
+                                         float(nrm.y), float(nrm.z), float(tint.x), float(tint.y),
+                                         float(tint.z)});
+                    patchUvs.push_back(float(double(vx) * invW));
+                    patchUvs.push_back(float(double(vz) * invH));
+                };
+
+                for (int cz = p.z0; cz < p.z1; ++cz) {
+                    for (int cx = p.x0; cx < p.x1; ++cx) {
+                        if (ta.isCellHole(cx, cz))
+                            continue;
+                        // CCW winding when viewed from +Y
+                        emitVert(cx, cz);
+                        emitVert(cx, cz + 1);
+                        emitVert(cx + 1, cz + 1);
+
+                        emitVert(cx, cz);
+                        emitVert(cx + 1, cz + 1);
+                        emitVert(cx + 1, cz);
+                    }
+                }
+                gp.mesh->upload(patchMesh, patchUvs, DynamicDraw);
+                gp.version = p.version;
+            }
+
+            // Bind shader state & draw frustum-visible patches
+            WorldTransform wt = entities->worldTransform(*ep, false);
+            Vec3 rel = wt.position - cam.position;
+            gl.Uniform1i(locInst, 0);
+            gl.Uniform1i(locSkin, 0);
+            gl.Uniform3f(locOffset, float(rel.x), float(rel.y), float(rel.z));
+            gl.Uniform3f(locCol0, 1.f, 0.f, 0.f);
+            gl.Uniform3f(locCol1, 0.f, 1.f, 0.f);
+            gl.Uniform3f(locCol2, 0.f, 0.f, 1.f);
+            if (!depthPass) {
+                resetExtraMapFlags();
+                Vec3 mod = wrapOrigin(wt.position);
+                gl.Uniform3f(sceneLocs.worldOriginMod, float(mod.x), float(mod.y), float(mod.z));
+                gl.Uniform3f(sceneLocs.tint, 1.f, 1.f, 1.f);
+                gl.Uniform1f(sceneLocs.emission, 0.f);
+                gl.Uniform1f(sceneLocs.localProbeBlend, 0.f);
+                gl.Uniform1i(sceneLocs.pbrEnabled, forcePbr ? 1 : 0);
+                gl.Uniform1i(sceneLocs.terrainMode, forcePbr ? 2 : 0);
+                gl.Uniform1i(sceneLocs.useTriplanar, 0);
+                gl.Uniform1i(sceneLocs.hasAlbedoMap, 0);
+                gl.Uniform1i(sceneLocs.hasRoughnessMap, 0);
+                gl.Uniform1i(sceneLocs.hasUv, 1);
+                gl.Uniform1i(sceneLocs.planarWater, 0);
+                gl.Uniform1f(sceneLocs.roughness, ta.layers[0].roughness);
+                gl.Uniform1f(sceneLocs.metallic, ta.layers[0].metallic);
+                gl.Uniform1f(sceneLocs.uvScale, ta.layers[0].uvScale);
+                if (forcePbr) {
+                    gl.ActiveTexture(Texture0 + 2);
+                    glBindTexture(GL_TEXTURE_2D, resolveLayerTex(ta.layers[0]));
+                    gl.ActiveTexture(Texture0 + 4);
+                    glBindTexture(GL_TEXTURE_2D, resolveLayerTex(ta.layers[1]));
+                    gl.ActiveTexture(Texture0 + 3);
+                    glBindTexture(GL_TEXTURE_2D, resolveLayerTex(ta.layers[2]));
+                    gl.ActiveTexture(Texture0 + 10);
+                    glBindTexture(GL_TEXTURE_2D, resolveLayerTex(ta.layers[3]));
+                    gl.ActiveTexture(Texture0 + 11);
+                    glBindTexture(GL_TEXTURE_2D, tg.splatTex);
+                    boundTex2 = boundTex3 = 0;
+                }
+            }
+            setCullState(false, false);
+
+            const double hw = double(ta.halfWidth());
+            const double hd = double(ta.halfDepth());
+            const double cs = double(ta.cellSize);
+            for (std::size_t patchIdx = 0; patchIdx < ta.patches.size(); ++patchIdx) {
+                const auto &p = ta.patches[patchIdx];
+                const auto &gp = tg.patches[patchIdx];
+                if (!gp.mesh || gp.mesh->triangleCount() == 0)
+                    continue;
+                Vec3 lo{rel.x + double(p.x0) * cs - hw, rel.y + double(p.minY) - 0.1,
+                        rel.z + double(p.z0) * cs - hd};
+                Vec3 hi{rel.x + double(p.x1) * cs - hw, rel.y + double(p.maxY) + 0.1,
+                        rel.z + double(p.z1) * cs - hd};
+                if (cullBasis) {
+                    Vec3 mid = (lo + hi) * 0.5;
+                    double rad = length((hi - lo) * 0.5);
+                    if (!visibleInShadow(mid, rad))
+                        continue;
+                } else if (frustum) {
+                    if (!frustum->containsBox(lo, hi)) {
+                        if (stats && recordStats && !depthPass)
+                            ++stats->culledChunks;
+                        continue;
+                    }
+                }
+                gp.mesh->draw();
+                recordDraw(*gp.mesh, 1);
+            }
+        }
+    }
 
     auto computeProbeBlend = [&](Vec3 worldPos) -> float {
         if (!activeLocalProbe || localProbeRadius <= 0.f)

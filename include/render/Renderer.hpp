@@ -156,6 +156,18 @@ class Renderer {
         ParticleGpu gpu{};
     };
 
+    struct TerrainPatchGpu {
+        std::unique_ptr<GpuMesh> mesh;
+        std::uint64_t version = 0;
+    };
+    struct TerrainGpu {
+        std::vector<TerrainPatchGpu> patches;
+        GLuint splatTex = 0;
+        int splatW = 0, splatH = 0;
+        std::uint64_t layoutVersion = 0;
+        std::uint64_t splatVersion = 0;
+    };
+
     EventQueue retirements;
     std::vector<Subscription> connections;
     GlFunctions &gl;
@@ -174,6 +186,7 @@ class Renderer {
     RenderTarget planarTarget;
     std::map<std::uint64_t, std::unique_ptr<SkyProbe>> localProbes;
     std::map<std::uint64_t, InstancedCache> instancedCaches;
+    std::map<std::uint64_t, TerrainGpu> terrainGpus;
     GpuMesh sphere, box, skyTriangle, trailGpu;
     std::map<AssetKey, GpuMesh> assets;
     std::unordered_map<Coord, GpuMesh, CoordHash> tiles;

@@ -9,6 +9,7 @@
 #include "scene/ReflectionProbeComponent.hpp"
 #include "scene/RigidBodyComponent.hpp"
 #include "scene/SkinnedMeshComponent.hpp"
+#include "scene/TerrainAsset.hpp"
 #include "scene/TrailComponent.hpp"
 #include "scene/TransformComponent.hpp"
 #include <cstdint>
@@ -52,6 +53,7 @@ class Entity {
     std::optional<MeshComponent> mesh;
     std::optional<InstancedMeshComponent> instancedMesh;
     std::optional<SkinnedMeshComponent> skinnedMesh;
+    std::optional<TerrainComponent> terrain;
     std::optional<AudioSourceComponent> audioSource;
     std::optional<ParticleEmitterComponent> particles;
     std::optional<TrailComponent> trail;

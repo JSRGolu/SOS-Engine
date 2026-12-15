@@ -95,10 +95,25 @@ std::optional<RayHit> PhysicsEngine::raycast(const Scene &s, Ray ray, double ran
             range = hit->distance;
         }
     };
-    for (auto &e : s.entities())
-        if (e->active() && e.get() != ignore && e->collider &&
-            (e->collider->layer & layerMask) != 0u && (triggers || !e->collider->isTrigger))
+    for (auto &e : s.entities()) {
+        if (!e->active() || e.get() == ignore)
+            continue;
+        if (e->collider && (e->collider->layer & layerMask) != 0u &&
+            (triggers || !e->collider->isTrigger))
             consider(e.get(), e->shape());
+        if (e->terrain && e->terrain->asset && e->terrain->asset->valid() &&
+            (e->terrain->layer & layerMask) != 0u) {
+            Vec3 tOrigin = s.worldTransform(*e, false).position;
+            Ray localRay{ray.origin - tOrigin, ray.direction};
+            if (auto hit = e->terrain->asset->raycastLocal(localRay, range)) {
+                if (hit->distance < range) {
+                    range = hit->distance;
+                    best = RayHit{e.get(), hit->localPoint + tOrigin, hit->localNormal,
+                                  hit->distance};
+                }
+            }
+        }
+    }
     if (s.procedural && (layerMask & (PhysicsLayer::Default | PhysicsLayer::World)) != 0u) {
         for (auto &c : s.terrain.residents()) {
             auto base = origin(c.coord);

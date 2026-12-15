@@ -544,6 +544,9 @@ void serializeNode(std::ostringstream &os, const UiNode &n, int ind) {
     if (n.anchor) { field("anchor"); os << jsonEsc(anchorName(*n.anchor)); }
     if (n.panelMode == UiPanelMode::Passive) { field("mode"); os << "\"passive\""; }
     else if (n.panelMode == UiPanelMode::FramelessPassive) { field("mode"); os << "\"frameless\""; }
+    else if (n.type == UiNodeType::Panel && n.panelMode == UiPanelMode::Interactive) {
+        field("mode"); os << "\"interactive\"";
+    }
     if (n.x != 0.f) { field("x"); os << n.x; }
     if (n.y != 0.f) { field("y"); os << n.y; }
     if (n.w != 0.f) { field("w"); os << n.w; }

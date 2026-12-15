@@ -1,13 +1,18 @@
 #pragma once
+#include "ai/NavGrid.hpp"
 #include "audio/AudioMixer.hpp"
 #include "game/UiContext.hpp"
 #include "game/UiDockLayout.hpp"
+#include "game/UiDocument.hpp"
 #include "render/GraphicsSettings.hpp"
 #include "scene/Scene.hpp"
 #include <cstdint>
 #include <deque>
+#include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace sos::editor {
 
@@ -53,10 +58,14 @@ struct EditorState {
     float assetsFolderScroll = 0.f;
     float assetsGridScroll = 0.f;
     float effectsScroll = 0.f;
+    float terrainScroll = 0.f;
+    float uiTreeScroll = 0.f;
+    float uiPropScroll = 0.f;
     float consoleScroll = 0.f;
 
-    // Milestone 2 & 3: Bottom Dock (Assets / Effects & Atmosphere / Console)
-    int bottomTab = 0; // 0 = Assets, 1 = Effects, 2 = Console
+    // Milestone 2, 3 & 4: Bottom Dock (0=Assets, 1=Effects, 2=Terrain, 3=UI Designer, 4=Console)
+    int bottomTab = 0;
+    int centerMode = 0; // 0 = 3D Scene View, 1 = UI Designer Preview
     int effectsSubTab = 0; // 0 = Atmosphere, 1 = Post-FX, 2 = Particles/Trails, 3 = Audio Deck
     float timeOfDayHour = 13.5f;
     float timeOfDayAzimuth = 0.32f;
@@ -65,6 +74,25 @@ struct EditorState {
     double trailOrbitAngle = 0.0;
     AudioTelemetry audioTelemetry{};
     bool audioDeviceOpen = false;
+
+    // Milestone 4: Terrain Editor, Debug Overlays & Visual UI Designer state
+    int newTerrainSizeIdx = 1; // 0=65, 1=129, 2=257, 3=513
+    float newTerrainCellSize = 1.0f;
+    float terrainWaterY = 0.0f;
+    float terrainSlopeDeg = 32.f;
+    float terrainAltSplitY = 3.0f;
+    bool showColliders = false;
+    bool showLightsOverlay = true;
+    bool showAudioOverlay = false;
+    bool showProbesOverlay = false;
+    bool showNavGridOverlay = false;
+    bool showCameraFrustum = false;
+    std::optional<NavGrid> bakedNavGrid;
+
+    std::shared_ptr<UiDocument> uiDoc;
+    std::string uiDocPath;
+    std::vector<int> selectedUiPath;
+    int uiPreviewResIdx = 0; // 0 = 1280x720, 1 = 1920x1080, 2 = 390x844 Mobile
 
     std::string activeAssetFolder;
     std::string assetSearch;

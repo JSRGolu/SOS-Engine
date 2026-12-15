@@ -32,6 +32,53 @@ void Scene::simulate(double dt) {
         bodies.push_back(b);
     }
 
+    struct ActiveTerrain {
+        std::uint64_t id = 0;
+        const TerrainComponent *comp = nullptr;
+        Vec3 origin{};
+    };
+    std::vector<ActiveTerrain> terrains;
+    for (const auto &p : objects) {
+        if (p->active() && p->terrain && p->terrain->asset && p->terrain->asset->valid())
+            terrains.push_back({p->id, &(*p->terrain), worldTransform(*p, false).position});
+    }
+
+    auto collideTerrain = [](const RigidBody &b, const TerrainAsset &t,
+                             Vec3 tOrigin) -> std::optional<Contact> {
+        auto testSample = [&](Vec3 pt, double pad, std::optional<Contact> &best) {
+            double lx = pt.x - tOrigin.x;
+            double lz = pt.z - tOrigin.z;
+            if (!t.inLocalBounds(lx, lz) || t.isHoleAt(lx, lz))
+                return;
+            double surfY = tOrigin.y + t.sampleHeight(lx, lz);
+            Vec3 n = t.sampleNormal(lx, lz);
+            double signedDist = (pt.y - surfY) * std::max(0.25, n.y);
+            double pen = pad - signedDist;
+            if (pen > 0.0 && (!best || pen > best->depth))
+                best = Contact{n, pen};
+        };
+        std::optional<Contact> best;
+        if (b.shape == Shape::Sphere) {
+            testSample(b.position, b.radius, best);
+        } else if (b.shape == Shape::Capsule) {
+            testSample(b.position - Vec3{0, b.segment, 0}, b.radius, best);
+            testSample(b.position + Vec3{0, b.segment, 0}, b.radius, best);
+        } else {
+            Vec3 u0{1, 0, 0}, u1{0, 1, 0}, u2{0, 0, 1};
+            if (!b.isAxisAligned())
+                b.orientation.toBasis(u0, u1, u2);
+            for (int sx : {-1, 1})
+                for (int sy : {-1, 1})
+                    for (int sz : {-1, 1}) {
+                        Vec3 corner = b.position + u0 * (sx * b.half.x) + u1 * (sy * b.half.y) +
+                                      u2 * (sz * b.half.z);
+                        testSample(corner, 0.0, best);
+                    }
+            testSample(b.position - u1 * b.half.y, 0.0, best);
+        }
+        return best;
+    };
+
     Contacts current;
     for (int pass = 0; pass < 4; ++pass) {
         if (procedural)
@@ -41,6 +88,21 @@ void Scene::simulate(double dt) {
                     if (auto hit = physics.collision.deepest(b)) {
                         Solver::resolve(b, nullptr, *hit);
                         current[{0, owners[i]->id}] = false;
+                    }
+                }
+            }
+        if (!terrains.empty())
+            for (size_t i = 0; i < bodies.size(); ++i) {
+                auto &b = bodies[i];
+                if (!b.inverseMass || owners[i]->collider->isTrigger)
+                    continue;
+                for (const auto &tr : terrains) {
+                    if (!tr.comp->collidesWith(*owners[i]->collider))
+                        continue;
+                    if (auto hit = collideTerrain(b, *tr.comp->asset, tr.origin)) {
+                        Solver::resolve(b, nullptr, *hit);
+                        current[{std::min(tr.id, owners[i]->id), std::max(tr.id, owners[i]->id)}] =
+                            false;
                     }
                 }
             }

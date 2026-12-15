@@ -4,6 +4,7 @@
 #include "audio/AudioDevice.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
+#include "editor/DebugVisualizer.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditorPanels.hpp"
 #include "editor/EditorState.hpp"
@@ -11,6 +12,7 @@
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
 #include "editor/ProjectWorkspace.hpp"
+#include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
 #include "game/WindowSurface.hpp"
@@ -163,7 +165,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
     PieController pie;
     EditorPanels panels;
     UiContext ui;
+    UiContext previewUi;
     DebugDraw debugDraw;
+    TerrainBrushTool terrainTool;
+    TerrainBrushSettings terrainBrush;
+    TerrainBrushHit lastTerrainHit{};
 
     ProjectWorkspace workspace;
     AssetDatabase assetDb;
@@ -527,6 +533,26 @@ int runEditorApp(const EditorLaunchOptions &options) {
             } else if (smokeFrame == 21) {
                 state.effectsSubTab = 3;
                 scene.audio.setReverb(ReverbPreset::Hall);
+            } else if (smokeFrame == 22) {
+                // Milestone 4: Blank-Canvas Terrain sculpt/paint + Debug Overlays + UI Designer
+                state.bottomTab = 2;
+                std::uint64_t tid = EditorPanels::createEntity(
+                    scene, undo, state, CreateEntityKind::Terrain, 0,
+                    workspace.serializeOptions(&assetCache));
+                terrainBrush.enabled = true;
+                terrainBrush.mode = TerrainBrushMode::RaiseLower;
+                terrainTool.beginStroke(scene, tid, terrainBrush);
+                terrainTool.applyStamp(scene, tid, {0, 0, 0}, 0.05, false, terrainBrush);
+                terrainTool.endStroke(scene, undo);
+                TerrainBrushTool::autoPaintSlopes(scene, undo, tid, 2, 20.f);
+                state.showColliders = true;
+                state.showCameraFrustum = true;
+            } else if (smokeFrame == 23) {
+                state.bottomTab = 3;
+                state.centerMode = 1;
+            } else if (smokeFrame == 24) {
+                state.centerMode = 0;
+                terrainBrush.enabled = false;
             } else if (smokeFrame == 25) {
                 keyPlayToggle = true;
             } else if (smokeFrame == 40) {
@@ -545,9 +571,43 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (escapeRaw && pieMouseCaptured)
             setPieCapture(false);
 
+        lastTerrainHit = {};
         if (state.mode == EditorMode::Edit && !ui.hasActiveModal()) {
             double vpLocalX = double(uiIn.mouseX - prevVpRect.x);
             double vpLocalY = double(uiIn.mouseY - prevVpRect.y);
+
+            if (state.centerMode == 0 && terrainBrush.enabled) {
+                if (inViewport && !uiWantsMouse) {
+                    const Entity *activeT =
+                        TerrainBrushTool::resolveActiveTerrain(scene, state.selectedId);
+                    lastTerrainHit = TerrainBrushTool::hitTest(
+                        scene, editorCam, vpLocalX, vpLocalY, prevVpFrame,
+                        activeT ? activeT->id : 0);
+                }
+                if (terrainTool.isStroking()) {
+                    if (uiIn.mouseDown && lastTerrainHit.hit) {
+                        terrainTool.applyStamp(scene, lastTerrainHit.entityId,
+                                               lastTerrainHit.worldPos, dt, uiIn.modShift,
+                                               terrainBrush);
+                    } else if (!uiIn.mouseDown) {
+                        terrainTool.endStroke(scene, undo);
+                        updateWindowTitle();
+                    }
+                } else if (inViewport && !uiWantsMouse && uiIn.mousePressed && !rmb &&
+                           lastTerrainHit.hit) {
+                    if (uiIn.modAlt) {
+                        terrainBrush.flattenHeight = float(lastTerrainHit.worldPos.y);
+                        state.toasts.push("Sampled Flatten Y = " +
+                                              std::to_string(terrainBrush.flattenHeight).substr(0, 5),
+                                          1.5f);
+                    } else if (terrainTool.beginStroke(scene, lastTerrainHit.entityId,
+                                                       terrainBrush)) {
+                        terrainTool.applyStamp(scene, lastTerrainHit.entityId,
+                                               lastTerrainHit.worldPos, dt, uiIn.modShift,
+                                               terrainBrush);
+                    }
+                }
+            }
 
             if (gizmo.isDragging()) {
                 if (escapeRaw) {
@@ -561,12 +621,15 @@ int runEditorApp(const EditorLaunchOptions &options) {
                         updateWindowTitle();
                     }
                 }
-            } else if (inViewport && !uiWantsMouse) {
-                gizmo.hitTest(scene, state, editorCam, vpLocalX, vpLocalY, prevVpFrame);
-                if (uiIn.mousePressed && !uiIn.modAlt) {
-                    if (!gizmo.beginDrag(scene, state, editorCam, vpLocalX, vpLocalY, prevVpFrame)) {
-                        auto hit = picker.pick(scene, editorCam, vpLocalX, vpLocalY, prevVpFrame);
-                        state.selectedId = hit.entityId;
+            } else if (state.centerMode == 0 && inViewport && !uiWantsMouse) {
+                if (!terrainBrush.enabled) {
+                    gizmo.hitTest(scene, state, editorCam, vpLocalX, vpLocalY, prevVpFrame);
+                    if (uiIn.mousePressed && !uiIn.modAlt) {
+                        if (!gizmo.beginDrag(scene, state, editorCam, vpLocalX, vpLocalY,
+                                             prevVpFrame)) {
+                            auto hit = picker.pick(scene, editorCam, vpLocalX, vpLocalY, prevVpFrame);
+                            state.selectedId = hit.entityId;
+                        }
                     }
                 }
                 EditorCameraInput camIn{};
@@ -655,8 +718,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
         state.toasts.update(float(dt));
         HudCanvas canvas;
         ui.beginFrame(canvas, uiIn);
-        auto actions =
-            panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb, &assetCache);
+        auto actions = panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb,
+                                   &assetCache, &terrainBrush);
         ui.endFrame();
 
         // Dispatch shortcuts
@@ -894,6 +957,28 @@ int runEditorApp(const EditorLaunchOptions &options) {
             editorCam.focusEntity(scene, state.selectedId);
         if (actions.requestResetCamera)
             editorCam.reset();
+        if (actions.requestBakeNavGrid) {
+            state.bakedNavGrid =
+                NavGrid::bakeFromScene(scene, {-40.0, 0.0, -40.0}, {40.0, 0.0, 40.0}, 1.0, 0.45);
+            state.showNavGridOverlay = true;
+            state.toasts.push("NavGrid baked (80m x 80m)", 2.f, {0.22, 0.86, 0.62});
+        }
+        if (!actions.requestOpenUiDocPath.empty()) {
+            auto full = workspace.resolvePath(actions.requestOpenUiDocPath);
+            auto loadedUi = UiDocument::loadFile(full, &assetCache);
+            if (loadedUi) {
+                state.uiDoc = std::shared_ptr<UiDocument>(std::move(loadedUi.document));
+                state.uiDocPath = actions.requestOpenUiDocPath;
+                state.selectedUiPath = state.uiDoc->nodes.empty() ? std::vector<int>{}
+                                                                  : std::vector<int>{0};
+                state.dock.showBottom = true;
+                state.bottomTab = 3;
+                state.centerMode = 1;
+                state.toasts.push("Opened UI: " + actions.requestOpenUiDocPath, 2.f);
+            } else {
+                state.toasts.push("UI load failed: " + loadedUi.error, 3.5f, {0.90, 0.26, 0.24});
+            }
+        }
 
         // --- Pass 2: Offscreen Linear-HDR 3D Scene Viewport ---
         stats.beginFrame();
@@ -919,7 +1004,21 @@ int runEditorApp(const EditorLaunchOptions &options) {
             if (state.showGrid)
                 buildWorldGrid(debugDraw, activeCam.position);
             buildSceneHelpers(debugDraw, scene, state, picker);
-            gizmo.emitDebug(debugDraw, scene, state, editorCam);
+            DebugOverlayFlags dbgFlags{state.showColliders,     state.showLightsOverlay,
+                                       state.showAudioOverlay,  state.showProbesOverlay,
+                                       state.showNavGridOverlay, state.showCameraFrustum};
+            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags,
+                                  state.bakedNavGrid ? &(*state.bakedNavGrid) : nullptr);
+            if (terrainBrush.enabled && lastTerrainHit.hit) {
+                if (const Entity *te = scene.find(lastTerrainHit.entityId);
+                    te && te->terrain && te->terrain->asset) {
+                    TerrainBrushTool::emitBrushRing(debugDraw, *te->terrain->asset,
+                                                    scene.worldTransform(*te, false).position,
+                                                    lastTerrainHit.worldPos, terrainBrush);
+                }
+            }
+            if (!terrainBrush.enabled)
+                gizmo.emitDebug(debugDraw, scene, state, editorCam);
         }
 
         Antialiasing activeAa = resolveAa(state.antialiasing, maxSamples);
@@ -945,6 +1044,37 @@ int runEditorApp(const EditorLaunchOptions &options) {
         stats.begin(GpuPass::Hud);
         hud.bindExternalTexture(1, vpTex);
         hud.draw(canvas, hostFrame);
+
+        // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
+        if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
+            static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
+            PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
+            const float pad = 18.f;
+            float availW = std::max(16.f, vp.w - pad * 2.f);
+            float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
+            float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
+            float dstW = float(vRes.x) * scale;
+            float dstH = float(vRes.y) * scale;
+            float dstX = vp.x + (vp.w - dstW) * 0.5f;
+            float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
+
+            UiInput pIn = uiIn;
+            pIn.windowWidth = float(vRes.x);
+            pIn.windowHeight = float(vRes.y);
+            pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
+            pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
+            if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
+                uiIn.mouseY > dstY + dstH) {
+                pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+            }
+            HudCanvas previewCanvas;
+            previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16}, 1.f);
+            previewUi.beginFrame(previewCanvas, pIn);
+            state.uiDoc->draw(previewUi);
+            previewUi.endFrame();
+            hud.drawInRect(previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
+        }
+
         stats.end();
         window.display();
         stats.endFrame(dt * 1000.0);
@@ -959,9 +1089,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 throw std::runtime_error("GL error during SosEditor smoke test");
             ++smokeFrame;
             if (smokeFrame >= 60) {
-                std::cout << "PASS SosEditor smoke test: 60 frames (M2 Workspace + Assets Window + "
-                             "M3 Effects/Atmosphere/Particles/Trails/AudioDeck + PIE), "
-                             "GL_NO_ERROR\n";
+                std::cout << "PASS SosEditor smoke test: 60 frames (M2 Assets + M3 Effects + M4 "
+                             "Terrain/DebugVis/UiDesigner + PIE), GL_NO_ERROR\n";
                 break;
             }
         }

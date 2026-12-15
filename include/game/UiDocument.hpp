@@ -230,6 +230,14 @@ class UiDocument {
     bool reloadIfModified(AssetCache *cache = nullptr);
 
     void draw(UiContext &ui, const UiBindings &bindings = {});
+    /// Clears cached fallback widget state so edited node defaults take effect immediately.
+    void resetState() {
+        scrollState_.clear();
+        floatState_.clear();
+        boolState_.clear();
+        intState_.clear();
+        stringState_.clear();
+    }
 
     FontAssetPtr font(std::string_view name) const;
     TextureImagePtr texture(std::string_view name) const;

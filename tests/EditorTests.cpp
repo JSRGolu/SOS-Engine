@@ -2,12 +2,14 @@
 #include "assets/AssetPaths.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
+#include "editor/DebugVisualizer.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditorPanels.hpp"
 #include "editor/EditorState.hpp"
 #include "editor/GizmoController.hpp"
 #include "editor/PieController.hpp"
 #include "editor/ProjectWorkspace.hpp"
+#include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
 #include "game/UiDockLayout.hpp"
@@ -507,7 +509,7 @@ void testMilestone2WorkspaceAssetsAndSerialization() {
     ui.endFrame();
     check(!fullCanvas.items.empty(), "M2 Assets Window + 6-channel Inspector render cleanly");
 
-    state.bottomTab = 2;
+    state.bottomTab = 4;
     state.log("Hello Console", EditorState::LogEntry::Level::Info);
     HudCanvas conCanvas;
     ui.beginFrame(conCanvas, fi);
@@ -651,6 +653,154 @@ void testMilestone3EffectsAtmosphereAndAudio() {
     }
 }
 
+void testMilestone4TerrainDebugAndUiDesigner() {
+    auto tmpDir = std::filesystem::temp_directory_path() / "sos_m4_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    // 1. Blank-Canvas TerrainAsset + binary .sosterrain round-trip
+    EditorScene s;
+    s.buildBlank();
+    UndoStack undo;
+    EditorState state;
+    state.newTerrainSizeIdx = 0; // 65x65
+    state.newTerrainCellSize = 1.0f;
+    std::uint64_t tid = EditorPanels::createEntity(s, undo, state, CreateEntityKind::Terrain);
+    Entity *tEnt = s.find(tid);
+    check(tEnt && tEnt->terrain && tEnt->terrain->asset && tEnt->terrain->asset->valid(),
+          "creates flat blank-canvas terrain entity");
+    auto &ta = *tEnt->terrain->asset;
+    check(std::abs(ta.sampleHeight(0.0, 0.0)) < 1e-6, "blank terrain starts flat at y=0");
+
+    // 2. Sculpt Raise + Dirty-Rect Undo/Redo + Paint + Hole + Foliage Scatter
+    TerrainBrushTool brushTool;
+    TerrainBrushSettings cfg{};
+    cfg.enabled = true;
+    cfg.mode = TerrainBrushMode::RaiseLower;
+    cfg.radius = 5.0f;
+    cfg.strength = 1.0f;
+    check(brushTool.beginStroke(s, tid, cfg), "begins terrain sculpt stroke");
+    for (int i = 0; i < 6; ++i)
+        brushTool.applyStamp(s, tid, {0.0, 0.0, 0.0}, 0.05, false, cfg);
+    brushTool.endStroke(s, undo);
+    double sculptedY = ta.sampleHeight(0.0, 0.0);
+    check(sculptedY > 0.5, "Raise brush elevates terrain height");
+    check(undo.undo(s) && std::abs(ta.sampleHeight(0.0, 0.0)) < 1e-5,
+          "TerrainStrokeCommand undo restores flat height");
+    check(undo.redo(s) && std::abs(ta.sampleHeight(0.0, 0.0) - sculptedY) < 1e-4,
+          "TerrainStrokeCommand redo reapplies sculpted height");
+
+    cfg.mode = TerrainBrushMode::Paint;
+    cfg.paintLayer = 2;
+    brushTool.beginStroke(s, tid, cfg);
+    brushTool.applyStamp(s, tid, {0.0, sculptedY, 0.0}, 0.05, false, cfg);
+    brushTool.endStroke(s, undo);
+    auto sp = ta.splatAt(ta.width / 2, ta.height / 2);
+    check(sp[2] > 0 && (int(sp[0]) + int(sp[1]) + int(sp[2]) + int(sp[3])) == 255,
+          "Paint brush writes normalized 4-layer RGBA8 splatmap");
+
+    // Hole brush
+    cfg.mode = TerrainBrushMode::Hole;
+    cfg.radius = 2.0f;
+    brushTool.beginStroke(s, tid, cfg);
+    brushTool.applyStamp(s, tid, {10.0, 0.0, 10.0}, 0.05, false, cfg);
+    brushTool.endStroke(s, undo);
+    check(ta.isHoleAt(10.0, 10.0), "Hole brush punches clean terrain hole");
+
+    // Binary .sosterrain save/load round-trip
+    std::string binPath = AssetPaths::pathToUtf8(tmpDir / "world.sosterrain");
+    check(ta.saveBinary(binPath), "saves .sosterrain binary");
+    TerrainAsset reloaded;
+    check(reloaded.loadBinary(binPath), "loads .sosterrain binary");
+    check(reloaded.width == ta.width &&
+              std::abs(reloaded.sampleHeight(0.0, 0.0) - sculptedY) < 1e-4 &&
+              reloaded.isHoleAt(10.0, 10.0),
+          ".sosterrain preserves heights and hole mask");
+
+    // Foliage scatter into InstancedMeshComponent + Water plane
+    cfg.mode = TerrainBrushMode::FoliageScatter;
+    cfg.radius = 8.0f;
+    brushTool.applyStamp(s, tid, {-8.0, 0.0, -8.0}, 0.05, false, cfg);
+    Entity *fol = nullptr;
+    for (const auto &ep : s.entities())
+        if (ep->name == "Terrain Foliage" && ep->instancedMesh)
+            fol = ep.get();
+    check(fol && !fol->instancedMesh->instances.empty(),
+          "Foliage scatter populates GPU-instanced InstancedMeshComponent");
+    std::uint64_t watId = TerrainBrushTool::spawnWaterPlane(s, undo, state, 0.25f, 64.f);
+    check(s.find(watId) && s.find(watId)->mesh && s.find(watId)->mesh->material->planarReflection,
+          "spawnWaterPlane creates planar-reflective water plane");
+
+    // 3. Live Physics collision + Raycast + Slope/Hole-aware NavGrid on authored terrain
+    auto rayHit = s.physics.raycast(s, Ray{{0.0, 20.0, 0.0}, {0.0, -1.0, 0.0}}, 50.0);
+    check(rayHit && rayHit->entity == tEnt && std::abs(rayHit->point.y - sculptedY) < 0.05,
+          "PhysicsEngine::raycast hits authored TerrainComponent accurately");
+
+    auto &ball = s.spawn("TestBall", {0.0, sculptedY + 1.2, 0.0});
+    ball.collider = ColliderComponent{Shape::Sphere, {}, 0.5};
+    ball.body = RigidBodyComponent{};
+    GameInput emptyIn{};
+    for (int f = 0; f < 90; ++f)
+        s.tick(1.0 / 60.0, emptyIn);
+    check(ball.transform.position.y >= sculptedY + 0.35 &&
+              ball.transform.position.y <= sculptedY + 0.85,
+          "Dynamic RigidBody collides and rests on sculpted authored terrain");
+
+    NavGrid nav = NavGrid::bakeFromScene(s, {-16.0, 0.0, -16.0}, {16.0, 0.0, 16.0}, 1.0, 0.4);
+    NavCell holeCell = nav.worldToGrid({10.0, 0.0, 10.0});
+    NavCell flatCell = nav.worldToGrid({-12.0, 0.0, -12.0});
+    check(!nav.isWalkable(holeCell.x, holeCell.z), "NavGrid blocks terrain hole cells");
+    check(nav.isWalkable(flatCell.x, flatCell.z), "NavGrid keeps flat terrain cells walkable");
+
+    // 4. 3D DebugVisualizer wireframes
+    DebugDraw dbg;
+    DebugOverlayFlags flags{true, true, true, true, true, true};
+    DebugVisualizer::emit(dbg, s, state, flags, &nav);
+    check(!dbg.depthLines.empty(), "DebugVisualizer emits 3D collider/frustum/nav wireframes");
+
+    // 5. UiDocument interactive mode serialization fix + resetState() + M4 EditorPanels render
+    UiDocument doc;
+    UiNode stretchP;
+    stretchP.type = UiNodeType::Panel;
+    stretchP.id = "root_stretch";
+    stretchP.anchor = UiAnchor::Stretch;
+    stretchP.panelMode = UiPanelMode::Interactive;
+    doc.nodes.push_back(stretchP);
+    std::string uiJson = doc.serialize();
+    check(uiJson.find("\"mode\": \"interactive\"") != std::string::npos,
+          "UiDocument::serialize emits explicit interactive mode for panels");
+    auto parsedUi = UiDocument::parse(uiJson);
+    check(parsedUi && parsedUi.document->nodes.size() == 1 &&
+              parsedUi.document->nodes[0].panelMode == UiPanelMode::Interactive,
+          "UiDocument round-trips interactive untitled Stretch panel");
+    parsedUi.document->resetState();
+
+    EditorCamera edCam;
+    EditorPanels panels;
+    UiContext ui;
+    UiInput fi{};
+    fi.windowWidth = 1440.f;
+    fi.windowHeight = 900.f;
+    state.dock.showBottom = true;
+    state.bottomTab = 2; // TERRAIN
+    HudCanvas tCanvas;
+    ui.beginFrame(tCanvas, fi);
+    panels.draw(ui, s, state, undo, edCam, nullptr, nullptr, nullptr, &cfg);
+    ui.endFrame();
+    check(!tCanvas.items.empty(), "M4 Terrain Editor tab renders cleanly headlessly");
+
+    state.bottomTab = 3; // UI DESIGNER
+    HudCanvas uCanvas;
+    ui.beginFrame(uCanvas, fi);
+    panels.draw(ui, s, state, undo, edCam, nullptr, nullptr, nullptr, &cfg);
+    ui.endFrame();
+    check(!uCanvas.items.empty() && state.uiDoc != nullptr,
+          "M4 Visual UI Designer tab renders cleanly headlessly");
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -663,6 +813,7 @@ int main() {
         testUiDockAndEditorPanels();
         testMilestone2WorkspaceAssetsAndSerialization();
         testMilestone3EffectsAtmosphereAndAudio();
+        testMilestone4TerrainDebugAndUiDesigner();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {

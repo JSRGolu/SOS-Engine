@@ -39,13 +39,47 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
         obstacles.push_back(b);
     }
 
+    struct ActiveTerrain {
+        const TerrainAsset *asset = nullptr;
+        Vec3 origin{};
+    };
+    std::vector<ActiveTerrain> terrains;
+    for (const auto &e : scene.entities()) {
+        if (e->active() && e->terrain && e->terrain->asset && e->terrain->asset->valid())
+            terrains.push_back({e->terrain->asset.get(), scene.worldTransform(*e, false).position});
+    }
+    const double minWalkableNormalY = std::cos(42.0 * pi / 180.0);
+
     RigidBody probe;
     probe.shape = Shape::Sphere;
     probe.radius = std::max(0.05, agentRadius);
 
     for (int gz = 0; gz < h; ++gz) {
         for (int gx = 0; gx < w; ++gx) {
-            probe.position = grid.gridToWorld({gx, gz}, probeY);
+            Vec3 cellPos = grid.gridToWorld({gx, gz}, probeY);
+            double groundY = 0.0;
+            bool blockedByTerrain = false;
+            for (const auto &tr : terrains) {
+                double lx = cellPos.x - tr.origin.x;
+                double lz = cellPos.z - tr.origin.z;
+                if (!tr.asset->inLocalBounds(lx, lz))
+                    continue;
+                if (tr.asset->isHoleAt(lx, lz)) {
+                    blockedByTerrain = true;
+                    break;
+                }
+                Vec3 n = tr.asset->sampleNormal(lx, lz);
+                if (n.y < minWalkableNormalY) {
+                    blockedByTerrain = true;
+                    break;
+                }
+                groundY = tr.origin.y + tr.asset->sampleHeight(lx, lz);
+            }
+            if (blockedByTerrain) {
+                grid.setBlocked(gx, gz, true);
+                continue;
+            }
+            probe.position = {cellPos.x, groundY + probeY, cellPos.z};
             for (const auto &obs : obstacles) {
                 Vec3 ext = obs.extent();
                 if (std::abs(probe.position.x - obs.position.x) > ext.x + probe.radius ||

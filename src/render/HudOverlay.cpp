@@ -746,6 +746,90 @@ void HudOverlay::draw(const HudCanvas &canvas, const FrameSize &frame) {
     flush(frame);
 }
 
+void HudOverlay::drawInRect(const HudCanvas &canvas, PixelSize virtualFrame, float dstX, float dstY,
+                            float dstW, float dstH, const FrameSize &hostFrame) {
+    if (dstW <= 1.f || dstH <= 1.f || virtualFrame.x == 0 || virtualFrame.y == 0 ||
+        hostFrame.empty())
+        return;
+    pruneCaches();
+    vertices.clear();
+    batches.clear();
+    activeTex = fontAtlas;
+
+    for (const auto &[z, list] : canvas.overlayLayers) {
+        if (z < 0)
+            emitItems(list);
+    }
+    emitItems(canvas.items);
+    for (const auto &[z, list] : canvas.overlayLayers) {
+        if (z > 0)
+            emitItems(list);
+    }
+    if (vertices.empty())
+        return;
+
+    const float scale = float(hostFrame.contentScale);
+    const int vpX = int(std::lround(dstX * scale));
+    const int vpW = std::max(1, int(std::lround(dstW * scale)));
+    const int vpH = std::max(1, int(std::lround(dstH * scale)));
+    const int vpY = int(hostFrame.drawable.y) - int(std::lround((dstY + dstH) * scale));
+
+    glViewport(vpX, vpY, vpW, vpH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    program.use();
+    program.uniform("viewport", float(virtualFrame.x), float(virtualFrame.y));
+    program.uniform("contentScale",
+                    std::max(0.5f, float(vpW) / float(std::max(1u, virtualFrame.x))));
+    program.integer("uiTex", 0);
+    gl.ActiveTexture(Texture0);
+
+    gl.BindVertexArray(vao);
+    gl.BindBuffer(ArrayBuffer, vbo);
+    gl.BufferData(ArrayBuffer, std::ptrdiff_t(vertices.size() * sizeof(UiVertex)), vertices.data(),
+                  StreamDraw);
+
+    const float mapX = float(vpW) / float(virtualFrame.x);
+    const float mapY = float(vpH) / float(virtualFrame.y);
+    GLuint boundTex = 0;
+    glEnable(GL_SCISSOR_TEST);
+    for (const auto &b : batches) {
+        if (b.count <= 0)
+            continue;
+        GLuint wantTex = b.texture ? b.texture : fontAtlas;
+        if (boundTex != wantTex) {
+            glBindTexture(GL_TEXTURE_2D, wantTex);
+            boundTex = wantTex;
+        }
+        int sx = vpX, sy = vpY, sw = vpW, sh = vpH;
+        if (b.clipped) {
+            int cx = vpX + int(std::lround(b.clip.x * mapX));
+            int cw = std::max(0, int(std::lround(b.clip.w * mapX)));
+            int ch = std::max(0, int(std::lround(b.clip.h * mapY)));
+            int cy = (vpY + vpH) - int(std::lround((b.clip.y + b.clip.h) * mapY));
+            int x0 = std::max(vpX, cx);
+            int y0 = std::max(vpY, cy);
+            int x1 = std::min(vpX + vpW, cx + cw);
+            int y1 = std::min(vpY + vpH, cy + ch);
+            sx = x0;
+            sy = y0;
+            sw = std::max(0, x1 - x0);
+            sh = std::max(0, y1 - y0);
+        }
+        glScissor(sx, sy, sw, sh);
+        glDrawArrays(GL_TRIANGLES, b.first, b.count);
+    }
+
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl.BindVertexArray(0);
+    glViewport(0, 0, GLsizei(hostFrame.drawable.x), GLsizei(hostFrame.drawable.y));
+}
+
 void HudOverlay::flush(const FrameSize &frame) {
     if (vertices.empty() || frame.empty())
         return;
