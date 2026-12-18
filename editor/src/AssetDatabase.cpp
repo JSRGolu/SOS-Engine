@@ -69,7 +69,9 @@ AssetKind AssetDatabase::classifyPath(std::string_view relPath, bool isDir) {
     if (endsWith(low, ".png") || endsWith(low, ".jpg") || endsWith(low, ".jpeg") ||
         endsWith(low, ".tga") || endsWith(low, ".bmp"))
         return AssetKind::Texture;
-    if (endsWith(low, ".wav") || endsWith(low, ".wave")) return AssetKind::Audio;
+    if (endsWith(low, ".wav") || endsWith(low, ".wave") || endsWith(low, ".mp3") ||
+        endsWith(low, ".flac") || endsWith(low, ".ogg"))
+        return AssetKind::Audio;
     if (endsWith(low, ".ttf") || endsWith(low, ".otf")) return AssetKind::Font;
     if (endsWith(low, ".json")) return AssetKind::Scene;
     return AssetKind::Other;
@@ -81,7 +83,7 @@ const char *AssetDatabase::kindBadge(AssetKind kind) {
     case AssetKind::Model: return "3D";
     case AssetKind::Texture: return "TEX";
     case AssetKind::Material: return "MAT";
-    case AssetKind::Audio: return "WAV";
+    case AssetKind::Audio: return "SND";
     case AssetKind::Font: return "TTF";
     case AssetKind::Scene: return "SCN";
     case AssetKind::Prefab: return "PFB";

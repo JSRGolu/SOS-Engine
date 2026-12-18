@@ -1,5 +1,4 @@
-#include "audio/AudioDevice.hpp"
-#include "audio/AudioMixer.hpp"
+#include "audio/AudioEngine.hpp"
 #include "game/GameHost.hpp"
 #include "render/FrameSize.hpp"
 #include "render/GraphicsSettings.hpp"
@@ -17,14 +16,12 @@ void check(bool ok, const char *msg) {
 int main() {
     using namespace sos;
 
-    // Verify AudioMixer & AudioDevice have small stack footprint (Windows 1 MB stack safety).
-    static_assert(sizeof(AudioMixer) <= 4096, "AudioMixer must stay lightweight on the stack");
-    static_assert(sizeof(AudioDevice) <= 4096, "AudioDevice must stay lightweight on the stack");
+    // Verify AudioEngine has small stack footprint (Windows 1 MB stack safety).
+    static_assert(sizeof(AudioEngine) <= 4096, "AudioEngine must stay lightweight on the stack");
 
     // Verify SosEngineLib platform backends compile, link, and construct cleanly headless.
-    AudioDevice device(/*openOutput=*/false, 48000);
-    check(!device.isOutputOpen(), "Headless AudioDevice must not open OS output");
-    check(device.sampleRate() == 48000, "AudioDevice reports configured sample rate");
+    AudioEngine audio(/*openDevice=*/false);
+    check(!audio.isDeviceOpen(), "Headless AudioEngine must not open OS output");
 
     // Verify NOMINMAX / std::max hygiene with SosEngineLib headers included.
     GraphicsSettings gs;

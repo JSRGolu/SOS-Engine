@@ -452,9 +452,9 @@ void EditorPanels::drawMenuBar(UiContext &ui, Scene &scene, EditorState &state, 
             state.showProbesOverlay = !state.showProbesOverlay;
         if (ui.menuItem("Debug: Camera Frustum", {}, true, state.showCameraFrustum))
             state.showCameraFrustum = !state.showCameraFrustum;
-        if (ui.menuItem("Debug: NavGrid", {}, true, state.showNavGridOverlay))
+        if (ui.menuItem("Debug: NavMesh", {}, true, state.showNavGridOverlay))
             state.showNavGridOverlay = !state.showNavGridOverlay;
-        if (ui.menuItem("Bake NavGrid"))
+        if (ui.menuItem("Bake NavMesh"))
             act.requestBakeNavGrid = true;
         if (ui.menuItem("Reset Editor Camera"))
             act.requestResetCamera = true;
@@ -1464,10 +1464,12 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
         UiRect clipSlot = ui.allocateRect(0.f, 24.f);
         ui.canvas().roundedRect(clipSlot.x, clipSlot.y, clipSlot.w, clipSlot.h,
                                 ui.theme().controlBg, 0.9f, 3.f, 1.f, ui.theme().border, 0.3f);
-        std::string cName = !as.clipPath.empty() ? shortFileName(as.clipPath) : "Drop .wav here";
+        std::string cName =
+            !as.clipPath.empty() ? shortFileName(as.clipPath) : "Drop .wav/.mp3/.ogg here";
         ui.canvas().textAligned(clipSlot.x + 6.f, clipSlot.y, clipSlot.w - 12.f, clipSlot.h,
-                                "Clip: " + cName, 1.05f,
-                                as.clip ? ui.theme().accent : ui.theme().muted, TextAlign::Start,
+                                "Clip: " + cName, uiTextScale(ui.theme(), 1.05f),
+                                !as.clipPath.empty() ? ui.theme().accent : ui.theme().muted,
+                                TextAlign::Start,
                                 TextAlign::Center, 0.95f, ui.theme().font);
         if (ws && assets) {
             if (auto dropped = ui.acceptDragDrop(clipSlot, "asset:audio")) {
@@ -2790,13 +2792,12 @@ void EditorPanels::drawEffectsAudioDeck(UiContext &ui, Scene &scene, EditorState
 
     ui.sectionHeader("AUDIO MIXER, REVERB & REAL-TIME DSP TELEMETRY");
 
-    const float peak = std::clamp(state.audioTelemetry.peakLinear, 0.f, 1.f);
-    const float peakDb = peak > 1e-5f ? (20.f * std::log10(peak)) : -96.f;
+    const float peakDb = state.audioTelemetry.peakDb;
+    const float peak = std::clamp((peakDb + 96.f) / 96.f, 0.f, 1.f);
     char meterTxt[96]{};
-    std::snprintf(meterTxt, sizeof(meterTxt), "%s  |  %u / %u voices  |  %.1f dB  |  %.2f ms DSP",
-                  state.audioDeviceOpen ? "48kHz LIVE" : "OFFLINE",
-                  state.audioTelemetry.activeVoices, unsigned(AudioMixer::maxVoices),
-                  double(peakDb), double(state.audioTelemetry.dspMicros / 1000.f));
+    std::snprintf(meterTxt, sizeof(meterTxt), "%s  |  %u voices  |  %.1f dB  (miniaudio)",
+                  state.audioDeviceOpen ? "miniaudio LIVE" : "HEADLESS",
+                  state.audioTelemetry.activeVoices, double(peakDb));
 
     ui.beginRow(2, 28.f);
     {

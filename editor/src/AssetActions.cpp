@@ -231,20 +231,15 @@ bool assignAudioToEntity(Scene &scene, UndoStack &undo, EditorState &state,
     if (!e)
         return false;
     std::string before = SceneSerializer::serializeEntity(e, ws.rootDir());
-    AudioClipPtr clip;
     std::string relNorm;
     if (!relAudioPath.empty()) {
-        auto res = assets.sound(ws.resolvePath(relAudioPath));
-        if (!res || !res.value)
+        std::error_code ec;
+        if (!std::filesystem::exists(ws.resolvePath(relAudioPath), ec))
             return false;
         relNorm = ws.makeRelative(relAudioPath);
-        auto mut = std::const_pointer_cast<AudioClip>(res.value);
-        mut->sourcePath = relNorm;
-        clip = res.value;
     }
     auto &as = e.has<AudioSourceComponent>() ? e.get<AudioSourceComponent>()
                                              : e.emplace<AudioSourceComponent>();
-    as.clip = clip;
     as.clipPath = relNorm;
     std::string after = SceneSerializer::serializeEntity(e, ws.rootDir());
     if (state.mode == EditorMode::Edit && before != after) {

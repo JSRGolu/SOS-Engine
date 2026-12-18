@@ -1,5 +1,4 @@
 #pragma once
-#include "audio/AudioMixer.hpp"
 #include "editor/EditorState.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneSerializer.hpp"
@@ -18,7 +17,7 @@ class PieController {
     bool startPlay(Scene &scene, EditorState &state, const SceneSerializeOptions &opt = {});
     void togglePause(EditorState &state);
     void stepFrame(Scene &scene, EditorState &state);
-    bool stopPlay(Scene &scene, EditorState &state, AudioMixer *mixer = nullptr);
+    bool stopPlay(Scene &scene, EditorState &state);
     bool active() const { return !prePlaySnapshot_.empty(); }
 };
 

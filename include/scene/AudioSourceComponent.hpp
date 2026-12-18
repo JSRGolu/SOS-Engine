@@ -1,15 +1,14 @@
 #pragma once
-#include "audio/AudioClip.hpp"
-#include "audio/AudioDsp.hpp"
+#include "audio/AudioTypes.hpp"
 #include "core/Math.hpp"
 #include <cstdint>
 #include <string>
 namespace sos {
 /// Attachable 2D or 3D positional audio emitter on any Entity.
 /// Follows the entity's WorldTransform (including parent hierarchies and animated bones)
-/// and automatically computes velocity for Doppler shift.
+/// and automatically computes velocity for Doppler shift via miniaudio.
 struct AudioSourceComponent {
-    AudioClipPtr clip;
+    std::string clipPath; // Project-relative UTF-8 path (WAV/MP3/FLAC/OGG)
     AudioBus bus = AudioBus::Sfx;
     float volume = 1.f;
     float pitch = 1.f;
@@ -59,6 +58,5 @@ struct AudioSourceComponent {
     float stopFadeSec = 0.01f;
     bool hasPrevPos = false;
     Vec3 prevWorldPos{};
-    std::string clipPath; // Optional project-relative UTF-8 path for SceneSerializer round-trip
 };
 } // namespace sos

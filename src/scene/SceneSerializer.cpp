@@ -3,7 +3,6 @@
 #include "assets/AssetPaths.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
-#include "audio/AudioLoader.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "scene/CharacterControllerComponent.hpp"
 #include "scene/JsonHelpers.hpp"
@@ -245,19 +244,6 @@ TextureImagePtr loadTextureAsset(std::string_view pathStr, bool srgb,
                                   : TextureLoader::loadLinear(full, true));
     if (res && res.value) {
         auto mut = std::const_pointer_cast<TextureImage>(res.value);
-        mut->sourcePath = toRelativeAssetPath(pathStr, opt.assetRoot);
-        return res.value;
-    }
-    return {};
-}
-
-AudioClipPtr loadAudioAsset(std::string_view pathStr, const SceneSerializeOptions &opt) {
-    if (pathStr.empty())
-        return {};
-    auto full = resolveAssetFilePath(pathStr, opt);
-    auto res = opt.assets ? opt.assets->sound(full) : AudioLoader::load(full);
-    if (res && res.value) {
-        auto mut = std::const_pointer_cast<AudioClip>(res.value);
         mut->sourcePath = toRelativeAssetPath(pathStr, opt.assetRoot);
         return res.value;
     }
@@ -611,10 +597,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
 
     if (const auto *asp = e.tryGet<AudioSourceComponent>()) {
         const auto &as = *asp;
-        std::string cPath = !as.clipPath.empty() ? as.clipPath
-                                                 : (as.clip ? as.clip->sourcePath : std::string{});
         out << ",\n      \"audioSource\": {\n";
-        out << "        \"clipPath\": "; writeEscaped(out, toRelativeAssetPath(cPath, assetRoot)); out << ",\n";
+        out << "        \"clipPath\": "; writeEscaped(out, toRelativeAssetPath(as.clipPath, assetRoot)); out << ",\n";
         out << "        \"bus\": " << int(as.bus) << ",\n";
         out << "        \"volume\": " << as.volume << ",\n";
         out << "        \"pitch\": " << as.pitch << ",\n";
@@ -928,11 +912,6 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
     if (const auto *asj = item.get("audioSource"); asj && asj->isObj()) {
         AudioSourceComponent as;
         as.clipPath = asj->str("clipPath");
-        const auto *prevAs = e.tryGet<AudioSourceComponent>();
-        if (!as.clipPath.empty())
-            as.clip = loadAudioAsset(as.clipPath, opt);
-        else if (prevAs && prevAs->clip)
-            as.clip = prevAs->clip;
         as.bus = AudioBus(std::clamp(asj->i32("bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
         as.volume = std::clamp(asj->flt("volume", 1.f), 0.f, 4.f);
         as.pitch = std::clamp(asj->flt("pitch", 1.f), 0.1f, 4.f);

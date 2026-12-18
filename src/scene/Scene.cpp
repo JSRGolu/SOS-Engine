@@ -11,6 +11,7 @@ Scene::Scene() : physics(std::make_unique<JoltWorld>()) {}
 Scene::~Scene() {
     if (physics)
         physics->clear();
+    navMesh.reset();
     registry_.clear();
     uuidMap_.clear();
 }
@@ -19,6 +20,7 @@ void Scene::clear() {
     ++sceneGeneration;
     if (physics)
         physics->clear();
+    navMesh.reset();
     registry_.clear();
     uuidMap_.clear();
     previous.clear();
@@ -300,6 +302,8 @@ void Scene::fixed(double dt) {
             }
         }
     }
+    if (navMesh)
+        navMesh->updateCrowd(dt, *this);
     if (physics)
         physics->step(dt, *this);
 }

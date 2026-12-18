@@ -31,11 +31,10 @@ void PieController::stepFrame(Scene &scene, EditorState &state) {
     }
 }
 
-bool PieController::stopPlay(Scene &scene, EditorState &state, AudioMixer *mixer) {
+bool PieController::stopPlay(Scene &scene, EditorState &state) {
     if (state.mode == EditorMode::Edit || prePlaySnapshot_.empty())
         return false;
-    if (mixer)
-        mixer->stopAll(0.015f, true);
+    scene.audio.stopAll(0.015f, true);
 
     auto res = SceneSerializer::deserialize(prePlaySnapshot_, scene, true, snapshotOpt_);
     scene.rig.resetFollowState();

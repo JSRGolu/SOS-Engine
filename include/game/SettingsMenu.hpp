@@ -1,6 +1,5 @@
 #pragma once
-#include "audio/AudioDsp.hpp"
-#include "audio/AudioMixer.hpp"
+#include "audio/AudioTypes.hpp"
 #include "game/UiContext.hpp"
 #include "input/InputMap.hpp"
 #include "render/GraphicsSettings.hpp"

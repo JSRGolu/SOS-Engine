@@ -3,7 +3,6 @@
 #include "assets/LoadResult.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
-#include "audio/AudioLoader.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -39,17 +38,6 @@ class AssetCache {
         return res;
     }
 
-    LoadResult<AudioClipPtr> sound(const std::filesystem::path &path) {
-        std::string key = normalizeKey(path);
-        if (auto it = sounds_.find(key); it != sounds_.end())
-            if (auto ptr = it->second.lock())
-                return LoadResult<AudioClipPtr>::success(std::move(ptr));
-        auto res = AudioLoader::load(path);
-        if (res)
-            sounds_[key] = res.value;
-        return res;
-    }
-
     LoadResult<FontAssetPtr> font(const std::filesystem::path &path, float pixelSize = 20.f) {
         int quantized = int(std::lround(std::clamp(pixelSize, 8.f, 128.f) * 2.f));
         std::string key = normalizeKey(path) + "|px=" + std::to_string(quantized);
@@ -68,8 +56,6 @@ class AssetCache {
             it = it->second.expired() ? textures_.erase(it) : std::next(it);
         for (auto it = models_.begin(); it != models_.end();)
             it = it->second.expired() ? models_.erase(it) : std::next(it);
-        for (auto it = sounds_.begin(); it != sounds_.end();)
-            it = it->second.expired() ? sounds_.erase(it) : std::next(it);
         for (auto it = fonts_.begin(); it != fonts_.end();)
             it = it->second.expired() ? fonts_.erase(it) : std::next(it);
     }
@@ -77,12 +63,10 @@ class AssetCache {
     void clear() {
         textures_.clear();
         models_.clear();
-        sounds_.clear();
         fonts_.clear();
     }
     std::size_t textureEntryCount() const { return textures_.size(); }
     std::size_t modelEntryCount() const { return models_.size(); }
-    std::size_t soundEntryCount() const { return sounds_.size(); }
     std::size_t fontEntryCount() const { return fonts_.size(); }
 
   private:
@@ -93,7 +77,6 @@ class AssetCache {
     }
     std::unordered_map<std::string, std::weak_ptr<const TextureImage>> textures_;
     std::unordered_map<std::string, std::weak_ptr<const ModelAsset>> models_;
-    std::unordered_map<std::string, std::weak_ptr<const AudioClip>> sounds_;
     std::unordered_map<std::string, std::weak_ptr<const FontAsset>> fonts_;
 };
 } // namespace sos

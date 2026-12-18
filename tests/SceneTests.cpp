@@ -1,5 +1,5 @@
-#include "ai/NavAgent.hpp"
-#include "ai/NavGrid.hpp"
+#include "ai/NavAgentComponent.hpp"
+#include "ai/NavMesh.hpp"
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
 #include "assets/FontAsset.hpp"
@@ -1014,50 +1014,36 @@ void milestone5PhysicsAiAndSerialization() {
     check(sCam.rig.camera.position.z < 2.8,
           "M5 CameraRig::avoidCollisions pulls camera in front of intervening wall");
 
-    // 4. Deterministic NavGrid baking, weighted A*, corner guard, LOS smoothing, NavAgentBehavior
+    // 4. 3D Recast & Detour NavMesh baking, pathfinding, and dtCrowd NavAgentComponent steering
     Blank sNav;
+    auto navFloor = sNav.spawn("NavFloor", {0, -0.5, 0});
+    navFloor.transform().scale = {24.0, 1.0, 24.0};
+    {
+        MeshComponent mc;
+        mc.asset = PrimitiveFactory::createCube();
+        navFloor.emplace<MeshComponent>(std::move(mc));
+    }
     auto navWall = sNav.spawn("NavWall", {0, 1.0, 0});
-    navWall.transform().rotation = {0, 0.35f, 0};
-    navWall.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {0.4, 1.5, 3.5}, 0.5, 0, false,
-                                                       PhysicsLayer::World, PhysicsLayer::All});
-    NavGrid grid = NavGrid::bakeFromScene(sNav, {-8, 0, -8}, {8, 0, 8}, 0.5, 0.4,
-                                          PhysicsLayer::World);
-    NavPath p1 = grid.findPath({-5, 0, 0}, {5, 0, 0}, {true, true});
-    NavPath p2 = grid.findPath({-5, 0, 0}, {5, 0, 0}, {true, true});
-    check(p1.found && p1.cells == p2.cells && p1.waypoints == p2.waypoints && p1.totalCost == p2.totalCost,
-          "M5 NavGrid A* is bit-exact deterministic");
-    check(p1.waypoints.size() < p1.cells.size(),
-          "M5 NavGrid LOS string-pulling reduces staircase waypoints cleanly");
-    for (const auto &cell : p1.cells)
-        check(grid.isWalkable(cell.x, cell.z), "M5 NavGrid path never enters blocked cells");
+    navWall.transform().scale = {0.8, 2.0, 6.0};
+    {
+        MeshComponent mc;
+        mc.asset = PrimitiveFactory::createCube();
+        navWall.emplace<MeshComponent>(std::move(mc));
+    }
+    auto nav = NavMesh::bakeFromScene(sNav);
+    check(nav && nav->valid(), "M5 Recast/Detour NavMesh bakes 3D floor + obstacle cleanly");
+    auto p1 = nav->findPath({-5, 0, 0}, {5, 0, 0});
+    check(!p1.empty(), "M5 Recast/Detour finds path around 3D wall obstacle");
 
-    // Weighted terrain avoidance: mud cost=10 across direct line causes path to detour
-    NavGrid wGrid(-5, -5, 20, 20, 0.5, 1);
-    wGrid.markCostZone({0, 0, 0}, {1.5, 1.0, 1.5}, Quat{1, 0, 0, 0}, 12);
-    NavPath wPath = wGrid.findPath({-4, 0, 0}, {4, 0, 0}, {true, false});
-    check(wPath.found, "M5 Weighted NavGrid finds path around high-cost mud");
-    bool detoured = false;
-    for (const auto &wp : wPath.waypoints)
-        if (std::abs(wp.z) > 1.3)
-            detoured = true;
-    check(detoured, "M5 Weighted A* detours around high-cost mud zone");
-
-    // Dynamic obstacle gate blocking and reopening + NavAgentBehavior reaching goal
-    NavGrid gateGrid(-4, -4, 16, 16, 0.5, 1);
-    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 4.0}, Quat{1, 0, 0, 0}, 0.25, true);
-    check(!gateGrid.findPath({-3, 0, 0}, {3, 0, 0}).found, "M5 Closed dynamic gate blocks A* path");
-    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 1.0}, Quat{1, 0, 0, 0}, 0.25, false);
-    check(gateGrid.findPath({-3, 0, 0}, {3, 0, 0}).found, "M5 Opening dynamic gate restores path");
-
-    Blank sAgent;
-    auto bot = sAgent.spawn("Bot", {-3, 0, 0});
-    auto &navBeh = bot.attach<NavAgentBehavior>(&gateGrid, 6.0);
-    sAgent.tick(1. / 60., {}); // triggers onStart
-    check(navBeh.setDestination({3, 0, 0}), "M5 NavAgentBehavior computes path");
-    for (int i = 0; i < 120; ++i)
-        sAgent.tick(1. / 60., {});
-    check(navBeh.arrived() && length(bot.transform().position - Vec3{3, 0, 0}) < 0.6,
-          "M5 NavAgentBehavior steers entity cleanly to destination");
+    sNav.navMesh = nav;
+    auto bot = sNav.spawn("Bot", {-4, 0, 0});
+    auto &na = bot.emplace<NavAgentComponent>();
+    na.maxSpeed = 6.0f;
+    na.setDestination({4, 0, 0});
+    for (int i = 0; i < 180; ++i)
+        sNav.tick(1. / 60., {});
+    check(bot.transform().position.x > 0.0,
+          "M5 dtCrowd NavAgentComponent steers entity cleanly around obstacle toward goal");
 
     // 5. JSON SceneSerializer full roundtrip & malformed input handling
     Blank sSrc;

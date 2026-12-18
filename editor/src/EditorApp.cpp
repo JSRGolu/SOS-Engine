@@ -2,7 +2,7 @@
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
 #include "assets/FontAsset.hpp"
-#include "audio/AudioDevice.hpp"
+#include "audio/AudioEngine.hpp"
 #include "core/Log.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
@@ -129,7 +129,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
     if (!renderer.valid())
         throw std::runtime_error("FilamentRenderer initialization failed for SOS Studio");
 
-    AudioDevice audioDevice(!options.smokeTest);
+    AudioEngine audioEngine(!options.smokeTest);
     bool pieMouseCaptured = false;
 
     auto setPieCapture = [&](bool cap) {
@@ -198,7 +198,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
             activateWorkspace();
     }
 
-    scene.audio.attach(&audioDevice.mixer());
+    scene.audio.attach(&audioEngine);
     if (!options.openScenePath.empty()) {
         auto res = SceneSerializer::loadFile(options.openScenePath, scene, true,
                                              workspace.serializeOptions(&assetCache));
@@ -627,8 +627,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
             scene.audio.sync(scene, dt);
         }
 
-        state.audioTelemetry = audioDevice.mixer().telemetry();
-        state.audioDeviceOpen = audioDevice.isOutputOpen();
+        state.audioTelemetry = audioEngine.telemetry();
+        state.audioDeviceOpen = audioEngine.isDeviceOpen();
 
         // --- Pass 1: Native SOS UI v2 Layout ---
         state.toasts.update(float(dt));
@@ -768,17 +768,16 @@ int runEditorApp(const EditorLaunchOptions &options) {
             }
         }
         if (!actions.requestPreviewAudioPath.empty()) {
-            auto res = assetCache.sound(workspace.resolvePath(actions.requestPreviewAudioPath));
-            if (res && res.value) {
-                if (state.previewAudioHandle != 0)
-                    audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.01f);
-                state.previewAudioHandle =
-                    scene.audio.playOneShot(res.value, 0.85f, 1.f, AudioBus::Ui);
-                state.toasts.push("Playing: " + actions.requestPreviewAudioPath, 2.f);
-            }
+            std::string fullPath =
+                AssetPaths::pathToUtf8(workspace.resolvePath(actions.requestPreviewAudioPath));
+            if (state.previewAudioHandle != 0)
+                audioEngine.stopHandle(state.previewAudioHandle, 0.01f);
+            state.previewAudioHandle =
+                scene.audio.playOneShot(fullPath, 0.85f, 1.f, AudioBus::Ui);
+            state.toasts.push("Playing: " + actions.requestPreviewAudioPath, 2.f);
         }
         if (actions.requestStopAudioPreview && state.previewAudioHandle != 0) {
-            audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.015f);
+            audioEngine.stopHandle(state.previewAudioHandle, 0.015f);
             state.previewAudioHandle = 0;
         }
         if (actions.requestImportAsset && workspace.isOpen()) {
@@ -900,7 +899,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 state.toasts.push("Play Mode Started", 2.f, {0.22, 0.86, 0.62});
             } else {
                 setPieCapture(false);
-                pie.stopPlay(scene, state, &audioDevice.mixer());
+                pie.stopPlay(scene, state);
                 state.toasts.push("Play Mode Stopped", 2.f, {0.96, 0.68, 0.30});
             }
         }
@@ -915,10 +914,14 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (actions.requestResetCamera)
             editorCam.reset();
         if (actions.requestBakeNavGrid) {
-            state.bakedNavGrid =
-                NavGrid::bakeFromScene(scene, {-40.0, 0.0, -40.0}, {40.0, 0.0, 40.0}, 1.0, 0.45);
+            state.bakedNavGrid = NavMesh::bakeFromScene(scene);
+            scene.navMesh = state.bakedNavGrid;
             state.showNavGridOverlay = true;
-            state.toasts.push("NavGrid baked (80m x 80m)", 2.f, {0.22, 0.86, 0.62});
+            state.toasts.push(state.bakedNavGrid ? "3D NavMesh baked (Recast/Detour)"
+                                                 : "NavMesh bake failed (no walkable geo)",
+                              2.5f,
+                              state.bakedNavGrid ? Vec3{0.22, 0.86, 0.62}
+                                                 : Vec3{0.92, 0.28, 0.24});
         }
         if (!actions.requestOpenUiDocPath.empty()) {
             auto full = workspace.resolvePath(actions.requestOpenUiDocPath);
@@ -966,8 +969,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
             DebugOverlayFlags dbgFlags{state.showColliders,     state.showLightsOverlay,
                                        state.showAudioOverlay,  state.showProbesOverlay,
                                        state.showNavGridOverlay, state.showCameraFrustum};
-            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags,
-                                  state.bakedNavGrid ? &(*state.bakedNavGrid) : nullptr);
+            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags, state.bakedNavGrid.get());
             if (state.showColliders && scene.physics)
                 scene.physics->drawDebug(debugDraw, activeCam.position);
             if (terrainBrush.enabled && lastTerrainHit.hit) {

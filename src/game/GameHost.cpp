@@ -1,6 +1,5 @@
 #include "assets/AssetPaths.hpp"
-#include "audio/AudioDevice.hpp"
-#include "audio/SoundSynth.hpp"
+#include "audio/AudioEngine.hpp"
 #include "game/GameHost.hpp"
 #include "game/SettingsCodec.hpp"
 #include "game/SettingsMenu.hpp"
@@ -34,18 +33,15 @@ std::string pixels(PixelSize s) { return std::to_string(s.x) + "x" + std::to_str
 void drawStats(HudCanvas &canvas, const FrameSize &f, double frameMs, const std::string &backend,
                Antialiasing activeAa, bool vsync, const AudioTelemetry &audioStats,
                bool audioOpen) {
-    float peakDb = audioStats.peakLinear > 1e-4f
-                       ? 20.f * std::log10(audioStats.peakLinear)
-                       : -80.f;
     std::string lines[] = {
         "Filament (" + backend + ")  Scene " +
             std::to_string(int(std::lround(f.renderScale * 100))) + "%  " + pixels(f.scene) +
             "   Drawable " + pixels(f.drawable) + "   Window " + pixels(f.window) + "  x" +
             fixed(f.contentScale, 1),
         "Frame " + fixed(frameMs, 1) + " ms   AA " + name(activeAa) + (vsync ? "  VSync" : ""),
-        "Audio " + std::string(audioOpen ? "48kHz" : "OFF") + "  Voices " +
-            std::to_string(audioStats.activeVoices) + "/" + std::to_string(AudioMixer::maxVoices) +
-            "  Peak " + fixed(peakDb, 1) + " dB   F1 Settings  Shift+F3 Scale  F4 AA",
+        "Audio " + std::string(audioOpen ? "miniaudio" : "HEADLESS") + "  Voices " +
+            std::to_string(audioStats.activeVoices) + "  Peak " +
+            fixed(audioStats.peakDb, 1) + " dB   F1 Settings  Shift+F3 Scale  F4 AA",
     };
     float y = float(f.window.y) - 86.f;
     canvas.roundedRect(16, y - 8.f, 700, 62, {.05f, .065f, .075f}, 0.84f, 6.f, 1.f,
@@ -87,33 +83,20 @@ int GameHost::run(SceneManager &games, bool smoke) {
     if (!renderer.valid())
         throw std::runtime_error("Failed to initialize FilamentRenderer");
 
-    AudioDevice audioDevice(!smoke);
+    AudioEngine audioEngine(!smoke);
     UiContext ui;
     SettingsMenu settingsMenu;
     settingsMenu.pauseSimulation = settings.pauseOnSettingsMenu;
     bool audioUserCustomized = false;
 
-    auto uiClickClip = SoundSynth::tone(620.f, 0.045f, WaveShape::Triangle, {0.003f, 0.02f, 0.2f, 0.02f}, 0.22f);
-    auto uiToggleClip = SoundSynth::tone(780.f, 0.055f, WaveShape::Sine, {0.003f, 0.02f, 0.2f, 0.03f}, 0.20f);
-    auto testChimeClip = SoundSynth::chime(std::array<float, 3>{523.25f, 659.25f, 783.99f}, 0.65f, 0.40f);
-
-    ui.onSound = [&](UiSoundEvent ev) {
-        if (smoke)
-            return;
-        if (ev == UiSoundEvent::Click)
-            games.scene().audio.playOneShot(uiClickClip, 0.55f, 1.f, AudioBus::Ui);
-        else if (ev == UiSoundEvent::Toggle)
-            games.scene().audio.playOneShot(uiToggleClip, 0.55f, 1.f, AudioBus::Ui);
-    };
-
     PostSettings sceneDefaultPost;
     auto load = [&](std::size_t index) {
         input.releaseMouse();
-        audioDevice.mixer().stopAll(0.015f, true);
+        audioEngine.stopAll(0.015f, true);
         games.load(index);
         auto &s = games.scene();
         sceneDefaultPost = s.lighting.post;
-        s.audio.attach(&audioDevice.mixer());
+        s.audio.attach(&audioEngine);
         if (audioUserCustomized) {
             applyAudioSettings(s.audio, audioState);
         } else {
@@ -257,8 +240,8 @@ int GameHost::run(SceneManager &games, bool smoke) {
             canvas.text(24, float(winSz.y) - 16, selector, 1.f, {.94f, .95f, .86f}, 0.92f);
         if (overlay)
             drawStats(canvas, frameSize, lastFrameMs, renderer.backendName(), chosenAa,
-                      !smoke && settings.vsync, audioDevice.mixer().telemetry(),
-                      audioDevice.isOutputOpen());
+                      !smoke && settings.vsync, audioEngine.telemetry(),
+                      audioEngine.isDeviceOpen());
 
         bool quitRequested = false;
         bool restartRequested = false;
@@ -274,8 +257,6 @@ int GameHost::run(SceneManager &games, bool smoke) {
                 audioUserCustomized = true;
                 applyAudioSettings(s.audio, audioState);
             }
-            if (actions.playTestChime)
-                s.audio.playOneShot(testChimeClip, 0.8f, 1.f, AudioBus::Ui);
             if (actions.resetSceneLook)
                 s.lighting.post = sceneDefaultPost;
             if (actions.saveConfig && !settings.settingsPath.empty())

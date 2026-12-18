@@ -1,7 +1,7 @@
 #pragma once
-#include "ai/NavGrid.hpp"
+#include "ai/NavMesh.hpp"
 #include "assets/FontAsset.hpp"
-#include "audio/AudioMixer.hpp"
+#include "audio/AudioTypes.hpp"
 #include "game/UiContext.hpp"
 #include "game/UiDockLayout.hpp"
 #include "game/UiDocument.hpp"
@@ -95,7 +95,7 @@ struct EditorState {
     bool showProbesOverlay = false;
     bool showNavGridOverlay = false;
     bool showCameraFrustum = false;
-    std::optional<NavGrid> bakedNavGrid;
+    std::shared_ptr<NavMesh> bakedNavGrid;
 
     std::shared_ptr<UiDocument> uiDoc;
     std::string uiDocPath;

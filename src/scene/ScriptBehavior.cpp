@@ -106,13 +106,13 @@ void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double
             pt->emitBurst(unsigned(std::max(1, int(std::lround(rule.floatParam)))));
         break;
     case ScriptAction::PlaySound:
-        if (const auto *as = e.tryGet<AudioSourceComponent>(); as && as->clip) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>(); as && !as->clipPath.empty()) {
             auto wt = scene().worldTransform(e, false);
             if (as->spatial) {
-                scene().audio.playAt(as->clip, wt.position, as->volume, as->pitch, as->minDistance,
-                                     as->maxDistance, as->reverbSend);
+                scene().audio.playAt(as->clipPath, wt.position, as->volume, as->pitch,
+                                     as->minDistance, as->maxDistance, as->bus);
             } else {
-                scene().audio.playOneShot(as->clip, as->volume, as->pitch, as->bus);
+                scene().audio.playOneShot(as->clipPath, as->volume, as->pitch, as->bus);
             }
         }
         break;

@@ -1,4 +1,5 @@
 #pragma once
+#include "ai/NavMesh.hpp"
 #include "core/FixedClock.hpp"
 #include "game/GameInput.hpp"
 #include "game/HudCanvas.hpp"
@@ -64,6 +65,7 @@ class Scene {
 
     WorldState terrain;
     std::unique_ptr<JoltWorld> physics;
+    std::shared_ptr<NavMesh> navMesh;
     std::unique_ptr<ProceduralWorld> procedural;
     SceneLighting lighting;
     SceneAudio audio;

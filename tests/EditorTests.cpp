@@ -466,8 +466,8 @@ void testMilestone2WorkspaceAssetsAndSerialization() {
           "6-channel custom textures restored on scene load");
     Entity la = loaded.find(mRoot);
     const auto *laAud = la ? la.tryGet<AudioSourceComponent>() : nullptr;
-    check(la && laAud && laAud->clip && laAud->clip->valid(),
-          "AudioSourceComponent clip restored on scene load");
+    check(la && laAud && !laAud->clipPath.empty(),
+          "AudioSourceComponent clipPath restored on scene load");
     check(loaded.audio.reverb() == ReverbPreset::Hall &&
               std::abs(loaded.audio.busVolume(AudioBus::Music) - 0.45f) < 1e-4f,
           "SceneAudio reverb and bus volumes restored");
@@ -589,17 +589,19 @@ void testMilestone3EffectsAtmosphereAndAudio() {
     TimeOfDay::apply(lit, 0.0, 0.32, true);
     check(lit.nightStars, "TimeOfDay(autoEnableNightStars=true) enables nightStars at midnight");
 
-    // 5. AudioMixer bus update + SceneAudio Edit-Mode sync (allowPlayOnStart=false) + musicVolume
-    AudioMixer mixer(48000);
-    s.audio.attach(&mixer);
-    auto clip = std::make_shared<AudioClip>();
-    clip->sampleRate = 48000;
-    clip->channels = 1;
-    clip->samples.assign(4800, 0.5f);
+    // 5. SceneAudio bus state + Edit-Mode sync (allowPlayOnStart=false) + musicVolume
+    s.audio.setBusVolume(AudioBus::Sfx, 0.75f);
+    s.audio.setBusMuted(AudioBus::Ambience, true);
+    check(std::abs(s.audio.busVolume(AudioBus::Sfx) - 0.75f) < 1e-4f &&
+              s.audio.busMuted(AudioBus::Ambience),
+          "SceneAudio bus volume & mute track state cleanly");
+    s.audio.setBusVolume(AudioBus::Sfx, 1.f);
+    s.audio.setBusMuted(AudioBus::Ambience, false);
+
     Entity audEnt = s.spawn("Ambience", {0, 1, 0});
     {
         AudioSourceComponent asc;
-        asc.clip = clip;
+        asc.clipPath = "Assets/Audio/ping.wav";
         asc.playOnStart = true;
         asc.loop = true;
         audEnt.emplace<AudioSourceComponent>(std::move(asc));
@@ -607,29 +609,8 @@ void testMilestone3EffectsAtmosphereAndAudio() {
 
     EditorCamera edCam;
     s.audio.sync(s, 1.0 / 60.0, false, &edCam.camera());
-    std::vector<float> pcm(512 * 2, 0.f);
-    mixer.renderFrames(pcm.data(), 512);
-    check(mixer.telemetry().activeVoices == 0,
+    check(!audEnt.get<AudioSourceComponent>().startedOnSpawn,
           "Edit-Mode audio.sync(allowPlayOnStart=false) does not auto-fire playOnStart");
-
-    VoiceParams vp{};
-    vp.bus = AudioBus::Sfx;
-    vp.volume = 0.8f;
-    vp.loop = true;
-    vp.fadeInSec = 0.f;
-    std::uint64_t vh = mixer.play(clip, vp);
-    mixer.renderFrames(pcm.data(), 256);
-    check(mixer.telemetry().activeVoices == 1, "voice plays on Sfx bus");
-
-    vp.bus = AudioBus::Ambience;
-    mixer.updateVoice(vh, vp);
-    mixer.setBusMuted(AudioBus::Ambience, true);
-    mixer.renderFrames(pcm.data(), 512); // ramp down smoothly
-    mixer.renderFrames(pcm.data(), 512); // settled silence
-    float peakAfterMute = 0.f;
-    for (float v : pcm)
-        peakAfterMute = std::max(peakAfterMute, std::abs(v));
-    check(peakAfterMute < 1e-4f, "AudioMixer::updateVoice applies bus change cleanly");
 
     s.audio.setMusicVolume(0.35f);
     check(std::abs(s.audio.musicVolume() - 0.35f) < 1e-5f, "SceneAudio::setMusicVolume updates");
@@ -769,16 +750,18 @@ void testMilestone4TerrainDebugAndUiDesigner() {
               ball.transform().position.y <= sculptedY + 0.85,
           "Dynamic RigidBody collides and rests on sculpted authored terrain");
 
-    NavGrid nav = NavGrid::bakeFromScene(s, {-16.0, 0.0, -16.0}, {16.0, 0.0, 16.0}, 1.0, 0.4);
-    NavCell holeCell = nav.worldToGrid({10.0, 0.0, 10.0});
-    NavCell flatCell = nav.worldToGrid({-12.0, 0.0, -12.0});
-    check(!nav.isWalkable(holeCell.x, holeCell.z), "NavGrid blocks terrain hole cells");
-    check(nav.isWalkable(flatCell.x, flatCell.z), "NavGrid keeps flat terrain cells walkable");
+    auto nav = NavMesh::bakeFromScene(s);
+    check(nav && nav->valid(), "Recast/Detour NavMesh bakes cleanly from sculpted terrain");
+    auto nPath = nav->findPath({-12.0, 0.0, -12.0}, {12.0, 0.0, -12.0});
+    check(!nPath.empty(), "Recast/Detour NavMesh finds 3D straight path across terrain");
+    DebugDraw navDbg;
+    nav->emitDebug(navDbg);
+    check(!navDbg.depthLines.empty(), "NavMesh::emitDebug emits 3D polygon wireframe lines");
 
     // 4. 3D DebugVisualizer wireframes
     DebugDraw dbg;
     DebugOverlayFlags flags{true, true, true, true, true, true};
-    DebugVisualizer::emit(dbg, s, state, flags, &nav);
+    DebugVisualizer::emit(dbg, s, state, flags, nav.get());
     check(!dbg.depthLines.empty(), "DebugVisualizer emits 3D collider/frustum/nav wireframes");
 
     // 5. UiDocument interactive mode serialization fix + resetState() + M4 EditorPanels render

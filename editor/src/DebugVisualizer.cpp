@@ -76,7 +76,7 @@ void drawCameraFrustum(DebugDraw &dbg, const Camera &cam, const Projection &proj
 } // namespace
 
 void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState &state,
-                           const DebugOverlayFlags &flags, const NavGrid *navGrid) {
+                           const DebugOverlayFlags &flags, const NavMesh *navMesh) {
     for (const auto &e : scene.entities()) {
         if (!e.active())
             continue;
@@ -145,41 +145,9 @@ void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState
         drawCameraFrustum(dbg, scene.rig.camera, scene.rig.projection, {0.82, 0.56, 0.98}, 0.75f);
     }
 
-    // 6. Baked NavGrid walkable / blocked cells
-    if (flags.showNavGrid && navGrid && navGrid->width() > 0 && navGrid->height() > 0) {
-        const double cs = navGrid->cellSize();
-        const double half = cs * 0.44;
-        // Find optional terrain height sampler for conforming NavGrid overlay
-        const TerrainAsset *ta = nullptr;
-        Vec3 tOrigin{};
-        for (const auto &ep : scene.entities()) {
-            const auto *tc = ep.tryGet<TerrainComponent>();
-            if (ep.active() && tc && tc->asset && tc->asset->valid()) {
-                ta = tc->asset.get();
-                tOrigin = scene.worldTransform(ep, false).position;
-                break;
-            }
-        }
-        const int step = std::max(1, (navGrid->width() * navGrid->height()) / 1600);
-        for (int gz = 0; gz < navGrid->height(); gz += step) {
-            for (int gx = 0; gx < navGrid->width(); gx += step) {
-                Vec3 c = navGrid->gridToWorld({gx, gz}, 0.08);
-                if (ta && ta->inLocalBounds(c.x - tOrigin.x, c.z - tOrigin.z))
-                    c.y = tOrigin.y + ta->sampleHeight(c.x - tOrigin.x, c.z - tOrigin.z) + 0.08;
-                bool walk = navGrid->isWalkable(gx, gz);
-                Vec3 col = walk ? Vec3{0.22, 0.86, 0.52} : Vec3{0.92, 0.26, 0.24};
-                float alpha = walk ? 0.35f : 0.65f;
-                Vec3 p0{c.x - half, c.y, c.z - half};
-                Vec3 p1{c.x + half, c.y, c.z - half};
-                Vec3 p2{c.x + half, c.y, c.z + half};
-                Vec3 p3{c.x - half, c.y, c.z + half};
-                dbg.line(p0, p1, col, alpha, false);
-                dbg.line(p1, p2, col, alpha, false);
-                dbg.line(p2, p3, col, alpha, false);
-                dbg.line(p3, p0, col, alpha, false);
-            }
-        }
-    }
+    // 6. Baked 3D Recast & Detour NavMesh overlay
+    if (flags.showNavGrid && navMesh && navMesh->valid())
+        navMesh->emitDebug(dbg);
 }
 
 } // namespace sos::editor

@@ -120,9 +120,8 @@ target_sources(SosCore PRIVATE
     src/scene/SceneAudio.cpp src/scene/ParticleSystem.cpp src/scene/TimeOfDay.cpp
     src/scene/TerrainAsset.cpp src/scene/ScriptBehavior.cpp src/scene/BehaviorRegistry.cpp
     src/scene/SceneSerializer.cpp
-    src/ai/NavGrid.cpp src/ai/NavAgent.cpp
+    src/ai/NavMesh.cpp
     src/assets/TextureLoader.cpp src/assets/FontLoader.cpp src/assets/ModelAsset.cpp src/assets/ObjLoader.cpp src/assets/GltfLoader.cpp
-    src/audio/AudioLoader.cpp src/audio/SoundSynth.cpp src/audio/AudioMixer.cpp
     src/mesh/PrimitiveFactory.cpp
     src/render/CameraRig.cpp src/render/DebugDraw.cpp
     src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDockLayout.cpp src/game/UiDocument.cpp
@@ -130,13 +129,14 @@ target_sources(SosCore PRIVATE
 target_compile_features(SosCore PUBLIC cxx_std_20)
 target_include_directories(SosCore PUBLIC include)
 target_include_directories(SosCore SYSTEM PRIVATE third_party)
-target_link_libraries(SosCore PUBLIC Threads::Threads EnTT::EnTT glm::glm nlohmann_json::nlohmann_json spdlog::spdlog Jolt)
+target_link_libraries(SosCore PUBLIC Threads::Threads EnTT::EnTT glm::glm nlohmann_json::nlohmann_json spdlog::spdlog Jolt Recast Detour DetourCrowd)
 if(SOS_ENABLE_TRACY)
     target_link_libraries(SosCore PUBLIC Tracy::TracyClient)
 endif()
 sos_apply_build_options(SosCore)
 
 add_library(SosEngineLib STATIC
+    src/audio/AudioEngine.cpp
     src/game/GameHost.cpp
     src/platform/SdlWindow.cpp
     src/platform/SdlInput.cpp
@@ -147,6 +147,7 @@ add_library(SosEngineLib STATIC
     src/render/TerrainRenderer.cpp
     src/render/DebugRenderer.cpp)
 add_dependencies(SosEngineLib SosMaterials)
+target_include_directories(SosEngineLib SYSTEM PRIVATE third_party/miniaudio)
 target_link_libraries(SosEngineLib PUBLIC
     SosCore
     SDL3::SDL3-static
@@ -157,16 +158,13 @@ sos_apply_build_options(SosEngineLib)
 
 if(WIN32)
     target_compile_definitions(SosEngineLib PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_sources(SosEngineLib PRIVATE src/audio/AudioDeviceWin.cpp)
     target_link_libraries(SosEngineLib PUBLIC ole32)
 endif()
 if(APPLE)
     set_target_properties(SosEngineLib PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
-    target_sources(SosEngineLib PRIVATE src/audio/AudioDeviceMac.mm)
     target_link_libraries(SosEngineLib PUBLIC "-framework AppKit" "-framework AudioToolbox")
 else()
     if(NOT WIN32)
-        target_sources(SosEngineLib PRIVATE src/audio/AudioDeviceLinux.cpp)
         target_link_libraries(SosEngineLib PUBLIC ${CMAKE_DL_LIBS})
     endif()
 endif()
@@ -238,7 +236,7 @@ if(SOS_BUILD_TESTS)
     add_test(NAME SosPhysics COMMAND SosPhysicsTests)
 
     add_executable(SosAudioTests tests/AudioTests.cpp)
-    target_link_libraries(SosAudioTests PRIVATE SosCore)
+    target_link_libraries(SosAudioTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosAudioTests)
     add_test(NAME SosAudio COMMAND SosAudioTests)
 
