@@ -15,6 +15,7 @@ option(SOS_BUILD_EDITOR "Build SOS Studio desktop editor" ${PROJECT_IS_TOP_LEVEL
 option(SOS_BUILD_RUNTIME "Build standalone SosRuntime game executable" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_WARNINGS "Enable compiler warnings on SOS targets" ${PROJECT_IS_TOP_LEVEL})
 option(SOS_ENABLE_IPO "Enable Link-Time Optimization (IPO/LTO) for Release builds" OFF)
+option(SOS_ENABLE_TRACY "Enable Tracy profiler instrumentation" OFF)
 option(SOS_ENABLE_ASAN "Enable AddressSanitizer on SOS targets" OFF)
 option(SOS_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer on SOS targets" OFF)
 option(SOS_ENABLE_TSAN "Enable ThreadSanitizer on SOS targets" OFF)
@@ -73,6 +74,10 @@ endfunction()
 
 find_package(Threads REQUIRED)
 find_package(OpenGL REQUIRED)
+include(cmake/Dependencies.cmake)
+include(cmake/FilamentMaterials.cmake)
+sos_compile_material(SOS_UI_SDF_FILAMAT "materials/sos_ui_sdf.mat" "${CMAKE_BINARY_DIR}/materials")
+add_custom_target(SosMaterials DEPENDS "${SOS_UI_SDF_FILAMAT}")
 find_package(SFML 2.6 COMPONENTS window system QUIET)
 if(NOT SFML_FOUND)
     include(FetchContent)
@@ -89,6 +94,7 @@ if(NOT SFML_FOUND)
     FetchContent_MakeAvailable(sfml)
 endif()
 add_library(SosCore STATIC
+    src/core/Log.cpp
     src/core/EventQueue.cpp src/core/SeedRouter.cpp src/core/WorldState.cpp
     src/pcg/BiomeType.cpp src/pcg/Noise.cpp src/pcg/BiomeGenerator.cpp src/pcg/TerrainGenerator.cpp
     src/pcg/CaveGenerator.cpp src/pcg/StructureGenerator.cpp src/pcg/FloraScatter.cpp
@@ -113,7 +119,10 @@ target_sources(SosCore PRIVATE
 target_compile_features(SosCore PUBLIC cxx_std_20)
 target_include_directories(SosCore PUBLIC include)
 target_include_directories(SosCore SYSTEM PRIVATE third_party)
-target_link_libraries(SosCore PUBLIC Threads::Threads)
+target_link_libraries(SosCore PUBLIC Threads::Threads EnTT::EnTT glm::glm nlohmann_json::nlohmann_json spdlog::spdlog)
+if(SOS_ENABLE_TRACY)
+    target_link_libraries(SosCore PUBLIC Tracy::TracyClient)
+endif()
 sos_apply_build_options(SosCore)
 
 add_library(SosEngineLib STATIC src/game/GameHost.cpp src/input/GameWindowInput.cpp src/input/InputHandler.cpp
@@ -221,6 +230,17 @@ if(SOS_BUILD_TESTS)
     add_executable(SosGpuTests EXCLUDE_FROM_ALL tests/GpuLifetimeTests.cpp)
     target_link_libraries(SosGpuTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosGpuTests)
+
+    add_executable(SosBootstrap
+        tests/V2BootstrapSmoke.cpp
+        src/platform/SdlWindow.cpp
+        src/platform/SdlInput.cpp
+        src/render/FilamentHudRenderer.cpp)
+    add_dependencies(SosBootstrap SosMaterials)
+    target_link_libraries(SosBootstrap PRIVATE SosCore SDL3::SDL3-static Filament::Filament Jolt)
+    target_compile_definitions(SosBootstrap PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    sos_apply_build_options(SosBootstrap)
+    sos_deploy_runtime_assets(SosBootstrap "${SOS_UI_SDF_FILAMAT}")
     if(APPLE)
         target_compile_definitions(SosGpuTests PRIVATE GL_SILENCE_DEPRECATION)
         add_executable(SosMouseTests EXCLUDE_FROM_ALL tests/RelativeMouseMacTests.mm)

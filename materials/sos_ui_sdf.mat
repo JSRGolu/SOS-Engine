@@ -1,0 +1,149 @@
+material {
+    name : sos_ui_sdf,
+    shadingModel : unlit,
+    blending : transparent,
+    depthWrite : false,
+    depthCulling : false,
+    culling : none,
+    vertexDomain : device,
+    requires : [
+        uv0,
+        color,
+        custom0,
+        custom1,
+        custom2
+    ],
+    variables : [
+        vParams,
+        vBorder,
+        vExtra
+    ],
+    parameters : [
+        { type : sampler2d, name : uiTex },
+        { type : float,     name : contentScale },
+        { type : float2,    name : viewport }
+    ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        vec2 vp = max(materialParams.viewport, vec2(1.0));
+        material.clipSpaceTransform = mat4(
+            vec4( 2.0 / vp.x,  0.0,        0.0, 0.0),
+            vec4( 0.0,        -2.0 / vp.y, 0.0, 0.0),
+            vec4( 0.0,         0.0,        1.0, 0.0),
+            vec4(-1.0,         1.0,        0.0, 1.0)
+        );
+        material.vParams = getCustom0();
+        material.vBorder = getCustom1();
+        material.vExtra  = getCustom2();
+    }
+}
+
+fragment {
+    float sdRoundBox(vec2 p, vec2 halfSz, float r) {
+        vec2 q = abs(p) - (halfSz - vec2(r));
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        vec4 vFill   = getColor();
+        vec2 vUv     = getUV0();
+        vec4 vParams = variable_vParams;
+        vec4 vBorder = variable_vBorder;
+        vec4 vExtra  = variable_vExtra;
+
+        int mode = int(vExtra.z + 0.5);
+        float aa = 1.0 / max(materialParams.contentScale, 1.0);
+        vec4 outCol = vec4(0.0);
+
+        if (mode == 0) {
+            // Mode 0: built-in 5x8 bitmap font/icon atlas
+            float mask = texture(materialParams_uiTex, vUv).r;
+            if (mask < 0.5) discard;
+            outCol = vFill;
+        } else if (mode == 1) {
+            // Mode 1: smooth antialiased TrueType R8 atlas (light optical sharpening for small UI sizes)
+            float mask = texture(materialParams_uiTex, vUv).r;
+            mask = clamp(pow(mask, 0.90), 0.0, 1.0);
+            if (mask <= 0.002) discard;
+            outCol = vec4(vFill.rgb, vFill.a * mask);
+        } else if (mode == 2) {
+            // Mode 2: textured image / 9-slice / external RenderTarget with optional SDF rounded clip
+            vec4 tex = texture(materialParams_uiTex, vUv);
+            if (vExtra.w > 0.5) {
+                tex.rgb = pow(max(tex.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+            }
+            vec4 col = tex * vFill;
+            if (vParams.z > 0.0) {
+                float d = sdRoundBox(vExtra.xy, vParams.xy, vParams.z);
+                float outerA = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
+                if (outerA <= 0.001) discard;
+                col.a *= outerA;
+            }
+            if (col.a <= 0.001) discard;
+            outCol = col;
+        } else if (mode == 4) {
+            // Mode 4: soft analytical SDF drop shadow
+            float d = sdRoundBox(vExtra.xy, vParams.xy, vParams.z);
+            float blur = max(vParams.w, 1.0);
+            float f = 1.0 - smoothstep(-blur * 0.2, blur, d);
+            float a = vFill.a * f * f;
+            if (a <= 0.001) discard;
+            outCol = vec4(vFill.rgb, a);
+        } else if (mode == 5) {
+            // Mode 5: analytical SDF radial arc
+            float outerR = vParams.x;
+            float innerR = vParams.y;
+            float startA = vParams.z;
+            float sweepA = vParams.w;
+            float dist = length(vExtra.xy);
+            float midR = 0.5 * (outerR + innerR);
+            float halfT = 0.5 * (outerR - innerR);
+            float dRad = abs(dist - midR) - halfT;
+            float radMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, dRad);
+            if (radMask <= 0.001) discard;
+
+            const float TWO_PI = 6.28318530718;
+            float absSweep = abs(sweepA);
+            float angMask = 1.0;
+            if (absSweep < TWO_PI - 0.002) {
+                float theta = atan(vExtra.x, -vExtra.y);
+                float rel = sweepA >= 0.0 ? mod(theta - startA, TWO_PI)
+                                          : mod(startA - theta, TWO_PI);
+                float angAa = aa / max(dist, 1.0);
+                float m0 = smoothstep(-angAa, angAa, rel);
+                float m1 = 1.0 - smoothstep(absSweep - angAa, absSweep + angAa, rel);
+                float wrapDist = TWO_PI - rel;
+                float mWrap = 1.0 - smoothstep(-angAa, angAa, wrapDist);
+                angMask = clamp(max(m0 * m1, mWrap), 0.0, 1.0);
+            }
+            float outA = vFill.a * radMask * angMask;
+            if (outA <= 0.001) discard;
+            outCol = vec4(vFill.rgb, outA);
+        } else {
+            // Mode 3: flat rect, SDF rounded rect, circle, or gradient rect with optional border
+            if (vParams.z <= 0.0 && vParams.w <= 0.0) {
+                outCol = vFill;
+            } else {
+                float d = sdRoundBox(vExtra.xy, vParams.xy, vParams.z);
+                float outerA = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
+                if (outerA <= 0.001) discard;
+                vec4 col = vFill;
+                float bw = vParams.w;
+                if (bw > 0.0 && vBorder.a > 0.0) {
+                    float innerMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d + bw);
+                    float borderWeight = clamp(1.0 - innerMask, 0.0, 1.0);
+                    col.rgb = mix(vFill.rgb, vBorder.rgb, borderWeight * vBorder.a);
+                    col.a = mix(vFill.a, max(vFill.a, vBorder.a), borderWeight);
+                }
+                outCol = vec4(col.rgb, col.a * outerA);
+            }
+        }
+
+        // Emissive in unlit shading model outputs directly without tone/lighting attenuation.
+        material.baseColor = vec4(outCol.rgb * outCol.a, outCol.a);
+    }
+}
