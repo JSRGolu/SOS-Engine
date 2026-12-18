@@ -78,8 +78,8 @@ set(_fil_core_libs
     smol-v ibl ibl-lite camutils shaders abseil zstd
 )
 set(_fil_gltf_libs
-    gltfio gltfio_core dracodec uberzlib stb ktxreader image
-    uberz mikktspace meshoptimizer basis_transcoder
+    gltfio gltfio_core dracodec uberzlib uberarchive stb ktxreader image
+    mikktspace meshoptimizer basis_transcoder
 )
 set(_fil_ibl_libs filament-iblprefilter)
 

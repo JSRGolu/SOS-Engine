@@ -12,6 +12,8 @@ enum class ProceduralTexture { None, Stone, DirtRoad, Grass, CliffRock, Brick, M
 enum class AlphaMode { Opaque, Mask, Blend };
 /// Blending equation for AlphaMode::Blend surfaces.
 enum class BlendStyle { Alpha, Additive };
+/// Surface shading model for dual-range AAA PBR + Stylized Toon rendering.
+enum class ShadingModel { StandardPbr, StylizedToon, Unlit };
 
 /// CPU-side RGBA8 texture payload. Works identically for procedural textures or decoded image files.
 /// Color contract: albedo & emissive maps use srgb = true; normal, height, roughness & AO use false.
@@ -61,6 +63,21 @@ struct MaterialAsset {
     BlendStyle blendStyle = BlendStyle::Alpha;
     float opacity = 1.f;             // Multiplies albedoMap.a for AlphaMode::Blend
     float alphaCutoff = 0.5f;        // Discard threshold for AlphaMode::Mask (color + shadows)
+
+    // Dual-range Filament PBR + Stylized Toon controls (v2 Phase 2):
+    ShadingModel shadingModel = ShadingModel::StandardPbr;
+    float clearCoat = 0.f;
+    float clearCoatRoughness = 0.1f;
+    float reflectance = 0.5f;
+    float subsurface = 0.f;
+    Vec3 subsurfaceColor{1.f, 0.4f, 0.25f};
+    int toonSteps = 3;
+    float toonSmoothness = 0.08f;
+    Vec3 shadowTint{0.35f, 0.30f, 0.45f};
+    Vec3 rimColor{1.f, 1.f, 1.f};
+    float rimStrength = 0.f;
+    float rimPower = 3.0f;
+
     std::string sourcePath;          // Optional .sosmat.json path for reusable Material Assets
 
     static std::shared_ptr<MaterialAsset> stone(Vec3 tint = {.78, .75, .70}) {
@@ -146,6 +163,42 @@ struct MaterialAsset {
         m->blendStyle = BlendStyle::Additive;
         m->opacity = opacity;
         m->doubleSided = true;
+        return m;
+    }
+    static std::shared_ptr<MaterialAsset> stylizedPlastic(Vec3 tint = {.96f, .32f, .44f},
+                                                          float roughness = .32f,
+                                                          float clearCoat = .45f) {
+        auto m = std::make_shared<MaterialAsset>();
+        m->baseColor = tint;
+        m->roughness = roughness;
+        m->clearCoat = clearCoat;
+        m->clearCoatRoughness = .08f;
+        m->reflectance = .55f;
+        return m;
+    }
+    static std::shared_ptr<MaterialAsset> toon(Vec3 tint = {.28f, .76f, .96f},
+                                               Vec3 shadowTint = {.22f, .24f, .46f},
+                                               int steps = 3) {
+        auto m = std::make_shared<MaterialAsset>();
+        m->shadingModel = ShadingModel::StylizedToon;
+        m->baseColor = tint;
+        m->shadowTint = shadowTint;
+        m->toonSteps = steps;
+        m->toonSmoothness = .08f;
+        m->rimColor = {1.f, .96f, .88f};
+        m->rimStrength = .45f;
+        m->rimPower = 3.0f;
+        m->clearCoat = .25f;
+        return m;
+    }
+    static std::shared_ptr<MaterialAsset> carPaint(Vec3 tint = {.88f, .12f, .14f},
+                                                   float roughness = .22f) {
+        auto m = std::make_shared<MaterialAsset>();
+        m->baseColor = tint;
+        m->roughness = roughness;
+        m->metallic = .65f;
+        m->clearCoat = 1.0f;
+        m->clearCoatRoughness = .04f;
         return m;
     }
 };

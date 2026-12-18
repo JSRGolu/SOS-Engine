@@ -1,0 +1,85 @@
+#pragma once
+#include "render/Camera.hpp"
+#include "render/DebugDraw.hpp"
+#include "render/FrameSize.hpp"
+#include "render/MaterialAsset.hpp"
+#include "render/Projection.hpp"
+#include "scene/Scene.hpp"
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace filament {
+class Engine;
+class Renderer;
+class SwapChain;
+class Texture;
+class View;
+} // namespace filament
+
+namespace sos {
+
+class FilamentHudRenderer;
+
+enum class ViewportShadingMode : std::uint8_t {
+    Wireframe = 0,
+    Solid,
+    MaterialPreview,
+    Rendered
+};
+
+struct FilamentRendererConfig {
+    void *nativeWindow = nullptr;
+    std::uint32_t width = 1280;
+    std::uint32_t height = 720;
+    bool preferOpenGl = false;
+    bool headlessOffscreen = false;
+    std::string materialsDir = "materials";
+};
+
+/// Google Filament (Vulkan / Metal / OpenGL) 3D renderer replacing legacy OpenGL 3.3 Core.
+class FilamentRenderer {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+
+  public:
+    explicit FilamentRenderer(const FilamentRendererConfig &cfg);
+    ~FilamentRenderer();
+    FilamentRenderer(const FilamentRenderer &) = delete;
+    FilamentRenderer &operator=(const FilamentRenderer &) = delete;
+
+    bool valid() const;
+    std::string backendName() const;
+
+    filament::Engine *engine() const;
+    filament::Renderer *renderer() const;
+    filament::SwapChain *swapChain() const;
+    filament::View *overlayView() const;
+    FilamentHudRenderer *hud() const;
+
+    /// Renders a Scene directly to the swap chain (optionally with an overlay HUD pass).
+    bool renderScene(const Scene &scene, const Camera &cam, const Projection &proj,
+                     const FrameSize &frame, float dt,
+                     ViewportShadingMode shading = ViewportShadingMode::Rendered,
+                     const DebugDraw *dbg = nullptr,
+                     const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb = {});
+
+    /// Renders a Scene into an off-screen RenderTarget texture (for docked Studio viewport).
+    filament::Texture *renderSceneToTexture(const Scene &scene, const Camera &cam,
+                                            const Projection &proj, std::uint32_t width,
+                                            std::uint32_t height, float dt,
+                                            ViewportShadingMode shading = ViewportShadingMode::Rendered,
+                                            const DebugDraw *dbg = nullptr);
+
+    /// Triggers GPU picking at (x, y) inside the scene view; returns last resolved UUID.
+    std::uint64_t pickEntity(std::uint32_t x, std::uint32_t y);
+
+    std::vector<std::string> gltfAnimationNames(const std::string &path) const;
+
+    void resizeSwapChain(std::uint32_t width, std::uint32_t height);
+    void shutdown();
+};
+
+} // namespace sos

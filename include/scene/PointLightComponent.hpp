@@ -10,6 +10,7 @@ struct PointLightComponent {
     Vec3 direction{0, -1, 0};
     float innerConeCos = -1.f;
     float outerConeCos = -1.f;
+    bool castsShadow = false;
 
     bool isSpot() const { return outerConeCos > -0.999f; }
     static PointLightComponent spot(Vec3 color, float intensity, float range, Vec3 direction,

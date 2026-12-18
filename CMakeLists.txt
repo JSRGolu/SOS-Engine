@@ -76,8 +76,20 @@ find_package(Threads REQUIRED)
 find_package(OpenGL REQUIRED)
 include(cmake/Dependencies.cmake)
 include(cmake/FilamentMaterials.cmake)
-sos_compile_material(SOS_UI_SDF_FILAMAT "materials/sos_ui_sdf.mat" "${CMAKE_BINARY_DIR}/materials")
-add_custom_target(SosMaterials DEPENDS "${SOS_UI_SDF_FILAMAT}")
+set(SOS_ALL_FILAMAT "")
+foreach(_mat_file
+    materials/sos_ui_sdf.mat
+    materials/sos_standard_pbr.mat
+    materials/sos_standard_pbr_mask.mat
+    materials/sos_standard_pbr_fade.mat
+    materials/sos_stylized_toon.mat
+    materials/sos_terrain_4layer.mat
+    materials/sos_solid_matcap.mat
+    materials/sos_debug_line.mat)
+    sos_compile_material(_mat_out "${_mat_file}" "${CMAKE_BINARY_DIR}/materials")
+    list(APPEND SOS_ALL_FILAMAT "${_mat_out}")
+endforeach()
+add_custom_target(SosMaterials DEPENDS ${SOS_ALL_FILAMAT})
 find_package(SFML 2.6 COMPONENTS window system QUIET)
 if(NOT SFML_FOUND)
     include(FetchContent)
@@ -125,11 +137,23 @@ if(SOS_ENABLE_TRACY)
 endif()
 sos_apply_build_options(SosCore)
 
-add_library(SosEngineLib STATIC src/game/GameHost.cpp src/input/GameWindowInput.cpp src/input/InputHandler.cpp
-    src/render/GpuMesh.cpp src/render/ShadowMap.cpp src/render/SkyProbe.cpp src/render/TextureCache.cpp
-    src/render/RenderTarget.cpp src/render/PresentPass.cpp src/render/FrameStats.cpp
-    src/render/ShaderProgram.cpp src/render/Renderer.cpp src/render/HudOverlay.cpp src/render/SeedEditor.cpp)
-target_link_libraries(SosEngineLib PUBLIC SosCore sfml-window sfml-system OpenGL::GL)
+add_library(SosEngineLib STATIC
+    src/game/GameHost.cpp
+    src/platform/SdlWindow.cpp
+    src/platform/SdlInput.cpp
+    src/render/FilamentRenderer.cpp
+    src/render/FilamentHudRenderer.cpp
+    src/render/IblManager.cpp
+    src/render/GltfManager.cpp
+    src/render/TerrainRenderer.cpp
+    src/render/DebugRenderer.cpp)
+add_dependencies(SosEngineLib SosMaterials)
+target_link_libraries(SosEngineLib PUBLIC
+    SosCore
+    SDL3::SDL3-static
+    Filament::Filament
+    Filament::GltfIO
+    Filament::IblPrefilter)
 sos_apply_build_options(SosEngineLib)
 
 if(WIN32)
@@ -139,12 +163,9 @@ if(WIN32)
 endif()
 if(APPLE)
     set_target_properties(SosEngineLib PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
-    target_sources(SosEngineLib PRIVATE src/input/RelativeMouseMac.mm src/game/WindowSurfaceMac.mm
-        src/audio/AudioDeviceMac.mm)
+    target_sources(SosEngineLib PRIVATE src/audio/AudioDeviceMac.mm)
     target_link_libraries(SosEngineLib PUBLIC "-framework AppKit" "-framework AudioToolbox")
-    target_compile_definitions(SosEngineLib PRIVATE GL_SILENCE_DEPRECATION)
 else()
-    target_sources(SosEngineLib PRIVATE src/input/RelativeMouse.cpp src/game/WindowSurface.cpp)
     if(NOT WIN32)
         target_sources(SosEngineLib PRIVATE src/audio/AudioDeviceLinux.cpp)
         target_link_libraries(SosEngineLib PUBLIC ${CMAKE_DL_LIBS})
@@ -185,12 +206,15 @@ if(SOS_BUILD_EDITOR)
     endif()
     target_link_libraries(SosEditor PRIVATE SosEditorLib SosEngineLib)
     sos_apply_build_options(SosEditor)
+    # Phase 4 reconnects EditorApp.cpp to SDL3 + Filament; exclude from default ALL during Phase 2-3.
+    set_target_properties(SosEditor PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
 
 if(SOS_BUILD_RUNTIME)
     add_executable(SosRuntime runtime/main.cpp)
     target_link_libraries(SosRuntime PRIVATE SosEngineLib)
     sos_apply_build_options(SosRuntime)
+    sos_deploy_runtime_assets(SosRuntime "${SOS_ALL_FILAMAT}")
 endif()
 
 if(SOS_BUILD_TESTS)
@@ -218,6 +242,7 @@ if(SOS_BUILD_TESTS)
     add_executable(SosEngineLinkTests tests/EngineLinkTest.cpp)
     target_link_libraries(SosEngineLinkTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosEngineLinkTests)
+    sos_deploy_runtime_assets(SosEngineLinkTests "${SOS_ALL_FILAMAT}")
     add_test(NAME SosEngineLink COMMAND SosEngineLinkTests)
 
     if(SOS_BUILD_EDITOR)
@@ -230,17 +255,14 @@ if(SOS_BUILD_TESTS)
     add_executable(SosGpuTests EXCLUDE_FROM_ALL tests/GpuLifetimeTests.cpp)
     target_link_libraries(SosGpuTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosGpuTests)
+    sos_deploy_runtime_assets(SosGpuTests "${SOS_ALL_FILAMAT}")
 
     add_executable(SosBootstrap
-        tests/V2BootstrapSmoke.cpp
-        src/platform/SdlWindow.cpp
-        src/platform/SdlInput.cpp
-        src/render/FilamentHudRenderer.cpp)
-    add_dependencies(SosBootstrap SosMaterials)
-    target_link_libraries(SosBootstrap PRIVATE SosCore SDL3::SDL3-static Filament::Filament Jolt)
+        tests/V2BootstrapSmoke.cpp)
+    target_link_libraries(SosBootstrap PRIVATE SosEngineLib Jolt)
     target_compile_definitions(SosBootstrap PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     sos_apply_build_options(SosBootstrap)
-    sos_deploy_runtime_assets(SosBootstrap "${SOS_UI_SDF_FILAMAT}")
+    sos_deploy_runtime_assets(SosBootstrap "${SOS_ALL_FILAMAT}")
     if(APPLE)
         target_compile_definitions(SosGpuTests PRIVATE GL_SILENCE_DEPRECATION)
         add_executable(SosMouseTests EXCLUDE_FROM_ALL tests/RelativeMouseMacTests.mm)

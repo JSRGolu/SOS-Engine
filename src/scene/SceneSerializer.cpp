@@ -344,7 +344,19 @@ void writeMaterialFields(std::ostringstream &out, const MaterialAsset &mat,
     out << indent << "\"alphaMode\": " << int(mat.alphaMode) << ",\n";
     out << indent << "\"blendStyle\": " << int(mat.blendStyle) << ",\n";
     out << indent << "\"opacity\": " << mat.opacity << ",\n";
-    out << indent << "\"alphaCutoff\": " << mat.alphaCutoff;
+    out << indent << "\"alphaCutoff\": " << mat.alphaCutoff << ",\n";
+    out << indent << "\"shadingModel\": " << int(mat.shadingModel) << ",\n";
+    out << indent << "\"clearCoat\": " << mat.clearCoat << ",\n";
+    out << indent << "\"clearCoatRoughness\": " << mat.clearCoatRoughness << ",\n";
+    out << indent << "\"reflectance\": " << mat.reflectance << ",\n";
+    out << indent << "\"subsurface\": " << mat.subsurface << ",\n";
+    out << indent << "\"subsurfaceColor\": "; writeVec3(out, mat.subsurfaceColor); out << ",\n";
+    out << indent << "\"toonSteps\": " << mat.toonSteps << ",\n";
+    out << indent << "\"toonSmoothness\": " << mat.toonSmoothness << ",\n";
+    out << indent << "\"shadowTint\": "; writeVec3(out, mat.shadowTint); out << ",\n";
+    out << indent << "\"rimColor\": "; writeVec3(out, mat.rimColor); out << ",\n";
+    out << indent << "\"rimStrength\": " << mat.rimStrength << ",\n";
+    out << indent << "\"rimPower\": " << mat.rimPower;
     if (!mat.sourcePath.empty()) {
         out << ",\n" << indent << "\"sourcePath\": ";
         writeEscaped(out, toRelativeAssetPath(mat.sourcePath, assetRoot));
@@ -387,6 +399,18 @@ std::shared_ptr<MaterialAsset> parseMaterialObject(const JsonVal &matj,
     mat->blendStyle = BlendStyle(std::clamp(matj.i32("blendStyle", 0), 0, 1));
     mat->opacity = matj.flt("opacity", 1.f);
     mat->alphaCutoff = matj.flt("alphaCutoff", 0.5f);
+    mat->shadingModel = ShadingModel(std::clamp(matj.i32("shadingModel", 0), 0, 2));
+    mat->clearCoat = matj.flt("clearCoat", 0.f);
+    mat->clearCoatRoughness = matj.flt("clearCoatRoughness", 0.1f);
+    mat->reflectance = matj.flt("reflectance", 0.5f);
+    mat->subsurface = matj.flt("subsurface", 0.f);
+    mat->subsurfaceColor = matj.vec3("subsurfaceColor", mat->subsurfaceColor);
+    mat->toonSteps = matj.i32("toonSteps", 3);
+    mat->toonSmoothness = matj.flt("toonSmoothness", 0.08f);
+    mat->shadowTint = matj.vec3("shadowTint", mat->shadowTint);
+    mat->rimColor = matj.vec3("rimColor", mat->rimColor);
+    mat->rimStrength = matj.flt("rimStrength", 0.f);
+    mat->rimPower = matj.flt("rimPower", 3.0f);
     mat->sourcePath = matj.str("sourcePath");
 
     auto loadSlot = [&](const char *key, bool srgb, const TextureImagePtr &prevTex) -> TextureImagePtr {
@@ -479,7 +503,18 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "        \"range\": " << pl.range << ",\n";
         out << "        \"direction\": "; writeVec3(out, pl.direction); out << ",\n";
         out << "        \"innerConeCos\": " << pl.innerConeCos << ",\n";
-        out << "        \"outerConeCos\": " << pl.outerConeCos << "\n";
+        out << "        \"outerConeCos\": " << pl.outerConeCos << ",\n";
+        out << "        \"castsShadow\": " << (pl.castsShadow ? "true" : "false") << "\n";
+        out << "      }";
+    }
+
+    if (const auto *gmp = e.tryGet<GltfModelComponent>()) {
+        out << ",\n      \"gltfModel\": {\n";
+        out << "        \"path\": "; writeEscaped(out, toRelativeAssetPath(gmp->path, assetRoot)); out << ",\n";
+        out << "        \"activeClip\": " << gmp->activeClip << ",\n";
+        out << "        \"playing\": " << (gmp->playing ? "true" : "false") << ",\n";
+        out << "        \"loop\": " << (gmp->loop ? "true" : "false") << ",\n";
+        out << "        \"speed\": " << gmp->speed << "\n";
         out << "      }";
     }
 
@@ -753,9 +788,22 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         pl.direction = plj->vec3("direction", {0, -1, 0});
         pl.innerConeCos = plj->flt("innerConeCos", -2.f);
         pl.outerConeCos = plj->flt("outerConeCos", -2.f);
+        pl.castsShadow = plj->flag("castsShadow", false);
         e.emplace<PointLightComponent>(pl);
     } else {
         e.remove<PointLightComponent>();
+    }
+
+    if (const auto *gmj = item.get("gltfModel"); gmj && gmj->isObj()) {
+        GltfModelComponent gm;
+        gm.path = AssetPaths::pathToUtf8(resolveAssetFilePath(gmj->str("path"), opt));
+        gm.activeClip = gmj->i32("activeClip", 0);
+        gm.playing = gmj->flag("playing", true);
+        gm.loop = gmj->flag("loop", true);
+        gm.speed = gmj->flt("speed", 1.0f);
+        e.emplace<GltfModelComponent>(std::move(gm));
+    } else {
+        e.remove<GltfModelComponent>();
     }
 
     if (const auto *rpj = item.get("reflectionProbe"); rpj && rpj->isObj()) {
@@ -971,7 +1019,12 @@ std::string serialize(const Scene &scene, std::string_view assetRoot) {
     out << "    \"shadowResolution\": " << l.shadowResolution << ",\n";
     out << "    \"shadowCascades\": " << l.shadowCascades << ",\n";
     out << "    \"shadowNearRange\": " << l.shadowNearRange << ",\n";
+    out << "    \"shadowFar\": " << l.shadowFar << ",\n";
+    out << "    \"contactShadows\": " << (l.contactShadows ? "true" : "false") << ",\n";
     out << "    \"planarReflectionInterval\": " << l.planarReflectionInterval << ",\n";
+    out << "    \"hdriPath\": "; writeEscaped(out, l.hdriPath); out << ",\n";
+    out << "    \"iblIntensity\": " << l.iblIntensity << ",\n";
+    out << "    \"iblRotationDeg\": " << l.iblRotationDeg << ",\n";
     out << "    \"environmentReflections\": " << l.environmentReflections << ",\n";
     out << "    \"fogDistanceScale\": " << l.fogDistanceScale << ",\n";
     out << "    \"heightFogDensity\": " << l.heightFogDensity << ",\n";
@@ -992,8 +1045,19 @@ std::string serialize(const Scene &scene, std::string_view assetRoot) {
     out << "      \"aoRadius\": " << l.post.aoRadius << ",\n";
     out << "      \"aoIntensity\": " << l.post.aoIntensity << ",\n";
     out << "      \"saturation\": " << l.post.saturation << ",\n";
+    out << "      \"contrast\": " << l.post.contrast << ",\n";
+    out << "      \"vibrance\": " << l.post.vibrance << ",\n";
+    out << "      \"temperature\": " << l.post.temperature << ",\n";
+    out << "      \"tint\": " << l.post.tint << ",\n";
     out << "      \"colorGain\": "; writeVec3(out, l.post.colorGain); out << ",\n";
-    out << "      \"colorLift\": "; writeVec3(out, l.post.colorLift); out << "\n";
+    out << "      \"colorLift\": "; writeVec3(out, l.post.colorLift); out << ",\n";
+    out << "      \"dofEnabled\": " << (l.post.dofEnabled ? "true" : "false") << ",\n";
+    out << "      \"dofFocusDistance\": " << l.post.dofFocusDistance << ",\n";
+    out << "      \"dofBlurScale\": " << l.post.dofBlurScale << ",\n";
+    out << "      \"vignetteEnabled\": " << (l.post.vignetteEnabled ? "true" : "false") << ",\n";
+    out << "      \"vignetteStrength\": " << l.post.vignetteStrength << ",\n";
+    out << "      \"ssrEnabled\": " << (l.post.ssrEnabled ? "true" : "false") << ",\n";
+    out << "      \"taaEnabled\": " << (l.post.taaEnabled ? "true" : "false") << "\n";
     out << "    }\n";
     out << "  },\n";
 
@@ -1091,8 +1155,13 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
             l.shadowResolution = lj->u32("shadowResolution", l.shadowResolution);
             l.shadowCascades = lj->i32("shadowCascades", l.shadowCascades);
             l.shadowNearRange = lj->flt("shadowNearRange", l.shadowNearRange);
+            l.shadowFar = lj->flt("shadowFar", l.shadowFar);
+            l.contactShadows = lj->flag("contactShadows", l.contactShadows);
             l.planarReflectionInterval =
                 std::max(1u, lj->u32("planarReflectionInterval", l.planarReflectionInterval));
+            l.hdriPath = lj->str("hdriPath");
+            l.iblIntensity = lj->flt("iblIntensity", l.iblIntensity);
+            l.iblRotationDeg = lj->flt("iblRotationDeg", l.iblRotationDeg);
             l.environmentReflections = lj->flt("environmentReflections", l.environmentReflections);
             l.fogDistanceScale = lj->flt("fogDistanceScale", l.fogDistanceScale);
             l.heightFogDensity = lj->flt("heightFogDensity", l.heightFogDensity);
@@ -1105,7 +1174,7 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
             l.nightStars = lj->flag("nightStars", l.nightStars);
             if (const auto *pj = lj->get("post"); pj && pj->isObj()) {
                 l.post.exposure = pj->flt("exposure", l.post.exposure);
-                l.post.toneMap = ToneMap(std::clamp(pj->i32("toneMap", int(l.post.toneMap)), 0, 2));
+                l.post.toneMap = ToneMap(std::clamp(pj->i32("toneMap", int(l.post.toneMap)), 0, 3));
                 l.post.bloom = pj->flag("bloom", l.post.bloom);
                 l.post.bloomThreshold = pj->flt("bloomThreshold", l.post.bloomThreshold);
                 l.post.bloomIntensity = pj->flt("bloomIntensity", l.post.bloomIntensity);
@@ -1113,8 +1182,19 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
                 l.post.aoRadius = pj->flt("aoRadius", l.post.aoRadius);
                 l.post.aoIntensity = pj->flt("aoIntensity", l.post.aoIntensity);
                 l.post.saturation = pj->flt("saturation", l.post.saturation);
+                l.post.contrast = pj->flt("contrast", l.post.contrast);
+                l.post.vibrance = pj->flt("vibrance", l.post.vibrance);
+                l.post.temperature = pj->flt("temperature", l.post.temperature);
+                l.post.tint = pj->flt("tint", l.post.tint);
                 l.post.colorGain = pj->vec3("colorGain", l.post.colorGain);
                 l.post.colorLift = pj->vec3("colorLift", l.post.colorLift);
+                l.post.dofEnabled = pj->flag("dofEnabled", l.post.dofEnabled);
+                l.post.dofFocusDistance = pj->flt("dofFocusDistance", l.post.dofFocusDistance);
+                l.post.dofBlurScale = pj->flt("dofBlurScale", l.post.dofBlurScale);
+                l.post.vignetteEnabled = pj->flag("vignetteEnabled", l.post.vignetteEnabled);
+                l.post.vignetteStrength = pj->flt("vignetteStrength", l.post.vignetteStrength);
+                l.post.ssrEnabled = pj->flag("ssrEnabled", l.post.ssrEnabled);
+                l.post.taaEnabled = pj->flag("taaEnabled", l.post.taaEnabled);
             }
         }
 

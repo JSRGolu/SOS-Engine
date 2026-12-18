@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Math.hpp"
 #include "render/PostSettings.hpp"
+#include <string>
 namespace sos {
 /// Direction points from a surface toward the sun. Shadow range is the half-width in world units.
 struct SceneLighting {
@@ -19,9 +20,15 @@ struct SceneLighting {
     float environmentReflections = 1.f;
     // Milestone E: opt-in two stabilized shadow cascades (for first-person views) and planar water
     // reflection update cadence (1 = every frame).
-    int shadowCascades = 1;
+    int shadowCascades = 4;
     float shadowNearRange = 14.f;
+    float shadowFar = 120.f;
+    bool contactShadows = true;
     unsigned planarReflectionInterval = 1;
+    // IBL / HDRI skybox (v2 Phase 2):
+    std::string hdriPath;
+    float iblIntensity = 1.0f;
+    float iblRotationDeg = 0.0f;
     // Milestone 3: analytic exponential height fog & dynamic atmospheric sky controls.
     float heightFogDensity = 0.f;      // 0 = disabled (preserves legacy distance fog)
     float heightFogBase = 0.f;         // World Y of densest valley mist

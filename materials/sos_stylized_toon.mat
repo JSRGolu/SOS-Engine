@@ -1,0 +1,69 @@
+material {
+    name : sos_stylized_toon,
+    shadingModel : unlit,
+    blending : opaque,
+    requires : [
+        uv0,
+        tangents,
+        position
+    ],
+    parameters : [
+        { type : float4,    name : baseColor },
+        { type : float3,    name : shadowTint },
+        { type : float3,    name : sunDir },
+        { type : float3,    name : sunColor },
+        { type : float,     name : toonSteps },
+        { type : float,     name : toonSmoothness },
+        { type : float3,    name : rimColor },
+        { type : float,     name : rimStrength },
+        { type : float,     name : rimPower },
+        { type : float,     name : clearCoat },
+        { type : float,     name : uvScale },
+        { type : float,     name : hasAlbedoMap },
+        { type : sampler2d, name : albedoMap }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        vec2 uv = getUV0() * materialParams.uvScale;
+        vec4 albedo = materialParams.baseColor;
+        if (materialParams.hasAlbedoMap > 0.5) {
+            albedo *= texture(materialParams_albedoMap, uv);
+        }
+
+        vec3 N = normalize(getWorldTangentFrame()[2]);
+        vec3 L = normalize(materialParams.sunDir);
+        vec3 V = normalize(getWorldViewVector());
+
+        float ndl = dot(N, L) * 0.5 + 0.5;
+        float steps = max(2.0, materialParams.toonSteps);
+        float scaled = ndl * steps;
+        float idx = floor(scaled);
+        float frac = fract(scaled);
+        float sm = clamp(materialParams.toonSmoothness, 0.005, 0.45);
+        float ramp = (idx + smoothstep(0.5 - sm, 0.5 + sm, frac)) / steps;
+
+        vec3 lit = mix(materialParams.shadowTint, materialParams.sunColor, ramp);
+        vec3 col = albedo.rgb * lit;
+
+        // Crisp stylized specular highlight (Fall Guys plastic sheen)
+        if (materialParams.clearCoat > 0.001) {
+            vec3 H = normalize(L + V);
+            float spec = pow(max(dot(N, H), 0.0), 48.0);
+            float specStep = smoothstep(0.35, 0.45, spec);
+            col += materialParams.sunColor * (specStep * materialParams.clearCoat * 0.55);
+        }
+
+        // Fresnel rim light
+        if (materialParams.rimStrength > 0.001) {
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), max(0.5, materialParams.rimPower));
+            float rimStep = smoothstep(0.35, 0.55, fresnel);
+            col += materialParams.rimColor * (rimStep * materialParams.rimStrength);
+        }
+
+        material.baseColor = vec4(col, albedo.a);
+    }
+}

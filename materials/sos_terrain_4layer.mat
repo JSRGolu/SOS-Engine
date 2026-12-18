@@ -1,0 +1,62 @@
+material {
+    name : sos_terrain_4layer,
+    shadingModel : lit,
+    blending : opaque,
+    requires : [
+        uv0,
+        tangents,
+        position
+    ],
+    parameters : [
+        { type : sampler2d, name : splatMap },
+        { type : sampler2d, name : layer0 },
+        { type : sampler2d, name : layer1 },
+        { type : sampler2d, name : layer2 },
+        { type : sampler2d, name : layer3 },
+        { type : float4,    name : layerScales },
+        { type : float4,    name : layerRoughness },
+        { type : float4,    name : layerTint0 },
+        { type : float4,    name : layerTint1 },
+        { type : float4,    name : layerTint2 },
+        { type : float4,    name : layerTint3 }
+    ]
+}
+
+fragment {
+    #define SAMPLE_TRIPLANAR(tex, wp, b, scale) \
+        (texture(tex, (wp).zy * (scale)).rgb * (b).x + \
+         texture(tex, (wp).xz * (scale)).rgb * (b).y + \
+         texture(tex, (wp).xy * (scale)).rgb * (b).z)
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        vec2 splatUv = getUV0();
+        vec4 w = texture(materialParams_splatMap, splatUv);
+        float sum = w.r + w.g + w.b + w.a;
+        if (sum < 0.001) {
+            w = vec4(1.0, 0.0, 0.0, 0.0);
+        } else {
+            w /= sum;
+        }
+
+        vec3 wp = getWorldPosition();
+        vec3 wn = normalize(getWorldTangentFrame()[2]);
+        vec3 b = abs(wn);
+        b = pow(max(b, vec3(0.001)), vec3(4.0));
+        b /= max(b.x + b.y + b.z, 0.001);
+
+        vec3 c0 = SAMPLE_TRIPLANAR(materialParams_layer0, wp, b, materialParams.layerScales.x) * materialParams.layerTint0.rgb;
+        vec3 c1 = SAMPLE_TRIPLANAR(materialParams_layer1, wp, b, materialParams.layerScales.y) * materialParams.layerTint1.rgb;
+        vec3 c2 = SAMPLE_TRIPLANAR(materialParams_layer2, wp, b, materialParams.layerScales.z) * materialParams.layerTint2.rgb;
+        vec3 c3 = SAMPLE_TRIPLANAR(materialParams_layer3, wp, b, materialParams.layerScales.w) * materialParams.layerTint3.rgb;
+
+        vec3 col = c0 * w.r + c1 * w.g + c2 * w.b + c3 * w.a;
+        float rough = dot(w, materialParams.layerRoughness);
+
+        material.baseColor = vec4(col, 1.0);
+        material.metallic = 0.0;
+        material.roughness = clamp(rough, 0.05, 1.0);
+        material.reflectance = 0.35;
+    }
+}

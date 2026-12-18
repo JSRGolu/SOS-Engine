@@ -1,0 +1,83 @@
+material {
+    name : sos_standard_pbr,
+    shadingModel : lit,
+    blending : opaque,
+    doubleSided : false,
+    specularAmbientOcclusion : simple,
+    requires : [
+        uv0,
+        tangents,
+        position
+    ],
+    parameters : [
+        { type : float4,    name : baseColor },
+        { type : float,     name : metallic },
+        { type : float,     name : roughness },
+        { type : float,     name : reflectance },
+        { type : float,     name : clearCoat },
+        { type : float,     name : clearCoatRoughness },
+        { type : float4,    name : emissive },
+        { type : float,     name : normalScale },
+        { type : float,     name : aoStrength },
+        { type : float,     name : uvScale },
+        { type : float,     name : hasAlbedoMap },
+        { type : float,     name : hasNormalMap },
+        { type : float,     name : hasMrMap },
+        { type : float,     name : hasAoMap },
+        { type : float,     name : hasEmissiveMap },
+        { type : float,     name : mrPacked },
+        { type : sampler2d, name : albedoMap },
+        { type : sampler2d, name : normalMap },
+        { type : sampler2d, name : mrMap },
+        { type : sampler2d, name : aoMap },
+        { type : sampler2d, name : emissiveMap }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        vec2 uv = getUV0() * materialParams.uvScale;
+
+        if (materialParams.hasNormalMap > 0.5) {
+            vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;
+            n.xy *= materialParams.normalScale;
+            material.normal = normalize(n);
+        }
+
+        prepareMaterial(material);
+
+        vec4 base = materialParams.baseColor;
+        if (materialParams.hasAlbedoMap > 0.5) {
+            base *= texture(materialParams_albedoMap, uv);
+        }
+        material.baseColor = base;
+
+        float metal = materialParams.metallic;
+        float rough = materialParams.roughness;
+        if (materialParams.hasMrMap > 0.5) {
+            vec4 mr = texture(materialParams_mrMap, uv);
+            if (materialParams.mrPacked > 0.5) {
+                rough *= mr.r;
+                metal *= mr.g;
+            } else {
+                rough *= mr.r;
+            }
+        }
+        material.metallic = clamp(metal, 0.0, 1.0);
+        material.roughness = clamp(rough, 0.04, 1.0);
+        material.reflectance = materialParams.reflectance;
+        material.clearCoat = materialParams.clearCoat;
+        material.clearCoatRoughness = materialParams.clearCoatRoughness;
+
+        if (materialParams.hasAoMap > 0.5) {
+            float ao = texture(materialParams_aoMap, uv).r;
+            material.ambientOcclusion = mix(1.0, ao, materialParams.aoStrength);
+        }
+
+        vec4 em = materialParams.emissive;
+        if (materialParams.hasEmissiveMap > 0.5) {
+            em.rgb *= texture(materialParams_emissiveMap, uv).rgb;
+        }
+        material.emissive = vec4(em.rgb * em.a, 0.0);
+    }
+}

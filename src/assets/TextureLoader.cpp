@@ -3,7 +3,6 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_NO_STDIO
-#define STBI_NO_HDR
 #define STBI_NO_PNM
 #define STBI_NO_PIC
 #define STBI_MAX_DIMENSIONS 16384
@@ -109,6 +108,44 @@ LoadResult<TextureImagePtr> TextureLoader::loadAlbedoMemory(std::span<const std:
 LoadResult<TextureImagePtr> TextureLoader::loadLinearMemory(std::span<const std::uint8_t> bytes,
                                                             bool flipY) {
     return decodeMemory(bytes, false, flipY);
+}
+LoadResult<HdrImagePtr> TextureLoader::loadHdr(const std::filesystem::path &path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec)
+        return LoadResult<HdrImagePtr>::failure("Could not open HDR image: " +
+                                                AssetPaths::pathToUtf8(path));
+    auto fsz = std::filesystem::file_size(path, ec);
+    if (ec || fsz == 0 || fsz > kMaxImageFileBytes)
+        return LoadResult<HdrImagePtr>::failure("Invalid HDR file size: " +
+                                                AssetPaths::pathToUtf8(path));
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return LoadResult<HdrImagePtr>::failure("Could not open HDR image: " +
+                                                AssetPaths::pathToUtf8(path));
+    try {
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(fsz));
+        if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(fsz)))
+            return LoadResult<HdrImagePtr>::failure("Could not read HDR image: " +
+                                                    AssetPaths::pathToUtf8(path));
+        stbi_set_flip_vertically_on_load_thread(0);
+        int w = 0, h = 0, comp = 0;
+        std::unique_ptr<float, decltype(&stbi_image_free)> raw(
+            stbi_loadf_from_memory(bytes.data(), int(bytes.size()), &w, &h, &comp, 3),
+            &stbi_image_free);
+        if (!raw || w <= 0 || h <= 0 ||
+            std::uint64_t(w) * std::uint64_t(h) > kMaxImagePixels) {
+            const char *reason = stbi_failure_reason();
+            return LoadResult<HdrImagePtr>::failure(reason ? reason : "Failed to decode HDR image");
+        }
+        auto img = std::make_shared<HdrImage>();
+        img->width = unsigned(w);
+        img->height = unsigned(h);
+        img->pixels.resize(std::size_t(w) * std::size_t(h) * 3);
+        std::memcpy(img->pixels.data(), raw.get(), img->pixels.size() * sizeof(float));
+        return LoadResult<HdrImagePtr>::success(std::move(img));
+    } catch (const std::bad_alloc &) {
+        return LoadResult<HdrImagePtr>::failure("Out of memory decoding HDR image");
+    }
 }
 TextureImagePtr TextureLoader::swizzleGltfMetallicRoughness(const TextureImagePtr &src) {
     if (!src || !src->valid())
