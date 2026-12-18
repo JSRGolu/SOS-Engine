@@ -73,6 +73,10 @@ class FilamentRenderer {
                                             ViewportShadingMode shading = ViewportShadingMode::Rendered,
                                             const DebugDraw *dbg = nullptr);
 
+    /// Renders only the 2D HUD/UI overlayView onto the SwapChain (used after renderSceneToTexture).
+    bool presentOverlay(const FrameSize &frame,
+                        const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb);
+
     /// Triggers GPU picking at (x, y) inside the scene view; returns last resolved UUID.
     std::uint64_t pickEntity(std::uint32_t x, std::uint32_t y);
 

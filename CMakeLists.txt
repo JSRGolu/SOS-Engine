@@ -205,8 +205,7 @@ if(SOS_BUILD_EDITOR)
     endif()
     target_link_libraries(SosEditor PRIVATE SosEditorLib SosEngineLib)
     sos_apply_build_options(SosEditor)
-    # Phase 4 reconnects EditorApp.cpp to SDL3 + Filament; exclude from default ALL during Phase 2-3.
-    set_target_properties(SosEditor PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    sos_deploy_runtime_assets(SosEditor "${SOS_ALL_FILAMAT}")
 endif()
 
 if(SOS_BUILD_RUNTIME)

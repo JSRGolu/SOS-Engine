@@ -1,9 +1,11 @@
 #pragma once
 #include "ai/NavGrid.hpp"
+#include "assets/FontAsset.hpp"
 #include "audio/AudioMixer.hpp"
 #include "game/UiContext.hpp"
 #include "game/UiDockLayout.hpp"
 #include "game/UiDocument.hpp"
+#include "render/FilamentRenderer.hpp"
 #include "render/GraphicsSettings.hpp"
 #include "scene/Scene.hpp"
 #include <cstdint>
@@ -42,9 +44,15 @@ struct EditorState {
 
     bool showGrid = true;
     bool wireframe = false;
+    ViewportShadingMode shadingMode = ViewportShadingMode::Rendered;
+    std::string backendName = "Vulkan";
     float renderScale = 1.f;
     Antialiasing antialiasing = Antialiasing::Fxaa;
     ThemePreset themePreset = ThemePreset::DarkGlass;
+
+    FontAssetPtr uiFont;
+    FontAssetPtr uiFontSmall;
+    FontAssetPtr uiFontBold;
 
     std::uint64_t selectedId = 0;
     std::string currentScenePath;
@@ -76,7 +84,7 @@ struct EditorState {
     bool audioDeviceOpen = false;
 
     // Milestone 4: Terrain Editor, Debug Overlays & Visual UI Designer state
-    int newTerrainSizeIdx = 1; // 0=65, 1=129, 2=257, 3=513
+    int newTerrainSizeIdx = 1; // 0=64, 1=128, 2=256, 3=512
     float newTerrainCellSize = 1.0f;
     float terrainWaterY = 0.0f;
     float terrainSlopeDeg = 32.f;
@@ -157,9 +165,15 @@ struct EditorState {
     int exportResIdx = 0; // 0 = 1280x720, 1 = 1920x1080, 2 = 1600x900
     bool exportFullscreen = false;
 
+    int activeLookPreset = 0; // 0=Neutral Studio, 1=Fall Guys (Stylized), 2=Realistic (Cinema)
+    bool consoleShowInfo = true;
+    bool consoleShowWarn = true;
+    bool consoleShowError = true;
+
     UiToastQueue toasts;
 
     UiTheme resolvedTheme() const;
+    static void applyLookPreset(SceneLighting &lighting, int presetIdx);
 };
 
 } // namespace sos::editor

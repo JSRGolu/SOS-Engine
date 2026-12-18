@@ -54,6 +54,19 @@ class SdlInput {
     SdlFrameEvents poll(float dt, bool captureMouse, bool uiMouse, bool uiKeyboard,
                         const InputMap *bindings = nullptr);
     void releaseMouse();
+
+    bool keyDown(KeyCode k) const {
+        auto idx = std::size_t(k);
+        return idx < keys_.size() && keys_[idx];
+    }
+    bool keyPressed(KeyCode k) const {
+        auto idx = std::size_t(k);
+        return idx < keys_.size() && keys_[idx] && !prevKeys_[idx];
+    }
+    bool mouseDown(MouseButton b) const {
+        auto idx = std::size_t(b);
+        return idx < mouseBtns_.size() && mouseBtns_[idx];
+    }
 };
 
 } // namespace sos

@@ -951,6 +951,48 @@ void testMilestone5ScriptingRuntimeAndExport() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testPhase4StudioV2PresetsAndRoboto() {
+    EditorScene s;
+    s.buildDefault();
+    check(s.lighting.post.toneMap == ToneMap::AgX,
+          "Phase4 EditorScene defaults to Filament AgX tone mapping");
+
+    EditorState::applyLookPreset(s.lighting, 1); // Fall Guys (Stylized)
+    check(s.lighting.post.saturation > 1.1f && s.lighting.post.vibrance > 1.1f,
+          "Phase4 Fall Guys (Stylized) Look Preset applies vibrant grading");
+
+    EditorState::applyLookPreset(s.lighting, 2); // Realistic (Cinema)
+    check(s.lighting.post.ssrEnabled && s.lighting.post.vignetteEnabled && s.lighting.contactShadows,
+          "Phase4 Realistic (Cinema) Look Preset enables SSR, Vignette, and Contact Shadows");
+
+    EditorState state;
+    state.shadingMode = ViewportShadingMode::MaterialPreview;
+    auto robotoPath = AssetPaths::resourceRoot() / "assets" / "fonts" / "Roboto-Regular.ttf";
+    if (std::filesystem::exists(robotoPath)) {
+        auto f = FontLoader::load(robotoPath, 14.f);
+        check(bool(f) && f.value != nullptr, "Phase4 loads Roboto-Regular.ttf cleanly");
+        state.uiFont = f.value;
+        check(state.resolvedTheme().font == state.uiFont,
+              "Phase4 EditorState::resolvedTheme() injects Roboto uiFont");
+    }
+
+    EditorCamera edCam;
+    UndoStack undo;
+    EditorPanels panels;
+    UiContext ui;
+    UiInput fi{};
+    fi.windowWidth = 1440.f;
+    fi.windowHeight = 900.f;
+    state.dock.showBottom = true;
+    state.bottomTab = 4; // CONSOLE
+    state.log("Phase 4 Console check", EditorState::LogEntry::Level::Info);
+    HudCanvas cCanvas;
+    ui.beginFrame(cCanvas, fi);
+    panels.draw(ui, s, state, undo, edCam, nullptr, nullptr, nullptr, nullptr);
+    ui.endFrame();
+    check(!cCanvas.items.empty(), "Phase4 Console & Shading chrome render cleanly headlessly");
+}
+
 } // namespace
 
 int main() {
@@ -965,6 +1007,7 @@ int main() {
         testMilestone3EffectsAtmosphereAndAudio();
         testMilestone4TerrainDebugAndUiDesigner();
         testMilestone5ScriptingRuntimeAndExport();
+        testPhase4StudioV2PresetsAndRoboto();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {

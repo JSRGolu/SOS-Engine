@@ -11,7 +11,7 @@ void EditorScene::buildBlank() {
     lighting.sunDirection = unit({-.55, .82, .38});
     lighting.sunIntensity = 1.05f;
     lighting.cloudCoverage = 0.22f;
-    lighting.post.toneMap = ToneMap::Neutral;
+    lighting.post.toneMap = ToneMap::AgX;
     lighting.post.exposure = 1.0f;
     lighting.post.bloom = true;
     lighting.post.bloomIntensity = 0.14f;
@@ -62,12 +62,35 @@ void EditorScene::buildDefault() {
 }
 
 UiTheme EditorState::resolvedTheme() const {
+    UiTheme th;
     switch (themePreset) {
-    case ThemePreset::Light: return UiTheme::light();
-    case ThemePreset::Minimal: return UiTheme::minimal();
-    case ThemePreset::HighContrast: return UiTheme::highContrast();
+    case ThemePreset::Light: th = UiTheme::light(); break;
+    case ThemePreset::Minimal: th = UiTheme::minimal(); break;
+    case ThemePreset::HighContrast: th = UiTheme::highContrast(); break;
     case ThemePreset::DarkGlass:
-    default: return UiTheme::darkGlass();
+    default: th = UiTheme::darkGlass(); break;
+    }
+    if (uiFont)
+        th.font = uiFont;
+    return th;
+}
+
+void EditorState::applyLookPreset(SceneLighting &lighting, int presetIdx) {
+    if (presetIdx == 1) {
+        lighting.post = PostSettings::stylizedArcade();
+        lighting.sunIntensity = 1.25f;
+        lighting.shadowCascades = 2;
+        lighting.contactShadows = false;
+    } else if (presetIdx == 2) {
+        lighting.post = PostSettings::realisticCinema();
+        lighting.sunIntensity = 1.15f;
+        lighting.shadowCascades = 4;
+        lighting.contactShadows = true;
+    } else {
+        lighting.post = PostSettings::neutral();
+        lighting.sunIntensity = 1.05f;
+        lighting.shadowCascades = 4;
+        lighting.contactShadows = true;
     }
 }
 

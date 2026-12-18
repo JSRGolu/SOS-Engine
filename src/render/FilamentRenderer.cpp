@@ -1066,6 +1066,23 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
     return impl_->rtColor;
 }
 
+bool FilamentRenderer::presentOverlay(
+    const FrameSize &frame,
+    const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb) {
+    if (!valid())
+        return false;
+    const std::uint32_t w = std::max(1u, frame.drawable.x);
+    const std::uint32_t h = std::max(1u, frame.drawable.y);
+    impl_->overlayView->setViewport({0, 0, w, h});
+    if (hudCb && impl_->hud)
+        hudCb(*impl_->overlayView, *impl_->hud);
+    if (!impl_->renderer->beginFrame(impl_->swapChain))
+        return true;
+    impl_->renderer->render(impl_->overlayView);
+    impl_->renderer->endFrame();
+    return true;
+}
+
 std::uint64_t FilamentRenderer::pickEntity(std::uint32_t x, std::uint32_t y) {
     if (!valid() || !impl_->view)
         return 0;

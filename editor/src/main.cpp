@@ -8,6 +8,10 @@ int main(int argc, char **argv) {
         std::string_view arg = argv[i];
         if (arg == "--smoke-test") {
             opt.smokeTest = true;
+        } else if (arg == "--gl") {
+            opt.preferOpenGl = true;
+        } else if (arg == "--vulkan") {
+            opt.preferOpenGl = false;
         } else if (arg == "--project" && i + 1 < argc) {
             opt.projectPath = argv[++i];
         } else if (arg == "--open" && i + 1 < argc) {

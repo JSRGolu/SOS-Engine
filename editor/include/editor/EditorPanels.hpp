@@ -120,7 +120,7 @@ class EditorPanels {
     void drawHierarchyNode(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                            std::uint64_t entityId, int depth, EditorPanelActions &act,
                            const ProjectWorkspace *ws, AssetCache *assets);
-    void drawViewportChrome(UiContext &ui, const EditorState &state, UiRect vpRect,
+    void drawViewportChrome(UiContext &ui, EditorState &state, UiRect vpRect,
                             EditorPanelActions &act);
     void drawInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                        const EditorCamera &edCam, UiRect bounds, EditorPanelActions &act,

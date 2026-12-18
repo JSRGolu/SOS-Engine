@@ -7,6 +7,7 @@ struct EditorLaunchOptions {
     std::string projectPath;
     std::string openScenePath;
     bool smokeTest = false;
+    bool preferOpenGl = false;
     unsigned width = 1440;
     unsigned height = 900;
 };

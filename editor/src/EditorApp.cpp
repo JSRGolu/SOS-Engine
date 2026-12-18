@@ -1,7 +1,9 @@
 #include "EditorApp.hpp"
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
+#include "assets/FontAsset.hpp"
 #include "audio/AudioDevice.hpp"
+#include "core/Log.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
 #include "editor/DebugVisualizer.hpp"
@@ -16,26 +18,21 @@
 #include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
-#include "game/WindowSurface.hpp"
-#include "input/RelativeMouse.hpp"
+#include "physics/JoltDebugDraw.hpp"
+#include "platform/SdlInput.hpp"
+#include "platform/SdlWindow.hpp"
 #include "render/DebugDraw.hpp"
-#include "render/FrameStats.hpp"
-#include "render/HudOverlay.hpp"
-#include "render/PresentPass.hpp"
-#include "render/RenderTarget.hpp"
-#include "render/Renderer.hpp"
+#include "render/FilamentHudRenderer.hpp"
+#include "render/FilamentRenderer.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
-#include <SFML/Window/Clipboard.hpp>
-#include <SFML/Window/Event.hpp>
-#include <SFML/Window/Keyboard.hpp>
-#include <SFML/Window/Mouse.hpp>
-#include <SFML/Window/Window.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace sos::editor {
 namespace {
@@ -111,54 +108,52 @@ void buildSceneHelpers(DebugDraw &dbg, const Scene &scene, const EditorState &st
     }
 }
 
-Antialiasing resolveAa(Antialiasing req, int maxSamples) {
-    if (req == Antialiasing::Msaa4)
-        return maxSamples >= 4 ? Antialiasing::Msaa4
-                               : (maxSamples >= 2 ? Antialiasing::Msaa2 : Antialiasing::Off);
-    if (req == Antialiasing::Msaa2)
-        return maxSamples >= 2 ? Antialiasing::Msaa2 : Antialiasing::Off;
-    return req;
-}
-
 } // namespace
 
 int runEditorApp(const EditorLaunchOptions &options) {
-    sf::Window window(sf::VideoMode(options.width, options.height), "SOS Studio",
-                      sf::Style::Default,
-                      sf::ContextSettings(24, 0, 0, 3, 3, sf::ContextSettings::Core));
-    auto ctx = window.getSettings();
-    if (!window.isOpen() || !(ctx.attributeFlags & sf::ContextSettings::Core) ||
-        ctx.majorVersion * 10 + ctx.minorVersion < 33) {
-        throw std::runtime_error("OpenGL 3.3 Core context required for SOS Studio");
-    }
-    window.setKeyRepeatEnabled(true);
-    requestHighDpi(window, true);
-    window.setVerticalSyncEnabled(!options.smokeTest);
+    Log::init("SosEditor");
+    SdlWindow window("SOS Studio", options.width, options.height, false, true);
+    if (!window.isOpen())
+        throw std::runtime_error("SDL3 window initialization failed for SOS Studio");
+    SdlInput input(window);
 
-    GlFunctions gl;
-    Renderer renderer(gl);
-    renderer.linearOutput = true;
-    RenderTarget hdrTarget(gl);
-    PresentPass present(gl);
-    HudOverlay hud(gl);
-    FrameStats stats(gl);
-    renderer.stats = &stats;
-    const int maxSamples = RenderTarget::maxSupportedSamples();
+    auto resRoot = AssetPaths::resourceRoot();
+    PixelSize initWin = window.windowSize();
+    FilamentRendererConfig filCfg;
+    filCfg.nativeWindow = window.nativeWindowHandle();
+    filCfg.width = std::max(1u, initWin.x);
+    filCfg.height = std::max(1u, initWin.y);
+    filCfg.preferOpenGl = options.preferOpenGl;
+    filCfg.materialsDir = AssetPaths::pathToUtf8(resRoot / "materials");
+    FilamentRenderer renderer(filCfg);
+    if (!renderer.valid())
+        throw std::runtime_error("FilamentRenderer initialization failed for SOS Studio");
+
     AudioDevice audioDevice(!options.smokeTest);
-    RelativeMouse relMouse(window);
     bool pieMouseCaptured = false;
 
     auto setPieCapture = [&](bool cap) {
         if (pieMouseCaptured == cap)
             return;
         pieMouseCaptured = cap;
-        window.setMouseCursorVisible(!cap);
-        window.setMouseCursorGrabbed(cap);
-        relMouse.capture(cap);
+        window.setCursorVisible(!cap);
+        window.setRelativeMouseMode(cap);
     };
 
     EditorScene scene;
     EditorState state;
+    state.backendName = renderer.backendName();
+    {
+        auto robotoPath = resRoot / "assets" / "fonts" / "Roboto-Regular.ttf";
+        if (auto f14 = FontLoader::load(robotoPath, 14.f))
+            state.uiFont = f14.value;
+        else
+            SOS_LOG_WARN("Roboto-Regular.ttf not found at " + AssetPaths::pathToUtf8(robotoPath));
+        if (auto f12 = FontLoader::load(robotoPath, 12.f))
+            state.uiFontSmall = f12.value;
+        if (auto f16 = FontLoader::load(robotoPath, 16.f))
+            state.uiFontBold = f16.value;
+    }
     UndoStack undo;
     EditorCamera editorCam;
     ViewportPicker picker;
@@ -361,128 +356,64 @@ int runEditorApp(const EditorLaunchOptions &options) {
         }
     };
 
-    sf::Clock frameClock;
-    sf::Clock clickClock;
-    float lastClickX = -999.f, lastClickY = -999.f;
+    auto prevClock = std::chrono::steady_clock::now();
     float prevMouseX = 0.f, prevMouseY = 0.f;
     bool hasPrevMouse = false;
-    bool prevLmb = false, prevRmb = false, prevMmb = false;
+    bool prevUiWantsKey = false, prevUiWantsMouse = false;
     UiRect prevVpRect{265.f, 66.f, 840.f, 580.f};
     FrameSize prevVpFrame = FrameSize::make({840, 580}, {840, 580}, 1.f);
     unsigned smokeFrame = 0;
 
     while (running && window.isOpen()) {
-        double dt = frameClock.restart().asSeconds();
-        if (options.smokeTest)
-            dt = 1.0 / 60.0;
-        dt = std::clamp(dt, 1e-4, 0.1);
+        auto nowClock = std::chrono::steady_clock::now();
+        double rawDt = std::chrono::duration<double>(nowClock - prevClock).count();
+        prevClock = nowClock;
+        double dt = options.smokeTest ? (1.0 / 60.0) : std::clamp(rawDt, 1e-4, 0.1);
         assetDb.update(float(dt));
 
-        UiInput uiIn{};
-        uiIn.dt = float(dt);
-        bool keyNew = false, keyOpen = false, keySave = false, keySaveAs = false;
-        bool keyUndo = false, keyRedo = false, keyDup = false, keyDel = false;
-        bool keyFocus = false, keyPlayToggle = false, keyPauseToggle = false;
-        bool keyToolQ = false, keyToolW = false, keyToolE = false, keyToolR = false;
-        bool keyToggleSpace = false, keyToggleSnap = false;
-        bool escapeRaw = false;
+        SdlFrameEvents sdlEv =
+            input.poll(float(dt), pieMouseCaptured, prevUiWantsMouse, prevUiWantsKey);
+        if (sdlEv.quitRequested)
+            requestGuarded(EditorState::PendingAction::ExitApp);
+        if (sdlEv.focusLost)
+            setPieCapture(false);
 
-        sf::Event ev{};
-        while (window.pollEvent(ev)) {
-            if (ev.type == sf::Event::Closed) {
-                requestGuarded(EditorState::PendingAction::ExitApp);
-            } else if (ev.type == sf::Event::LostFocus) {
-                setPieCapture(false);
-            } else if (ev.type == sf::Event::MouseWheelScrolled) {
-                if (ev.mouseWheelScroll.wheel == sf::Mouse::VerticalWheel)
-                    uiIn.scrollY += ev.mouseWheelScroll.delta;
-            } else if (ev.type == sf::Event::TextEntered) {
-                std::uint32_t u = ev.text.unicode;
-                if (u >= 0x20u && u <= 0x7Eu)
-                    uiIn.textEntered.push_back(char(u));
-            } else if (ev.type == sf::Event::KeyPressed) {
-                using K = sf::Keyboard;
-                const bool ctrl = ev.key.control || ev.key.system;
-                const bool shift = ev.key.shift;
-                if (ev.key.code == K::Escape) {
-                    escapeRaw = true;
-                    uiIn.keyEscape = true;
-                } else if (ev.key.code == K::Backspace) uiIn.keyBackspace = true;
-                else if (ev.key.code == K::Delete) { uiIn.keyDelete = true; keyDel = true; }
-                else if (ev.key.code == K::Enter) { uiIn.keyEnter = true; uiIn.navAccept = true; }
-                else if (ev.key.code == K::Tab) uiIn.keyTab = true;
-                else if (ev.key.code == K::Home) uiIn.keyHome = true;
-                else if (ev.key.code == K::End) uiIn.keyEnd = true;
-                else if (ev.key.code == K::Up) uiIn.navUp = true;
-                else if (ev.key.code == K::Down) uiIn.navDown = true;
-                else if (ev.key.code == K::Left) uiIn.navLeft = true;
-                else if (ev.key.code == K::Right) uiIn.navRight = true;
-                else if (ctrl && ev.key.code == K::C) uiIn.keyCopy = true;
-                else if (ctrl && ev.key.code == K::V) uiIn.keyPaste = true;
-                else if (ctrl && ev.key.code == K::A) uiIn.keySelectAll = true;
-                else if (ctrl && ev.key.code == K::N) keyNew = true;
-                else if (ctrl && ev.key.code == K::O) keyOpen = true;
-                else if (ctrl && shift && ev.key.code == K::S) keySaveAs = true;
-                else if (ctrl && ev.key.code == K::S) keySave = true;
-                else if (ctrl && shift && ev.key.code == K::Z) keyRedo = true;
-                else if (ctrl && ev.key.code == K::Z) keyUndo = true;
-                else if (ctrl && ev.key.code == K::Y) keyRedo = true;
-                else if (ctrl && ev.key.code == K::D) keyDup = true;
-                else if (ev.key.code == K::F5) keyPlayToggle = true;
-                else if (ev.key.code == K::F6) keyPauseToggle = true;
-                else if (!ctrl) {
-                    if (ev.key.code == K::Q) keyToolQ = true;
-                    else if (ev.key.code == K::W) keyToolW = true;
-                    else if (ev.key.code == K::E) keyToolE = true;
-                    else if (ev.key.code == K::R) keyToolR = true;
-                    else if (ev.key.code == K::X) keyToggleSpace = true;
-                    else if (ev.key.code == K::G) keyToggleSnap = true;
-                    else if (ev.key.code == K::F) keyFocus = true;
-                }
-            }
-        }
-
-        auto winSz = window.getSize();
-        if (!winSz.x || !winSz.y) {
-            sf::sleep(sf::milliseconds(16));
+        PixelSize winSz = window.windowSize();
+        PixelSize hostDrawable = window.drawableSize();
+        if (!winSz.x || !winSz.y || !hostDrawable.x || !hostDrawable.y) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }
-        auto mpos = sf::Mouse::getPosition(window);
-        bool lmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Left);
-        bool rmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Right);
-        bool mmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Middle);
+        if (sdlEv.resized)
+            renderer.resizeSwapChain(hostDrawable.x, hostDrawable.y);
 
-        uiIn.windowWidth = float(winSz.x);
-        uiIn.windowHeight = float(winSz.y);
-        uiIn.mouseX = float(mpos.x);
-        uiIn.mouseY = float(mpos.y);
-        uiIn.mouseDown = lmb;
-        uiIn.mousePressed = lmb && !prevLmb;
-        uiIn.mouseReleased = !lmb && prevLmb;
-        uiIn.mouseRightDown = rmb;
-        uiIn.mouseRightPressed = rmb && !prevRmb;
-        uiIn.mouseRightReleased = !rmb && prevRmb;
-        uiIn.modShift = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift) ||
-                        sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
-        uiIn.modCtrl = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::RControl) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::LSystem) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::RSystem);
-        uiIn.modAlt = sf::Keyboard::isKeyPressed(sf::Keyboard::LAlt) ||
-                      sf::Keyboard::isKeyPressed(sf::Keyboard::RAlt);
-        if (uiIn.keyPaste)
-            uiIn.clipboardText = sf::Clipboard::getString().toAnsiString();
-        uiIn.onSetClipboard = [](std::string_view t) { sf::Clipboard::setString(std::string(t)); };
+        UiInput uiIn = sdlEv.ui;
+        const bool ctrl = uiIn.modCtrl;
+        const bool shift = uiIn.modShift;
+        const bool lmb = input.mouseDown(MouseButton::Left);
+        const bool rmb = input.mouseDown(MouseButton::Right);
+        const bool mmb = input.mouseDown(MouseButton::Middle);
 
-        if (uiIn.mousePressed) {
-            float dx = uiIn.mouseX - lastClickX;
-            float dy = uiIn.mouseY - lastClickY;
-            if (clickClock.getElapsedTime().asSeconds() <= 0.32f && dx * dx + dy * dy <= 25.f)
-                uiIn.mouseDoubleClick = true;
-            clickClock.restart();
-            lastClickX = uiIn.mouseX;
-            lastClickY = uiIn.mouseY;
-        }
+        bool keyNew = ctrl && input.keyPressed(KeyCode::N);
+        bool keyOpen = ctrl && input.keyPressed(KeyCode::O);
+        bool keySaveAs = ctrl && shift && input.keyPressed(KeyCode::S);
+        bool keySave = ctrl && !shift && input.keyPressed(KeyCode::S);
+        bool keyRedo = (ctrl && shift && input.keyPressed(KeyCode::Z)) ||
+                       (ctrl && input.keyPressed(KeyCode::Y));
+        bool keyUndo = ctrl && !shift && input.keyPressed(KeyCode::Z);
+        bool keyDup = ctrl && input.keyPressed(KeyCode::D);
+        bool keyDel = input.keyPressed(KeyCode::Delete);
+        bool keyPlayToggle = input.keyPressed(KeyCode::F5);
+        bool keyPauseToggle = input.keyPressed(KeyCode::F6);
+        bool keyToolQ = !ctrl && input.keyPressed(KeyCode::Q);
+        bool keyToolW = !ctrl && input.keyPressed(KeyCode::W);
+        bool keyToolE = !ctrl && input.keyPressed(KeyCode::E);
+        bool keyToolR = !ctrl && input.keyPressed(KeyCode::R);
+        bool keyToggleSpace = !ctrl && input.keyPressed(KeyCode::X);
+        bool keyToggleSnap = !ctrl && input.keyPressed(KeyCode::G);
+        bool keyFocus = !ctrl && input.keyPressed(KeyCode::F);
+        bool keyCycleShading = !ctrl && input.keyPressed(KeyCode::Z);
+        bool escapeRaw = sdlEv.escapePressed;
 
         if (!hasPrevMouse) {
             prevMouseX = uiIn.mouseX;
@@ -493,9 +424,6 @@ int runEditorApp(const EditorLaunchOptions &options) {
         float mouseDY = uiIn.mouseY - prevMouseY;
         prevMouseX = uiIn.mouseX;
         prevMouseY = uiIn.mouseY;
-        prevLmb = lmb;
-        prevRmb = rmb;
-        prevMmb = mmb;
 
         if (options.smokeTest) {
             if (smokeFrame == 10 && workspace.isOpen()) {
@@ -569,6 +497,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
 
         const bool uiWantsKey = ui.wantCaptureKeyboard() || ui.hasActiveModal();
         const bool uiWantsMouse = ui.wantsMouseAt(uiIn.mouseX, uiIn.mouseY) || ui.hasActiveDrag();
+        prevUiWantsKey = uiWantsKey;
+        prevUiWantsMouse = uiWantsMouse;
         const bool inViewport = prevVpRect.contains(uiIn.mouseX, uiIn.mouseY);
 
         if (escapeRaw && pieMouseCaptured)
@@ -648,14 +578,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 camIn.dt = dt;
                 if (rmb && !uiWantsKey) {
                     camIn.moveForward =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::W)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::S));
+                        float(input.keyDown(KeyCode::W)) - float(input.keyDown(KeyCode::S));
                     camIn.moveRight =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::D)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::A));
+                        float(input.keyDown(KeyCode::D)) - float(input.keyDown(KeyCode::A));
                     camIn.moveUp =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::E)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::Q));
+                        float(input.keyDown(KeyCode::E)) - float(input.keyDown(KeyCode::Q));
                 }
                 editorCam.update(camIn);
             }
@@ -678,39 +605,25 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 }
             }
             scene.audio.sync(scene, dt, false, &editorCam.camera());
-            renderer.advanceTime(dt);
         } else if (state.mode == EditorMode::Playing) {
             if (uiIn.mousePressed && inViewport && !uiWantsMouse) {
                 state.pieViewportFocused = true;
                 if (scene.rig.mode == CameraMode::FirstPerson)
                     setPieCapture(true);
             }
-            GameInput pieIn{};
+            GameInput pieIn = sdlEv.game;
             pieIn.width = std::max(1u, unsigned(std::lround(prevVpRect.w)));
             pieIn.height = std::max(1u, unsigned(std::lround(prevVpRect.h)));
             pieIn.mouseX = double(uiIn.mouseX - prevVpRect.x);
             pieIn.mouseY = double(uiIn.mouseY - prevVpRect.y);
-            pieIn.mouseLeft = {lmb, uiIn.mousePressed, uiIn.mouseReleased};
-            pieIn.mouseRight = {rmb, uiIn.mouseRightPressed, uiIn.mouseRightReleased};
-            pieIn.scrollY = double(uiIn.scrollY);
             pieIn.captured = pieMouseCaptured;
-            if (state.pieViewportFocused && !uiWantsKey) {
-                pieIn.movement.forward =
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::W)) -
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::S));
-                pieIn.movement.right =
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::D)) -
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::A));
-                pieIn.movement.sprint = uiIn.modShift;
-                pieIn.jump = sf::Keyboard::isKeyPressed(sf::Keyboard::Space);
-                if (pieMouseCaptured) {
-                    auto d = relMouse.consume();
-                    pieIn.lookX = d.x;
-                    pieIn.lookY = d.y;
-                }
+            if (!state.pieViewportFocused || uiWantsKey) {
+                pieIn.movement = {};
+                pieIn.jump = false;
+                pieIn.lookX = 0.0;
+                pieIn.lookY = 0.0;
             }
             scene.tick(dt, pieIn);
-            renderer.advanceTime(dt);
             scene.audio.sync(scene, dt);
         }
 
@@ -1024,11 +937,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
             }
         }
 
-        // --- Pass 2: Offscreen Linear-HDR 3D Scene Viewport ---
-        stats.beginFrame();
-        PixelSize hostWindow{winSz.x, winSz.y};
-        PixelSize hostDrawable = drawablePixels(window);
-        FrameSize hostFrame = FrameSize::make(hostWindow, hostDrawable, 1.f);
+        // --- Pass 2: Offscreen Filament 3D Scene Viewport ---
+        FrameSize hostFrame = FrameSize::make(winSz, hostDrawable, 1.f);
 
         UiRect vp = actions.dock.center;
         prevVpRect = vp;
@@ -1043,6 +953,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
         const Camera &activeCam = inEdit ? editorCam.camera() : scene.rig.camera;
         const Projection &activeProj = inEdit ? editorCam.projection() : scene.rig.projection;
 
+        if (shortcutsAllowed && inEdit && keyCycleShading) {
+            state.shadingMode = ViewportShadingMode((int(state.shadingMode) + 1) % 4);
+            state.wireframe = (state.shadingMode == ViewportShadingMode::Wireframe);
+        }
+
         debugDraw.clear();
         if (inEdit) {
             if (state.showGrid)
@@ -1053,6 +968,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
                                        state.showNavGridOverlay, state.showCameraFrustum};
             DebugVisualizer::emit(debugDraw, scene, state, dbgFlags,
                                   state.bakedNavGrid ? &(*state.bakedNavGrid) : nullptr);
+            if (state.showColliders && scene.physics)
+                scene.physics->drawDebug(debugDraw, activeCam.position);
             if (terrainBrush.enabled && lastTerrainHit.hit) {
                 Entity te = scene.find(lastTerrainHit.entityId);
                 const auto *ttc = te ? te.tryGet<TerrainComponent>() : nullptr;
@@ -1066,84 +983,67 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 gizmo.emitDebug(debugDraw, scene, state, editorCam);
         }
 
-        Antialiasing activeAa = resolveAa(state.antialiasing, maxSamples);
-        hdrTarget.resize(vpFrame.scene, msaaSamples(activeAa), true);
-        hdrTarget.bind();
-        renderer.cleanup(8);
-        renderer.projectionOverride = inEdit ? &editorCam.projection() : nullptr;
-        renderer.debugDraw = inEdit ? &debugDraw : nullptr;
-        renderer.render(activeCam, {}, vpFrame, 3, state.wireframe, &scene);
+        filament::Texture *vpTex = renderer.renderSceneToTexture(
+            scene, activeCam, activeProj, vpFrame.scene.x, vpFrame.scene.y, float(dt),
+            state.shadingMode, inEdit ? &debugDraw : nullptr);
 
-        stats.begin(GpuPass::Present);
-        hdrTarget.resolve(scene.lighting.post.ambientOcclusion);
-        GLuint vpTex = present.runToTexture(hdrTarget, vpFrame, activeProj, scene.lighting.post,
-                                            activeAa == Antialiasing::Fxaa);
+        // --- Pass 3: Composite Docked Studio UI + Live Viewport Texture via FilamentHudRenderer ---
+        if (renderer.hud())
+            renderer.hud()->bindExternalTexture(1, vpTex);
 
-        // --- Pass 3: Composite Docked Studio UI + Live Viewport Texture to FBO 0 ---
-        gl.BindFramebuffer(DrawFramebuffer, 0);
-        glViewport(0, 0, GLsizei(hostFrame.drawable.x), GLsizei(hostFrame.drawable.y));
-        glDisable(GL_SCISSOR_TEST);
-        glClearColor(0.04f, 0.05f, 0.06f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        renderer.presentOverlay(hostFrame, [&](filament::View &ov, FilamentHudRenderer &hud) {
+            hud.draw(ov, canvas, hostFrame);
 
-        stats.begin(GpuPass::Hud);
-        hud.bindExternalTexture(1, vpTex);
-        hud.draw(canvas, hostFrame);
+            // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
+            if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
+                static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
+                PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
+                const float pad = 18.f;
+                float availW = std::max(16.f, vp.w - pad * 2.f);
+                float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
+                float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
+                float dstW = float(vRes.x) * scale;
+                float dstH = float(vRes.y) * scale;
+                float dstX = vp.x + (vp.w - dstW) * 0.5f;
+                float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
 
-        // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
-        if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
-            static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
-            PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
-            const float pad = 18.f;
-            float availW = std::max(16.f, vp.w - pad * 2.f);
-            float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
-            float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
-            float dstW = float(vRes.x) * scale;
-            float dstH = float(vRes.y) * scale;
-            float dstX = vp.x + (vp.w - dstW) * 0.5f;
-            float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
-
-            UiInput pIn = uiIn;
-            pIn.windowWidth = float(vRes.x);
-            pIn.windowHeight = float(vRes.y);
-            pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
-            pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
-            if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
-                uiIn.mouseY > dstY + dstH) {
-                pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+                UiInput pIn = uiIn;
+                pIn.windowWidth = float(vRes.x);
+                pIn.windowHeight = float(vRes.y);
+                pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
+                pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
+                if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
+                    uiIn.mouseY > dstY + dstH) {
+                    pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+                }
+                HudCanvas previewCanvas;
+                previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16}, 1.f);
+                previewUi.beginFrame(previewCanvas, pIn);
+                state.uiDoc->draw(previewUi);
+                previewUi.endFrame();
+                hud.drawInRect(ov, previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
             }
-            HudCanvas previewCanvas;
-            previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16}, 1.f);
-            previewUi.beginFrame(previewCanvas, pIn);
-            state.uiDoc->draw(previewUi);
-            previewUi.endFrame();
-            hud.drawInRect(previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
-        }
+        });
 
-        stats.end();
-        window.display();
-        stats.endFrame(dt * 1000.0);
-
-        state.frameMs = float(stats.medianMs());
+        state.frameMs = float(rawDt * 1000.0);
         state.fps = state.frameMs > 0.1f ? (1000.f / state.frameMs) : 60.f;
-        state.drawCalls = stats.lastDrawCalls;
-        state.triangles = stats.lastRenderedTriangles;
 
         if (options.smokeTest) {
-            if (glGetError() != GL_NO_ERROR)
-                throw std::runtime_error("GL error during SosEditor smoke test");
             ++smokeFrame;
             if (smokeFrame >= 60) {
-                std::cout << "PASS SosEditor smoke test: 60 frames (M2 Assets + M3 Effects + M4 "
-                             "Terrain/DebugVis/UiDesigner + PIE), GL_NO_ERROR\n";
+                std::cout << "PASS SosEditor v2 smoke test: 60 frames (Filament + Jolt + SDL3 + "
+                             "Roboto + M2 Assets + M3 Effects + M4 Terrain/DebugVis/UiDesigner + "
+                             "PIE)\n";
                 break;
             }
         }
     }
 
     setPieCapture(false);
-    hud.clearExternalTextures();
-    present.releaseOutput();
+    if (renderer.hud())
+        renderer.hud()->clearExternalTextures();
+    renderer.shutdown();
+    Log::shutdown();
     if (!smokeTempDir.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(smokeTempDir, ec);

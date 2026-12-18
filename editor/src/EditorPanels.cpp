@@ -1,5 +1,6 @@
 #include "editor/EditorPanels.hpp"
 #include "assets/AssetPaths.hpp"
+#include "core/Log.hpp"
 #include "editor/AssetActions.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "scene/SceneSerializer.hpp"
@@ -13,6 +14,10 @@
 
 namespace sos::editor {
 namespace {
+
+float uiTextScale(const UiTheme &th, float bitmapFallback) {
+    return th.font ? 1.0f : bitmapFallback;
+}
 
 bool containsCaseInsensitive(std::string_view hay, std::string_view needle) {
     if (needle.empty())
@@ -700,7 +705,7 @@ void EditorPanels::drawHierarchy(UiContext &ui, Scene &scene, EditorState &state
     }
 }
 
-void EditorPanels::drawViewportChrome(UiContext &ui, const EditorState &state, UiRect vp,
+void EditorPanels::drawViewportChrome(UiContext &ui, EditorState &state, UiRect vp,
                                       EditorPanelActions &act) {
     // Accept asset drag-and-drop onto the 3D Scene Viewport!
     if (state.mode == EditorMode::Edit) {
@@ -734,13 +739,35 @@ void EditorPanels::drawViewportChrome(UiContext &ui, const EditorState &state, U
     } else {
         chip = "PLAY MODE  |  Esc Release Cursor  |  F5 Stop";
     }
+    const float ts = uiTextScale(th, 1.15f);
     const float chipW =
-        std::min(vp.w - 20.f, HudCanvas::measureTextWidth(chip, 1.15f, th.font) + 22.f);
+        std::min(vp.w - 260.f, HudCanvas::measureTextWidth(chip, ts, th.font) + 22.f);
     c.roundedRect(vp.x + 10.f, vp.y + 10.f, chipW, 24.f, th.panelBg, 0.78f, 4.f, 1.f,
                   playing ? (paused ? Vec3{0.96, 0.72, 0.22} : Vec3{0.22, 0.86, 0.56}) : th.border,
                   playing ? 0.85f : 0.28f);
-    c.textAligned(vp.x + 18.f, vp.y + 10.f, chipW - 16.f, 24.f, chip, 1.15f, th.text,
+    c.textAligned(vp.x + 18.f, vp.y + 10.f, chipW - 16.f, 24.f, chip, ts, th.text,
                   TextAlign::Start, TextAlign::Center, 0.95f, th.font);
+
+    // Blender-style 4-mode Viewport Shading switcher (top-right of 3D viewport)
+    if (vp.w > 340.f) {
+        static constexpr std::array<std::pair<const char *, ViewportShadingMode>, 4> kModes{{
+            {"Wire", ViewportShadingMode::Wireframe},
+            {"Solid", ViewportShadingMode::Solid},
+            {"LookDev", ViewportShadingMode::MaterialPreview},
+            {"Render", ViewportShadingMode::Rendered},
+        }};
+        float bx = vp.x + vp.w - 10.f - 4.f * 58.f - 3.f * 4.f;
+        float by = vp.y + 10.f;
+        for (int i = 0; i < 4; ++i) {
+            bool active = (state.shadingMode == kModes[i].second);
+            std::string bid = "vp_shade_" + std::to_string(i);
+            if (ui.buttonAt(bid, {bx, by, 58.f, 24.f}, kModes[i].first, active)) {
+                state.shadingMode = kModes[i].second;
+                state.wireframe = (state.shadingMode == ViewportShadingMode::Wireframe);
+            }
+            bx += 62.f;
+        }
+    }
 }
 
 void EditorPanels::drawInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
@@ -917,8 +944,9 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             ui.canvas().roundedRect(matSlot.x, matSlot.y, matSlot.w, matSlot.h,
                                     ui.theme().controlBg, 0.9f, 4.f, 1.f, ui.theme().border, 0.3f);
             ui.canvas().textAligned(matSlot.x + 8.f, matSlot.y, matSlot.w - 16.f, matSlot.h,
-                                    "Mat Asset: " + matLbl, 1.1f, ui.theme().accent,
-                                    TextAlign::Start, TextAlign::Center, 0.95f, ui.theme().font);
+                                    "Mat Asset: " + matLbl, uiTextScale(ui.theme(), 1.1f),
+                                    ui.theme().accent, TextAlign::Start, TextAlign::Center, 0.95f,
+                                    ui.theme().font);
             if (auto dropped = ui.acceptDragDrop(matSlot, "asset:material")) {
                 AssetActions::applyMaterialAssetToEntity(scene, undo, state, *ws, *assets, e.id(),
                                                          dropped->data);
@@ -2258,7 +2286,29 @@ void EditorPanels::drawEffectsPostFx(UiContext &ui, Scene &scene, EditorState &s
     };
 
     auto &p = scene.lighting.post;
-    ui.sectionHeader("POST-PROCESSING & COLOR GRADING PRESETS");
+    ui.sectionHeader("1-CLICK FILAMENT LOOK PRESETS");
+    ui.beginRow(3, 28.f);
+    if (ui.button("Neutral Studio")) {
+        beginSceneEdit();
+        EditorState::applyLookPreset(scene.lighting, 0);
+        state.activeLookPreset = 0;
+        finishSceneEdit("Look Preset: Neutral Studio");
+    }
+    if (ui.button("Fall Guys (Stylized)")) {
+        beginSceneEdit();
+        EditorState::applyLookPreset(scene.lighting, 1);
+        state.activeLookPreset = 1;
+        finishSceneEdit("Look Preset: Stylized");
+    }
+    if (ui.button("Realistic (Cinema)")) {
+        beginSceneEdit();
+        EditorState::applyLookPreset(scene.lighting, 2);
+        state.activeLookPreset = 2;
+        finishSceneEdit("Look Preset: Realistic Cinema");
+    }
+    ui.endRow();
+
+    ui.sectionHeader("POST-PROCESSING & COLOR GRADING");
 
     ui.beginRow(4, 28.f);
     if (ui.button("Neutral PBR")) {
@@ -2283,7 +2333,7 @@ void EditorPanels::drawEffectsPostFx(UiContext &ui, Scene &scene, EditorState &s
     }
     if (ui.button("Vivid Stylized")) {
         beginSceneEdit();
-        p.toneMap = ToneMap::Neutral;
+        p.toneMap = ToneMap::AgX;
         p.exposure = 1.12f;
         p.bloom = true;
         p.bloomThreshold = 1.0f;
@@ -2312,7 +2362,8 @@ void EditorPanels::drawEffectsPostFx(UiContext &ui, Scene &scene, EditorState &s
 
     ui.beginRow(3, 36.f);
     {
-        static constexpr std::array<std::string_view, 3> kTM{"Clamp (None)", "Neutral PBR", "ACES"};
+        static constexpr std::array<std::string_view, 4> kTM{"Clamp (None)", "Neutral PBR", "ACES",
+                                                            "AgX (Filmic)"};
         int tmIdx = int(p.toneMap);
         if (ui.dropdown("fx_tm", "Tone Map", tmIdx, kTM)) {
             beginSceneEdit();
@@ -2382,6 +2433,36 @@ void EditorPanels::drawEffectsPostFx(UiContext &ui, Scene &scene, EditorState &s
     bool lfFin = ui.lastItemEditFinished();
     ui.endRow();
     if (gFin || lfFin) finishSceneEdit("Edit Color Grading");
+
+    ui.beginRow(4, 36.f);
+    ui.slider("Contrast", p.contrast, 0.5f, 1.6f, "%.2f");
+    if (ui.lastItemEditStarted()) beginSceneEdit();
+    bool cFin = ui.lastItemEditFinished();
+    ui.slider("Vibrance", p.vibrance, 0.0f, 2.0f, "%.2f");
+    if (ui.lastItemEditStarted()) beginSceneEdit();
+    bool vFin = ui.lastItemEditFinished();
+    ui.slider("Temperature", p.temperature, -1.0f, 1.0f, "%.2f");
+    if (ui.lastItemEditStarted()) beginSceneEdit();
+    bool tFin = ui.lastItemEditFinished();
+    ui.slider("Tint", p.tint, -1.0f, 1.0f, "%.2f");
+    if (ui.lastItemEditStarted()) beginSceneEdit();
+    bool tiFin = ui.lastItemEditFinished();
+    ui.endRow();
+    if (cFin || vFin || tFin || tiFin) finishSceneEdit("Edit Filament Grading");
+
+    ui.beginRow(4, 28.f);
+    {
+        SceneLighting before = scene.lighting;
+        if (ui.checkbox("SSR", p.ssrEnabled) || ui.checkbox("Vignette", p.vignetteEnabled) ||
+            ui.checkbox("TAA", p.taaEnabled) || ui.checkbox("DoF", p.dofEnabled)) {
+            if (recordUndo) {
+                undo.pushAlreadyExecuted(std::make_unique<SceneSettingsCommand>(
+                    "Toggle Filament PostFX", before, scene.rig, scene.cameraTarget, scene.lighting,
+                    scene.rig, scene.cameraTarget));
+            }
+        }
+    }
+    ui.endRow();
 }
 
 void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, EditorState &state,
@@ -3266,21 +3347,52 @@ void EditorPanels::drawUiDesignerTab(UiContext &ui, EditorState &state, UiRect b
 void EditorPanels::drawConsoleTab(UiContext &ui, EditorState &state, UiRect bounds) {
     if (ui.beginPanel("p_console", bounds.x, bounds.y, bounds.w, bounds.h, {}, 0.f,
                       &state.consoleScroll, UiPanelMode::Interactive)) {
-        if (ui.button("Clear Console", 110.f))
+        ui.beginRow(4, 24.f);
+        if (ui.button("Clear Console", 110.f)) {
             state.consoleLogs.clear();
+            Log::clearEntries();
+        }
+        ui.checkbox("Info", state.consoleShowInfo);
+        ui.checkbox("Warn", state.consoleShowWarn);
+        ui.checkbox("Error", state.consoleShowError);
+        ui.endRow();
         ui.separator();
+
+        for (const auto &sp : Log::recentEntries()) {
+            Vec3 col = ui.theme().text;
+            const char *prefix = "[INFO] ";
+            if (sp.level == sos::LogEntry::Level::Warn) {
+                if (!state.consoleShowWarn) continue;
+                col = ui.theme().accent;
+                prefix = "[WARN] ";
+            } else if (sp.level == sos::LogEntry::Level::Error) {
+                if (!state.consoleShowError) continue;
+                col = ui.theme().danger;
+                prefix = "[ERR] ";
+            } else {
+                if (!state.consoleShowInfo) continue;
+                prefix = sp.level == sos::LogEntry::Level::Debug ? "[DBG] " : "[INFO] ";
+            }
+            ui.valueRow(prefix, sp.message, col);
+        }
+
         for (const auto &entry : state.consoleLogs) {
             Vec3 col = ui.theme().text;
             const char *prefix = "[INFO] ";
             if (entry.level == EditorState::LogEntry::Level::Success) {
+                if (!state.consoleShowInfo) continue;
                 col = ui.theme().success;
                 prefix = "[OK] ";
             } else if (entry.level == EditorState::LogEntry::Level::Warn) {
+                if (!state.consoleShowWarn) continue;
                 col = ui.theme().accent;
                 prefix = "[WARN] ";
             } else if (entry.level == EditorState::LogEntry::Level::Error) {
+                if (!state.consoleShowError) continue;
                 col = ui.theme().danger;
                 prefix = "[ERR] ";
+            } else if (!state.consoleShowInfo) {
+                continue;
             }
             ui.valueRow(prefix, entry.message, col);
         }
@@ -3313,13 +3425,15 @@ void EditorPanels::drawStatusBar(UiContext &ui, const Scene &scene, const Editor
 
     std::string leftTxt = projLabel + sceneLabel + "   |   Entities: " +
                           std::to_string(activeCount) + "   |   Selected: " + selStr;
-    c.textAligned(bounds.x + 10.f, bounds.y, bounds.w * 0.74f, bounds.h, leftTxt, 1.1f, th.muted,
+    const float ts = uiTextScale(th, 1.1f);
+    c.textAligned(bounds.x + 10.f, bounds.y, bounds.w * 0.70f, bounds.h, leftTxt, ts, th.muted,
                   TextAlign::Start, TextAlign::Center, 0.95f, th.font);
 
-    char rightTxt[64]{};
-    std::snprintf(rightTxt, sizeof(rightTxt), "SOS Studio M5  |  %.1f ms", double(state.frameMs));
-    c.textAligned(bounds.x + bounds.w * 0.74f, bounds.y, bounds.w * 0.26f - 10.f, bounds.h,
-                  rightTxt, 1.1f, th.accent, TextAlign::End, TextAlign::Center, 0.95f, th.font);
+    char rightTxt[96]{};
+    std::snprintf(rightTxt, sizeof(rightTxt), "SOS Studio v2.0  |  %s  |  %.1f ms",
+                  state.backendName.c_str(), double(state.frameMs));
+    c.textAligned(bounds.x + bounds.w * 0.70f, bounds.y, bounds.w * 0.30f - 10.f, bounds.h,
+                  rightTxt, ts, th.accent, TextAlign::End, TextAlign::Center, 0.95f, th.font);
 }
 
 void EditorPanels::drawModals(UiContext &ui, EditorState &state, EditorPanelActions &act) {
