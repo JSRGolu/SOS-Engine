@@ -201,7 +201,7 @@ std::uint64_t EditorPanels::createEntity(Scene &scene, UndoStack &undo, EditorSt
         e.emplace<TrailComponent>();
         break;
     case CreateEntityKind::Terrain: {
-        static constexpr int kSizes[4] = {65, 129, 257, 513};
+        static constexpr int kSizes[4] = {64, 128, 256, 512};
         int sz = kSizes[std::clamp(state.newTerrainSizeIdx, 0, 3)];
         e.transform().position = {0.0, 0.0, 0.0};
         TerrainComponent tc;
@@ -1632,7 +1632,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             e.emplace<TrailComponent>();
         } else if (addChoice == 8 && !e.has<TerrainComponent>()) {
             TerrainComponent tc;
-            tc.asset = TerrainAsset::createFlat(129, 1.0f);
+            tc.asset = TerrainAsset::createFlat(128, 1.0f);
             tc.terrainPath = "Assets/Terrain_" + std::to_string(e.id()) + ".sosterrain";
             tc.asset->sourcePath = tc.terrainPath;
             e.emplace<TerrainComponent>(std::move(tc));
@@ -2808,8 +2808,8 @@ void EditorPanels::drawTerrainTab(UiContext &ui, Scene &scene, EditorState &stat
                  "4-layer PBR splat textures, holes, water planes, and GPU-instanced foliage.",
                  1.2f, true);
         ui.beginRow(3, 30.f);
-        static constexpr std::array<std::string_view, 4> kGridSz{"65 x 65", "129 x 129",
-                                                                 "257 x 257", "513 x 513"};
+        static constexpr std::array<std::string_view, 4> kGridSz{"64 x 64", "128 x 128",
+                                                                 "256 x 256", "512 x 512"};
         ui.dropdown("tr_new_sz", "Grid Resolution", state.newTerrainSizeIdx, kGridSz);
         ui.dragFloat("tr_new_cs", "Cell Size (m)", state.newTerrainCellSize, 0.1f, 0.25f, 8.f,
                      "%.2f");

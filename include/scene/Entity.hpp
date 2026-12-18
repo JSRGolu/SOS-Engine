@@ -87,7 +87,6 @@ class Entity {
     template <class T> T *getBehavior();
     template <class T> const T *getBehavior() const;
     std::size_t behaviorCount() const;
-    RigidBody shape() const;
 };
 
 } // namespace sos

@@ -1,13 +1,10 @@
 #include "pcg/Compositor.hpp"
 #include "pcg/BiomeGenerator.hpp"
 #include "pcg/TemporalEngine.hpp"
-#include "physics/PhysicsEngine.hpp"
 #include "render/Camera.hpp"
 #include "world/ChunkStreamer.hpp"
 #include "core/FixedClock.hpp"
 #include "core/ServiceLocator.hpp"
-#include "player/FirstPersonController.hpp"
-#include "physics/BodyPartition.hpp"
 #include "pcg/BiomeType.hpp"
 #include <bit>
 #include <chrono>
@@ -160,87 +157,6 @@ void streaming() {
     require(bits(world.find({0, 0})->field, Compositor::build(next, {0, 0}, 0).field),
             "stale async result");
 }
-void physics() {
-    WorldState w;
-    for (int x = -1; x <= 0; ++x) {
-        for (int z = -1; z <= 0; ++z) {
-            w.publish(Compositor::build({}, {x, z}, 0));
-        }
-    }
-    PhysicsEngine p(w);
-    p.reset(RigidBody::player({0, 16, 0}));
-    for (int i = 0; i < 300; ++i) {
-        p.fixedUpdate(FixedClock::step);
-    }
-    auto initial = p.bodies()[0].position;
-    for (int i = 0; i < 180; ++i) {
-        p.fixedUpdate(FixedClock::step);
-        require(p.bodies()[0].grounded, "unstable ground contact");
-    }
-    require(length(p.bodies()[0].position - initial) < .02 && std::abs(initial.y - 5.9) < .02,
-            "capsule drift");
-    p.bodies()[0].velocity.y = 5.6;
-    p.fixedUpdate(FixedClock::step);
-    require(!p.bodies()[0].grounded && p.bodies()[0].position.y > initial.y, "jump blocked");
-    RigidBody a, b;
-    a.position = {1, 15, 1};
-    b.position = {2, 15, 1};
-    a.velocity = {3, 0, 0};
-    b.velocity = {-3, 0, 0};
-    p.reset(a);
-    require(p.spawn(b), "resident spawn rejected");
-    p.fixedUpdate(FixedClock::step);
-    require(p.bodies()[0].velocity.x < 0 && p.bodies()[1].velocity.x > 0,
-            "dynamic impulse missing");
-    b.shape = Shape::Box;
-    require(CollisionWorld::pair(a, b).has_value(), "box contact missing");
-}
-void caveContacts() {
-    WorldState world;
-    CollisionWorld collision(world);
-    bool ceiling = false, wall = false;
-    for (int z = -3; z <= 3 && !(ceiling && wall); ++z) {
-        for (int x = -3; x <= 3 && !(ceiling && wall); ++x) {
-            Coord coord{x, z};
-            world.publish(Compositor::build({}, coord, 1));
-            const auto &chunk = *world.find(coord);
-            for (const auto &box : chunk.structures) {
-                RigidBody probe;
-                probe.position = origin(coord) + box.center;
-                auto hit = collision.deepest(probe);
-                wall |= hit && hit->depth >= probe.radius;
-            }
-            auto mesh = MarchingCubes::extract(chunk, {});
-            for (size_t i = 0; i < mesh.size(); i += 3) {
-                auto v = mesh[i];
-                if (v.ny > -.75) {
-                    continue;
-                }
-                Vec3 center{};
-                for (int j = 0; j < 3; ++j) {
-                    auto a = mesh[i + j];
-                    center += Vec3{a.x, a.y, a.z} * (1.0f / 3.0f);
-                }
-                if (center.x < 1 || center.x > Side - 1 || center.z < 1 || center.z > Side - 1 ||
-                    center.y > chunk.height(center.x, center.z) - 2) {
-                    continue;
-                }
-                center += origin(coord);
-                require(std::abs(collision.field(center).value()) < 1e-4,
-                        "mesh and collision field disagree");
-                RigidBody probe;
-                probe.radius = .25;
-                probe.position = center + Vec3{v.nx, v.ny, v.nz} * .08f;
-                auto hit = collision.deepest(probe);
-                if (hit && hit->normal.y < -.6) {
-                    ceiling = true;
-                    break;
-                }
-            }
-        }
-    }
-    require(ceiling && wall, "missing subterranean ceiling or masonry contact");
-}
 void cameraBasis() {
     Camera c;
     c.look(50000, -50000);
@@ -322,18 +238,6 @@ void pooling() {
     c.coord = {1, 1};
     world.publish(c);
     require(world.find(c.coord)->field.data() == old, "resident pool discarded allocation");
-    PhysicsEngine physics(world);
-    physics.reset(RigidBody::player({35, 20, 35}));
-    RigidBody box;
-    box.shape = Shape::Box;
-    box.position = {36, 22, 36};
-    physics.spawn(box);
-    auto slot = &physics.bodies()[1];
-    physics.bodies()[1].position = {1000, 10, 1000};
-    physics.update(0);
-    require(physics.spawn(box) && &physics.bodies()[1] == slot &&
-                physics.bodies()[1].position == box.position,
-            "body slot not reset");
 }
 void dirtyFlags() {
     WorldState w;
@@ -373,84 +277,7 @@ void dirtyFlags() {
     until(2, 2);
     require(!w.find({})->dirtyMesh && !w.find({})->dirtyPhysics, "flags not acknowledged");
 }
-void partition() {
-    std::vector<RigidBody> bodies(4);
-    bodies[0].position = {-.1, 0, 0};
-    bodies[1].position = {.1, 0, 0};
-    bodies[2].position = {-.1, 100, 0};
-    bodies[3].position = {2000000, 0, -2000000};
-    auto pairs = BodyPartition::candidates(bodies);
-    require(pairs == std::vector<BodyPartition::Pair>{{0, 1}},
-            "multi-cell pair lost, duplicated or false positive");
-}
-void commandsAndStates() {
-    WorldState world;
-    for (int z = -1; z <= 0; ++z) {
-        for (int x = -1; x <= 0; ++x) {
-            world.publish(Compositor::build({}, {x, z}, 0));
-        }
-    }
-    PhysicsEngine physics(world);
-    FirstPersonController player(physics, world);
-    player.spawn();
-    struct Receiver : CommandReceiver {
-        FirstPersonController &p;
-        int epochs = 0, spawns = 0, seeds = 0;
-        explicit Receiver(FirstPersonController &player) : p(player) {}
-        void move(Movement m) override {
-            p.move(m);
-        }
-        void look(double x, double y) override {
-            p.camera.look(x, y);
-        }
-        void jump() override {
-            p.jump();
-        }
-        void toggleFly() override {
-            p.toggleFly();
-        }
-        void regenerateSeeds() override {
-            ++seeds;
-        }
-        void cycleEpoch() override {
-            ++epochs;
-        }
-        void spawnBody() override {
-            ++spawns;
-        }
-        void toggleWire() override {}
-        void applySeeds(Seeds) override {}
-    } receiver(player);
-    auto tick = [&] {
-        player.fixedUpdate(FixedClock::step);
-        physics.fixedUpdate(FixedClock::step);
-        player.afterPhysics();
-    };
-    for (int i = 0; i < 100; ++i) {
-        tick();
-    }
-    require(player.mode() == MotionMode::Grounded, "ground state");
-    JumpCommand{}.execute(receiver);
-    tick();
-    require(player.mode() == MotionMode::Airborne && player.body().velocity.y > 4,
-            "grounded jump transition");
-    JumpCommand{}.execute(receiver);
-    auto speed = player.body().velocity.y;
-    tick();
-    require(player.body().velocity.y < speed, "air jump");
-    ToggleFlyCommand{}.execute(receiver);
-    auto start = player.camera.position;
-    MoveCommand({1, 0, 0, true}).execute(receiver);
-    player.update(.1);
-    tick();
-    require(player.flying() && length(player.camera.position - start) > 2, "fly command or update");
-    ToggleFlyCommand{}.execute(receiver);
-    require(!player.flying(), "flight exit");
-    SpawnBodyCommand{}.execute(receiver);
-    RegenerateSeedsCommand{}.execute(receiver);
-    CycleEpochCommand{}.execute(receiver);
-    require(receiver.spawns == 1 && receiver.seeds == 1 && receiver.epochs == 1,
-            "command receiver mismatch");
+void fixedClockOnly() {
     FixedClock clock;
     int steps = 0;
     for (int i = 0; i < 120; ++i) {
@@ -487,14 +314,11 @@ int main() {
                  {"four-biome coverage", biomes},
                  {"cross-epoch density and mesh seams", seams},
                  {"budgeted streaming, eviction and stale jobs", streaming},
-                 {"ground stability and dynamic impulses", physics},
-                 {"cave ceilings and ruin contacts", caveContacts},
                  {"camera basis and pitch limits", cameraBasis},
                  {"typed observer lifetime and frame-budgeted FIFO", notificationsAndQueue},
-                 {"chunk and body slot reuse", pooling},
+                 {"chunk slot reuse", pooling},
                  {"independent mesh and collider dirty flags", dirtyFlags},
-                 {"spatial partition boundary pairs", partition},
-                 {"commands, movement states and fixed clock", commandsAndStates},
+                 {"fixed clock cadence", fixedClockOnly},
                  {"temporal replay", epochs},
                  {"all seeds randomized", randomization}}) {
             test();

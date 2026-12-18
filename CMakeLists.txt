@@ -111,11 +111,11 @@ add_library(SosCore STATIC
     src/pcg/BiomeType.cpp src/pcg/Noise.cpp src/pcg/BiomeGenerator.cpp src/pcg/TerrainGenerator.cpp
     src/pcg/CaveGenerator.cpp src/pcg/StructureGenerator.cpp src/pcg/FloraScatter.cpp
     src/pcg/Compositor.cpp src/pcg/TemporalEngine.cpp src/world/ChunkStreamer.cpp
-    src/mesh/MarchingCubes.cpp src/mesh/ChunkMesher.cpp src/physics/RigidBody.cpp
-    src/physics/CollisionWorld.cpp src/physics/BodyPartition.cpp src/physics/Solver.cpp src/physics/PhysicsEngine.cpp
-    src/player/PlayerState.cpp src/player/FirstPersonController.cpp src/render/Camera.cpp)
+    src/mesh/MarchingCubes.cpp src/mesh/ChunkMesher.cpp
+    src/physics/JoltWorld.cpp src/physics/JoltDebugDraw.cpp
+    src/render/Camera.cpp)
 target_sources(SosCore PRIVATE
-    src/scene/Scene.cpp src/scene/ScenePhysics.cpp src/scene/SceneManager.cpp src/scene/Entity.cpp
+    src/scene/Scene.cpp src/scene/SceneManager.cpp src/scene/Entity.cpp
     src/scene/TransformComponent.cpp src/scene/ProceduralWorld.cpp src/scene/AnimationPlayer.cpp
     src/scene/SceneAudio.cpp src/scene/ParticleSystem.cpp src/scene/TimeOfDay.cpp
     src/scene/TerrainAsset.cpp src/scene/ScriptBehavior.cpp src/scene/BehaviorRegistry.cpp
@@ -126,12 +126,11 @@ target_sources(SosCore PRIVATE
     src/mesh/PrimitiveFactory.cpp
     src/render/CameraRig.cpp src/render/DebugDraw.cpp
     src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDockLayout.cpp src/game/UiDocument.cpp
-    src/game/DataDrivenScene.cpp src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp
-    src/game/CharacterMotor.cpp src/physics/Raycast.cpp src/physics/Sweep.cpp)
+    src/game/DataDrivenScene.cpp src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp)
 target_compile_features(SosCore PUBLIC cxx_std_20)
 target_include_directories(SosCore PUBLIC include)
 target_include_directories(SosCore SYSTEM PRIVATE third_party)
-target_link_libraries(SosCore PUBLIC Threads::Threads EnTT::EnTT glm::glm nlohmann_json::nlohmann_json spdlog::spdlog)
+target_link_libraries(SosCore PUBLIC Threads::Threads EnTT::EnTT glm::glm nlohmann_json::nlohmann_json spdlog::spdlog Jolt)
 if(SOS_ENABLE_TRACY)
     target_link_libraries(SosCore PUBLIC Tracy::TracyClient)
 endif()
@@ -233,6 +232,11 @@ if(SOS_BUILD_TESTS)
     target_link_libraries(SosSceneTests PRIVATE SosCore)
     sos_apply_build_options(SosSceneTests)
     add_test(NAME SosScenes COMMAND SosSceneTests)
+
+    add_executable(SosPhysicsTests tests/PhysicsTests.cpp)
+    target_link_libraries(SosPhysicsTests PRIVATE SosCore)
+    sos_apply_build_options(SosPhysicsTests)
+    add_test(NAME SosPhysics COMMAND SosPhysicsTests)
 
     add_executable(SosAudioTests tests/AudioTests.cpp)
     target_link_libraries(SosAudioTests PRIVATE SosCore)

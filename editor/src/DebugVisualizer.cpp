@@ -83,24 +83,26 @@ void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState
         const bool sel = (e.uuid() == state.selectedId);
         WorldTransform wt = scene.worldTransform(e, false);
 
-        // 1. Accurate Physics Colliders from Entity::shape()
+        // 1. Physics Colliders
         if (const auto *collider = e.tryGet<ColliderComponent>();
             collider && (flags.showColliders || sel)) {
-            RigidBody rb = e.shape();
             Vec3 col = collider->isTrigger ? Vec3{0.96, 0.72, 0.22} : Vec3{0.26, 0.92, 0.54};
             float alpha = sel ? 0.92f : 0.55f;
-            if (rb.shape == Shape::Box) {
+            if (collider->shape == Shape::Box) {
                 WorldTransform boxWt{};
-                boxWt.position = rb.position;
-                glm::mat3 m = glm::mat3_cast(glm::normalize(rb.orientation));
+                boxWt.position = wt.position;
+                const auto &tr = e.transform();
+                Quat q = tr.orientation ? *tr.orientation : eulerToQuat(tr.rotation);
+                glm::mat3 m = glm::mat3_cast(glm::normalize(q));
                 boxWt.col0 = m[0];
                 boxWt.col1 = m[1];
                 boxWt.col2 = m[2];
-                dbg.wireBox(boxWt, rb.half * -1.0f, rb.half, col, alpha, false);
-            } else if (rb.shape == Shape::Sphere) {
-                drawWireSphere(dbg, rb.position, rb.radius, col, alpha, false);
+                dbg.wireBox(boxWt, collider->half * -1.0f, collider->half, col, alpha, false);
+            } else if (collider->shape == Shape::Sphere) {
+                drawWireSphere(dbg, wt.position, collider->radius, col, alpha, false);
             } else {
-                drawWireCapsule(dbg, rb.position, rb.radius, rb.segment, col, alpha, false);
+                drawWireCapsule(dbg, wt.position, collider->radius, collider->segment, col, alpha,
+                                false);
             }
         }
 

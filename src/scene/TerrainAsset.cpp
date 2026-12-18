@@ -1,5 +1,6 @@
 #include "scene/TerrainAsset.hpp"
 #include "assets/AssetPaths.hpp"
+#include "core/Log.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -56,7 +57,7 @@ bool rayHitsAabb(Ray r, Vec3 lo, Vec3 hi, double limit, double &outTMin) {
 
 } // namespace
 
-TerrainAsset::TerrainAsset() { reset(129, 129, 1.0f); }
+TerrainAsset::TerrainAsset() { reset(128, 128, 1.0f); }
 
 void TerrainAsset::reset(int newWidth, int newHeight, float newCellSize) {
     width = std::clamp(newWidth, 2, 1025);
@@ -78,6 +79,7 @@ void TerrainAsset::reset(int newWidth, int newHeight, float newCellSize) {
 
     ++layoutVersion;
     ++splatVersion;
+    physicsDirtyRect = {0, 0, width - 1, height - 1, true};
     rebuildPatchTable();
 }
 
@@ -92,7 +94,8 @@ float TerrainAsset::heightAt(int x, int z) const {
         return 0.f;
     x = std::clamp(x, 0, width - 1);
     z = std::clamp(z, 0, height - 1);
-    return heights[std::size_t(z) * std::size_t(width) + std::size_t(x)];
+    float v = heights[std::size_t(z) * std::size_t(width) + std::size_t(x)];
+    return (v > 1e30f || !std::isfinite(v)) ? 0.f : v;
 }
 
 void TerrainAsset::setHeightAt(int x, int z, float y) {
@@ -101,16 +104,30 @@ void TerrainAsset::setHeightAt(int x, int z, float y) {
     heights[std::size_t(z) * std::size_t(width) + std::size_t(x)] = std::isfinite(y) ? y : 0.f;
 }
 
+bool TerrainAsset::isHoleSample(int x, int z) const {
+    if (x < 0 || z < 0 || x >= width || z >= height)
+        return true;
+    return heights[std::size_t(z) * std::size_t(width) + std::size_t(x)] > 1e30f;
+}
+
 bool TerrainAsset::isCellHole(int cx, int cz) const {
     if (cx < 0 || cz < 0 || cx >= width - 1 || cz >= height - 1)
         return true;
-    return holes[std::size_t(cz) * std::size_t(width - 1) + std::size_t(cx)] != 0;
+    if (holes[std::size_t(cz) * std::size_t(width - 1) + std::size_t(cx)] != 0)
+        return true;
+    return isHoleSample(cx, cz);
 }
 
 void TerrainAsset::setCellHole(int cx, int cz, bool hole) {
     if (cx < 0 || cz < 0 || cx >= width - 1 || cz >= height - 1)
         return;
     holes[std::size_t(cz) * std::size_t(width - 1) + std::size_t(cx)] = hole ? 1u : 0u;
+    std::size_t idx = std::size_t(cz) * std::size_t(width) + std::size_t(cx);
+    if (hole) {
+        heights[idx] = kNoCollisionHeight;
+    } else if (heights[idx] > 1e30f) {
+        heights[idx] = 0.f;
+    }
 }
 
 std::array<std::uint8_t, 4> TerrainAsset::splatAt(int x, int z) const {
@@ -311,6 +328,15 @@ void TerrainAsset::markDirtyRect(int x0, int z0, int x1, int z1, bool splatChang
     int gx1 = std::clamp(x1 + 1, 0, width - 1);
     int gz1 = std::clamp(z1 + 1, 0, height - 1);
 
+    if (!physicsDirtyRect.dirty) {
+        physicsDirtyRect = {gx0, gz0, gx1, gz1, true};
+    } else {
+        physicsDirtyRect.minX = std::min(physicsDirtyRect.minX, gx0);
+        physicsDirtyRect.minZ = std::min(physicsDirtyRect.minZ, gz0);
+        physicsDirtyRect.maxX = std::max(physicsDirtyRect.maxX, gx1);
+        physicsDirtyRect.maxZ = std::max(physicsDirtyRect.maxZ, gz1);
+    }
+
     for (auto &p : patches) {
         if (p.x1 < gx0 || p.x0 > gx1 || p.z1 < gz0 || p.z0 > gz1)
             continue;
@@ -341,7 +367,7 @@ bool TerrainAsset::saveBinary(const std::string &path) const {
         return false;
 
     const char magic[4] = {'S', 'O', 'S', 'T'};
-    std::uint32_t ver = 1u;
+    std::uint32_t ver = 2u;
     std::uint32_t w = std::uint32_t(width);
     std::uint32_t h = std::uint32_t(height);
     float cs = cellSize;
@@ -373,9 +399,14 @@ bool TerrainAsset::loadBinary(const std::string &path) {
     in.read(reinterpret_cast<char *>(&w), sizeof(w));
     in.read(reinterpret_cast<char *>(&h), sizeof(h));
     in.read(reinterpret_cast<char *>(&cs), sizeof(cs));
-    if (!in || std::memcmp(magic, "SOST", 4) != 0 || ver != 1u || w < 2u || h < 2u || w > 1025u ||
-        h > 1025u || !std::isfinite(cs) || cs <= 1e-4f)
+    if (!in || std::memcmp(magic, "SOST", 4) != 0 || ver != 2u || w < 2u || h < 2u || w > 1025u ||
+        h > 1025u || !std::isfinite(cs) || cs <= 1e-4f) {
+        if (in && std::memcmp(magic, "SOST", 4) == 0 && ver != 2u) {
+            Log::warn("TerrainAsset: unsupported .sosterrain version " + std::to_string(ver) +
+                      " (expected v2)");
+        }
         return false;
+    }
 
     const std::size_t vCount = std::size_t(w) * std::size_t(h);
     const std::size_t cCount = std::size_t(w - 1u) * std::size_t(h - 1u);

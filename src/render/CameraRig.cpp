@@ -25,9 +25,12 @@ void CameraRig::follow(Vec3 target, double dt, const Scene *scene, const Entity 
         if (desiredDist > 1e-4) {
             Vec3 dir = arm * float(1.0 / desiredDist);
             double allowedDist = desiredDist;
-            if (auto hit = scene->physics.sphereCast(*scene, {pivot, dir}, collisionRadius,
-                                                     desiredDist, ignore, false, collisionMask)) {
-                allowedDist = std::max(minFollowDistance, hit->distance - 0.05);
+            if (scene->physics) {
+                if (auto hit = scene->physics->sphereCast(*scene, {pivot, dir}, collisionRadius,
+                                                          desiredDist, collisionMask,
+                                                          ignore ? ignore->id() : 0)) {
+                    allowedDist = std::max(minFollowDistance, hit->distance - 0.05);
+                }
             }
             if (!initialized || activeDistance < 0.0) {
                 activeDistance = allowedDist;

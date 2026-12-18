@@ -5,6 +5,7 @@
 #include "assets/TextureLoader.hpp"
 #include "audio/AudioLoader.hpp"
 #include "mesh/PrimitiveFactory.hpp"
+#include "scene/CharacterControllerComponent.hpp"
 #include "scene/JsonHelpers.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
@@ -476,6 +477,7 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << ",\n      \"collider\": {\n";
         out << "        \"shape\": " << int(c.shape) << ",\n";
         out << "        \"half\": "; writeVec3(out, c.half); out << ",\n";
+        out << "        \"offset\": "; writeVec3(out, c.offset); out << ",\n";
         out << "        \"radius\": " << c.radius << ",\n";
         out << "        \"segment\": " << c.segment << ",\n";
         out << "        \"isTrigger\": " << (c.isTrigger ? "true" : "false") << ",\n";
@@ -487,11 +489,31 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
     if (const auto *bp = e.tryGet<RigidBodyComponent>()) {
         const auto &b = *bp;
         out << ",\n      \"body\": {\n";
+        out << "        \"motion\": " << int(b.motion) << ",\n";
         out << "        \"velocity\": "; writeVec3(out, b.velocity); out << ",\n";
         out << "        \"inverseMass\": " << b.inverseMass << ",\n";
+        out << "        \"mass\": " << b.mass << ",\n";
         out << "        \"gravity\": " << b.gravity << ",\n";
         out << "        \"friction\": " << b.friction << ",\n";
-        out << "        \"restitution\": " << b.restitution << "\n";
+        out << "        \"restitution\": " << b.restitution << ",\n";
+        out << "        \"linearDamping\": " << b.linearDamping << ",\n";
+        out << "        \"angularDamping\": " << b.angularDamping << ",\n";
+        out << "        \"lockRotationX\": " << (b.lockRotationX ? "true" : "false") << ",\n";
+        out << "        \"lockRotationY\": " << (b.lockRotationY ? "true" : "false") << ",\n";
+        out << "        \"lockRotationZ\": " << (b.lockRotationZ ? "true" : "false") << "\n";
+        out << "      }";
+    }
+
+    if (const auto *ccp = e.tryGet<CharacterControllerComponent>()) {
+        const auto &cc = *ccp;
+        out << ",\n      \"characterController\": {\n";
+        out << "        \"radius\": " << cc.radius << ",\n";
+        out << "        \"height\": " << cc.height << ",\n";
+        out << "        \"maxSlopeAngleDeg\": " << cc.maxSlopeAngleDeg << ",\n";
+        out << "        \"stepUpHeight\": " << cc.stepUpHeight << ",\n";
+        out << "        \"walkSpeed\": " << cc.walkSpeed << ",\n";
+        out << "        \"jumpSpeed\": " << cc.jumpSpeed << ",\n";
+        out << "        \"gravityScale\": " << cc.gravityScale << "\n";
         out << "      }";
     }
 
@@ -756,8 +778,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
 
     if (const auto *colj = item.get("collider"); colj && colj->isObj()) {
         ColliderComponent c;
-        c.shape = Shape(std::clamp(colj->i32("shape", int(Shape::Box)), 0, 2));
+        c.shape = Shape(std::clamp(colj->i32("shape", int(Shape::Box)), 0, 4));
         c.half = colj->vec3("half", {.5f, .5f, .5f});
+        c.offset = colj->vec3("offset", {0.f, 0.f, 0.f});
         c.radius = colj->num("radius", .5);
         c.segment = colj->num("segment", 0.0);
         c.isTrigger = colj->flag("isTrigger", false);
@@ -770,14 +793,35 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
 
     if (const auto *bj = item.get("body"); bj && bj->isObj()) {
         RigidBodyComponent b;
+        b.motion = MotionType(std::clamp(bj->i32("motion", int(MotionType::Dynamic)), 0, 2));
         b.velocity = bj->vec3("velocity", {});
         b.inverseMass = bj->num("inverseMass", 1.0);
+        b.mass = bj->flt("mass", 1.0f);
         b.gravity = bj->num("gravity", 1.0);
         b.friction = bj->num("friction", .55);
         b.restitution = bj->num("restitution", 0.0);
+        b.linearDamping = bj->flt("linearDamping", 0.05f);
+        b.angularDamping = bj->flt("angularDamping", 0.05f);
+        b.lockRotationX = bj->flag("lockRotationX", false);
+        b.lockRotationY = bj->flag("lockRotationY", false);
+        b.lockRotationZ = bj->flag("lockRotationZ", false);
         e.emplace<RigidBodyComponent>(b);
     } else {
         e.remove<RigidBodyComponent>();
+    }
+
+    if (const auto *ccj = item.get("characterController"); ccj && ccj->isObj()) {
+        CharacterControllerComponent cc;
+        cc.radius = ccj->flt("radius", 0.4f);
+        cc.height = ccj->flt("height", 1.8f);
+        cc.maxSlopeAngleDeg = ccj->flt("maxSlopeAngleDeg", 45.0f);
+        cc.stepUpHeight = ccj->flt("stepUpHeight", 0.35f);
+        cc.walkSpeed = ccj->flt("walkSpeed", 6.0f);
+        cc.jumpSpeed = ccj->flt("jumpSpeed", 7.5f);
+        cc.gravityScale = ccj->flt("gravityScale", 1.0f);
+        e.emplace<CharacterControllerComponent>(cc);
+    } else {
+        e.remove<CharacterControllerComponent>();
     }
 
     if (const auto *plj = item.get("pointLight"); plj && plj->isObj()) {

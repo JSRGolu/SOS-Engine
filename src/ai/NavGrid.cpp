@@ -1,5 +1,4 @@
 #include "ai/NavGrid.hpp"
-#include "physics/CollisionWorld.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <cmath>
@@ -23,7 +22,11 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
     int h = std::max(1, int(std::ceil((maxZ - minZ) / cs)));
     NavGrid grid(minX, minZ, w, h, cs, 1u);
 
-    std::vector<RigidBody> obstacles;
+    struct ObstacleBox {
+        Vec3 center;
+        Vec3 extent;
+    };
+    std::vector<ObstacleBox> obstacles;
     for (const auto &e : scene.entities()) {
         const auto *col = e.tryGet<ColliderComponent>();
         if (!e.active() || !col || col->isTrigger)
@@ -32,12 +35,16 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
             continue;
         if (const auto *rb = e.tryGet<RigidBodyComponent>(); rb && rb->inverseMass > 0.0)
             continue; // Ignore dynamic actors during static nav baking
-        RigidBody b = e.shape();
-        Vec3 ext = b.extent();
+        Vec3 pos = scene.worldTransform(e, false).position;
+        Vec3 ext = col->shape == Shape::Box
+                       ? col->half
+                       : Vec3{float(col->radius),
+                              float(col->radius + (col->shape == Shape::Capsule ? col->segment : 0.0)),
+                              float(col->radius)};
         // Skip floors strictly below the agent probe sphere
-        if (b.position.y + ext.y < probeY - agentRadius * 0.5)
+        if (pos.y + ext.y < probeY - agentRadius * 0.5)
             continue;
-        obstacles.push_back(b);
+        obstacles.push_back({pos, ext});
     }
 
     struct ActiveTerrain {
@@ -52,9 +59,7 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
     }
     const double minWalkableNormalY = std::cos(42.0 * pi / 180.0);
 
-    RigidBody probe;
-    probe.shape = Shape::Sphere;
-    probe.radius = std::max(0.05, agentRadius);
+    const float probeR = float(std::max(0.05, agentRadius));
 
     for (int gz = 0; gz < h; ++gz) {
         for (int gx = 0; gx < w; ++gx) {
@@ -81,13 +86,11 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
                 grid.setBlocked(gx, gz, true);
                 continue;
             }
-            probe.position = {cellPos.x, groundY + probeY, cellPos.z};
+            Vec3 probePos{cellPos.x, float(groundY + probeY), cellPos.z};
             for (const auto &obs : obstacles) {
-                Vec3 ext = obs.extent();
-                if (std::abs(probe.position.x - obs.position.x) > ext.x + probe.radius ||
-                    std::abs(probe.position.z - obs.position.z) > ext.z + probe.radius)
-                    continue;
-                if (CollisionWorld::pair(probe, obs)) {
+                if (std::abs(probePos.x - obs.center.x) <= obs.extent.x + probeR &&
+                    std::abs(probePos.y - obs.center.y) <= obs.extent.y + probeR &&
+                    std::abs(probePos.z - obs.center.z) <= obs.extent.z + probeR) {
                     grid.setBlocked(gx, gz, true);
                     break;
                 }
@@ -108,54 +111,40 @@ void NavGrid::setBlocked(int x, int z, bool blocked, std::uint8_t unblockedCost)
 
 void NavGrid::markBoxObstacle(Vec3 center, Vec3 half, Quat orientation, double agentRadius,
                               bool blocked, std::uint8_t unblockedCost) {
-    RigidBody box;
-    box.shape = Shape::Box;
-    box.position = {center.x, 0.0, center.z};
-    box.half = {half.x, std::max(1.0f, half.y), half.z};
-    box.orientation = glm::normalize(orientation);
-    Vec3 ext = box.extent();
+    Quat invQ = glm::inverse(glm::normalize(orientation));
+    Vec3 ext{std::abs(half.x) + std::abs(half.z), half.y, std::abs(half.x) + std::abs(half.z)};
 
     NavCell lo = worldToGrid({center.x - ext.x - agentRadius, 0.0, center.z - ext.z - agentRadius});
     NavCell hi = worldToGrid({center.x + ext.x + agentRadius, 0.0, center.z + ext.z + agentRadius});
     int x0 = std::max(0, lo.x), x1 = std::min(width_ - 1, hi.x);
     int z0 = std::max(0, lo.z), z1 = std::min(height_ - 1, hi.z);
 
-    RigidBody probe;
-    probe.shape = Shape::Sphere;
-    probe.radius = std::max(0.02, agentRadius);
-
+    float rad = float(std::max(0.02, agentRadius));
     for (int gz = z0; gz <= z1; ++gz) {
         for (int gx = x0; gx <= x1; ++gx) {
-            probe.position = gridToWorld({gx, gz}, 0.0);
-            if (CollisionWorld::pair(probe, box))
+            Vec3 d = rotateVec(invQ, gridToWorld({gx, gz}, center.y) - center);
+            if (std::abs(d.x) <= half.x + rad && std::abs(d.z) <= half.z + rad)
                 setBlocked(gx, gz, blocked, unblockedCost);
         }
     }
 }
 
 void NavGrid::markCostZone(Vec3 center, Vec3 half, Quat orientation, std::uint8_t cost) {
-    RigidBody box;
-    box.shape = Shape::Box;
-    box.position = {center.x, 0.0, center.z};
-    box.half = {half.x, std::max(1.0f, half.y), half.z};
-    box.orientation = glm::normalize(orientation);
-    Vec3 ext = box.extent();
+    Quat invQ = glm::inverse(glm::normalize(orientation));
+    Vec3 ext{std::abs(half.x) + std::abs(half.z), half.y, std::abs(half.x) + std::abs(half.z)};
 
     NavCell lo = worldToGrid({center.x - ext.x, 0.0, center.z - ext.z});
     NavCell hi = worldToGrid({center.x + ext.x, 0.0, center.z + ext.z});
     int x0 = std::max(0, lo.x), x1 = std::min(width_ - 1, hi.x);
     int z0 = std::max(0, lo.z), z1 = std::min(height_ - 1, hi.z);
 
-    RigidBody probe;
-    probe.shape = Shape::Sphere;
-    probe.radius = cellSize_ * 0.25;
-
+    float rad = float(cellSize_ * 0.25);
     for (int gz = z0; gz <= z1; ++gz) {
         for (int gx = x0; gx <= x1; ++gx) {
             if (!isWalkable(gx, gz) && cost > 0)
                 continue;
-            probe.position = gridToWorld({gx, gz}, 0.0);
-            if (CollisionWorld::pair(probe, box))
+            Vec3 d = rotateVec(invQ, gridToWorld({gx, gz}, center.y) - center);
+            if (std::abs(d.x) <= half.x + rad && std::abs(d.z) <= half.z + rad)
                 setCost(gx, gz, cost);
         }
     }

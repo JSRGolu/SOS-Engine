@@ -6,13 +6,19 @@
 
 namespace sos {
 
+Scene::Scene() : physics(std::make_unique<JoltWorld>()) {}
+
 Scene::~Scene() {
+    if (physics)
+        physics->clear();
     registry_.clear();
     uuidMap_.clear();
 }
 
 void Scene::clear() {
     ++sceneGeneration;
+    if (physics)
+        physics->clear();
     registry_.clear();
     uuidMap_.clear();
     previous.clear();
@@ -294,7 +300,8 @@ void Scene::fixed(double dt) {
             }
         }
     }
-    simulate(dt);
+    if (physics)
+        physics->step(dt, *this);
 }
 
 void Scene::tick(double dt, const GameInput &frame) {

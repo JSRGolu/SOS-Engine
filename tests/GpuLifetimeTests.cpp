@@ -59,7 +59,7 @@ int main(int argc, char **argv) try {
     Entity terrain = scene.spawn("Terrain", {0.0f, 0.0f, 0.0f});
     {
         TerrainComponent tc;
-        tc.asset = TerrainAsset::createFlat(65, 1.0f);
+        tc.asset = TerrainAsset::createFlat(64, 1.0f);
         terrain.emplace<TerrainComponent>(std::move(tc));
     }
 

@@ -1,10 +1,11 @@
 #pragma once
 #include "core/Math.hpp"
-#include "physics/PhysicsEngine.hpp"
+#include "physics/Ray.hpp"
 #include "render/MaterialAsset.hpp"
 #include "scene/ColliderComponent.hpp"
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,16 +41,22 @@ struct TerrainRayHit {
 };
 
 /// Authored blank-canvas heightfield terrain (pure headless SosCore).
-/// Supports power-of-two + 1 grids (65..513), 4-layer RGBA8 PBR splatmap, hole masks,
-/// chunked 32x32 dirty-patch streaming, exact barycentric collision, and fast DDA raycasts.
+/// 1:1 aligned with Jolt HeightFieldShape (64/128/256/512, row-major float heights,
+/// FLT_MAX hole sentinel, dirty-rect sub-updates).
 struct TerrainAsset {
     static constexpr int kPatchCells = 32;
+    static constexpr float kNoCollisionHeight = std::numeric_limits<float>::max();
 
-    int width = 129;        // vertex columns (cells = width - 1)
-    int height = 129;       // vertex rows    (cells = height - 1)
+    struct DirtyRect {
+        int minX = 0, minZ = 0, maxX = 0, maxZ = 0;
+        bool dirty = false;
+    };
+
+    int width = 128;        // vertex columns (1:1 with Jolt mSampleCount)
+    int height = 128;       // vertex rows
     float cellSize = 1.0f;  // world meters per cell
 
-    std::vector<float> heights;        // width * height
+    std::vector<float> heights;        // width * height (kNoCollisionHeight = hole)
     std::vector<std::uint8_t> splats;  // width * height * 4 (RGBA8 weights summing to 255)
     std::vector<std::uint8_t> holes;   // (width - 1) * (height - 1) (0 = solid, 1 = hole)
     std::array<TerrainLayer, 4> layers{};
@@ -60,13 +67,14 @@ struct TerrainAsset {
     std::vector<TerrainPatch> patches;
     std::uint64_t splatVersion = 1;
     std::uint64_t layoutVersion = 1;
+    DirtyRect physicsDirtyRect{};
 
     TerrainAsset();
 
     /// Resets terrain to a flat blank canvas at y = 0.0 with default 4-layer PBR palette.
-    void reset(int newWidth = 129, int newHeight = 129, float newCellSize = 1.0f);
+    void reset(int newWidth = 128, int newHeight = 128, float newCellSize = 1.0f);
 
-    static std::shared_ptr<TerrainAsset> createFlat(int gridSize = 129, float cellSize = 1.0f);
+    static std::shared_ptr<TerrainAsset> createFlat(int gridSize = 128, float cellSize = 1.0f);
 
     bool valid() const {
         return width >= 2 && height >= 2 && cellSize > 1e-4f &&
@@ -92,8 +100,10 @@ struct TerrainAsset {
 
     float heightAt(int x, int z) const;
     void setHeightAt(int x, int z, float y);
+    bool isHoleSample(int x, int z) const;
     bool isCellHole(int cx, int cz) const;
     void setCellHole(int cx, int cz, bool hole);
+    void clearPhysicsDirtyRect() { physicsDirtyRect.dirty = false; }
 
     std::array<std::uint8_t, 4> splatAt(int x, int z) const;
     void setSplatAt(int x, int z, std::array<std::uint8_t, 4> w);

@@ -684,7 +684,7 @@ void testMilestone4TerrainDebugAndUiDesigner() {
     s.buildBlank();
     UndoStack undo;
     EditorState state;
-    state.newTerrainSizeIdx = 0; // 65x65
+    state.newTerrainSizeIdx = 0; // 64x64
     state.newTerrainCellSize = 1.0f;
     std::uint64_t tid = EditorPanels::createEntity(s, undo, state, CreateEntityKind::Terrain);
     Entity tEnt = s.find(tid);
@@ -755,9 +755,9 @@ void testMilestone4TerrainDebugAndUiDesigner() {
           "spawnWaterPlane creates planar-reflective water plane");
 
     // 3. Live Physics collision + Raycast + Slope/Hole-aware NavGrid on authored terrain
-    auto rayHit = s.physics.raycast(s, Ray{{0.0, 20.0, 0.0}, {0.0, -1.0, 0.0}}, 50.0);
+    auto rayHit = s.physics->raycast(s, Ray{{0.0, 20.0, 0.0}, {0.0, -1.0, 0.0}}, 50.0);
     check(rayHit && rayHit->entity == tEnt.id() && std::abs(rayHit->point.y - sculptedY) < 0.05,
-          "PhysicsEngine::raycast hits authored TerrainComponent accurately");
+          "JoltWorld::raycast hits authored TerrainComponent accurately");
 
     Entity ball = s.spawn("TestBall", {0.0, sculptedY + 1.2, 0.0});
     ball.emplace<ColliderComponent>(Shape::Sphere, Vec3{}, 0.5);

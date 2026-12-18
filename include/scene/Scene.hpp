@@ -2,7 +2,7 @@
 #include "core/FixedClock.hpp"
 #include "game/GameInput.hpp"
 #include "game/HudCanvas.hpp"
-#include "physics/PhysicsEngine.hpp"
+#include "physics/JoltWorld.hpp"
 #include "render/CameraRig.hpp"
 #include "scene/Entity.hpp"
 #include "scene/ProceduralWorld.hpp"
@@ -55,6 +55,7 @@ class Scene {
     virtual void onUpdate(double) {}
 
   public:
+    Scene();
     virtual ~Scene();
     virtual void build() = 0;
     virtual void drawHud(HudCanvas &) const {}
@@ -62,7 +63,7 @@ class Scene {
     virtual void drawUi(UiContext &) {}
 
     WorldState terrain;
-    PhysicsEngine physics{terrain};
+    std::unique_ptr<JoltWorld> physics;
     std::unique_ptr<ProceduralWorld> procedural;
     SceneLighting lighting;
     SceneAudio audio;
