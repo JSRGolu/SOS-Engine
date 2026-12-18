@@ -22,20 +22,22 @@ bool iequals(std::string_view a, std::string_view b) {
 } // namespace
 
 void ScriptBehavior::ensureStates() {
-    auto &e = entity();
-    if (!e.script)
+    auto e = entity();
+    const auto *sc = e.tryGet<ScriptComponent>();
+    if (!sc)
         return;
-    const std::size_t n = e.script->rules.size();
+    const std::size_t n = sc->rules.size();
     if (states_.size() != n)
         states_.resize(n);
+    const auto *pl = e.tryGet<PointLightComponent>();
     for (std::size_t i = 0; i < n; ++i) {
         if (!states_[i].initialized) {
             states_[i].initialized = true;
-            states_[i].startY = e.transform.position.y;
-            if (e.pointLight && e.pointLight->intensity > 0.f)
-                states_[i].savedLightIntensity = e.pointLight->intensity;
+            states_[i].startY = e.transform().position.y;
+            if (pl && pl->intensity > 0.f)
+                states_[i].savedLightIntensity = pl->intensity;
             else
-                states_[i].savedLightIntensity = std::max(0.1f, e.script->rules[i].floatParam);
+                states_[i].savedLightIntensity = std::max(0.1f, sc->rules[i].floatParam);
         }
     }
 }
@@ -61,56 +63,56 @@ bool ScriptBehavior::checkKeyPressed(std::string_view keyName) const {
 
 void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double dt,
                                    bool continuous) {
-    auto &e = entity();
-    const double scale = continuous ? dt : 1.0;
+    auto e = entity();
+    const float scale = continuous ? float(dt) : 1.0f;
 
     switch (rule.action) {
-    case ScriptAction::Rotate:
-        e.transform.rotation += rule.vecParam * scale;
-        e.transform.orientation.reset();
+    case ScriptAction::Rotate: {
+        auto &tr = e.transform();
+        tr.rotation += rule.vecParam * scale;
+        tr.orientation.reset();
         break;
+    }
     case ScriptAction::Translate:
-        e.transform.position += rule.vecParam * scale;
+        e.transform().position += rule.vecParam * scale;
         break;
     case ScriptAction::OscillateY:
         st.elapsed += continuous ? dt : double(std::max(0.01f, rule.interval));
-        e.transform.position.y =
-            st.startY + std::sin(st.elapsed * double(rule.floatParam)) * rule.vecParam.y;
+        e.transform().position.y =
+            float(st.startY + std::sin(st.elapsed * double(rule.floatParam)) * rule.vecParam.y);
         break;
     case ScriptAction::SetVelocity:
-        if (e.body)
-            e.body->velocity = rule.vecParam;
+        if (auto *rb = e.tryGet<RigidBodyComponent>())
+            rb->velocity = rule.vecParam;
         break;
     case ScriptAction::ToggleLight:
-        if (e.pointLight) {
-            if (e.pointLight->intensity > 0.001f) {
-                st.savedLightIntensity = e.pointLight->intensity;
-                e.pointLight->intensity = 0.f;
+        if (auto *pl = e.tryGet<PointLightComponent>()) {
+            if (pl->intensity > 0.001f) {
+                st.savedLightIntensity = pl->intensity;
+                pl->intensity = 0.f;
             } else {
-                e.pointLight->intensity =
+                pl->intensity =
                     st.savedLightIntensity > 0.001f ? st.savedLightIntensity
                                                     : std::max(0.5f, rule.floatParam);
             }
         }
         break;
     case ScriptAction::SetVisible:
-        if (e.mesh)
-            e.mesh->visible = (rule.floatParam > 0.5f);
+        if (auto *mc = e.tryGet<MeshComponent>())
+            mc->visible = (rule.floatParam > 0.5f);
         break;
     case ScriptAction::EmitParticles:
-        if (e.particles)
-            e.particles->emitBurst(unsigned(std::max(1, int(std::lround(rule.floatParam)))));
+        if (auto *pt = e.tryGet<ParticleEmitterComponent>())
+            pt->emitBurst(unsigned(std::max(1, int(std::lround(rule.floatParam)))));
         break;
     case ScriptAction::PlaySound:
-        if (e.audioSource && e.audioSource->clip) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>(); as && as->clip) {
             auto wt = scene().worldTransform(e, false);
-            if (e.audioSource->spatial) {
-                scene().audio.playAt(e.audioSource->clip, wt.position, e.audioSource->volume,
-                                     e.audioSource->pitch, e.audioSource->minDistance,
-                                     e.audioSource->maxDistance, e.audioSource->reverbSend);
+            if (as->spatial) {
+                scene().audio.playAt(as->clip, wt.position, as->volume, as->pitch, as->minDistance,
+                                     as->maxDistance, as->reverbSend);
             } else {
-                scene().audio.playOneShot(e.audioSource->clip, e.audioSource->volume,
-                                          e.audioSource->pitch, e.audioSource->bus);
+                scene().audio.playOneShot(as->clip, as->volume, as->pitch, as->bus);
             }
         }
         break;
@@ -128,24 +130,26 @@ void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double
 }
 
 void ScriptBehavior::onStart() {
-    auto &e = entity();
-    if (!e.script || !e.script->enabled)
+    auto e = entity();
+    const auto *sc = e.tryGet<ScriptComponent>();
+    if (!sc || !sc->enabled)
         return;
     ensureStates();
-    for (std::size_t i = 0; i < e.script->rules.size(); ++i) {
-        const auto &r = e.script->rules[i];
+    for (std::size_t i = 0; i < sc->rules.size(); ++i) {
+        const auto &r = sc->rules[i];
         if (r.enabled && r.trigger == ScriptTrigger::OnStart)
             executeAction(r, states_[i], 0.0, false);
     }
 }
 
 void ScriptBehavior::onUpdate(double dt) {
-    auto &e = entity();
-    if (!e.script || !e.script->enabled)
+    auto e = entity();
+    const auto *sc = e.tryGet<ScriptComponent>();
+    if (!sc || !sc->enabled)
         return;
     ensureStates();
-    for (std::size_t i = 0; i < e.script->rules.size(); ++i) {
-        const auto &r = e.script->rules[i];
+    for (std::size_t i = 0; i < sc->rules.size(); ++i) {
+        const auto &r = sc->rules[i];
         if (!r.enabled)
             continue;
         auto &st = states_[i];
@@ -166,24 +170,26 @@ void ScriptBehavior::onUpdate(double dt) {
 }
 
 void ScriptBehavior::onCollisionEnter(Entity *) {
-    auto &e = entity();
-    if (!e.script || !e.script->enabled)
+    auto e = entity();
+    const auto *sc = e.tryGet<ScriptComponent>();
+    if (!sc || !sc->enabled)
         return;
     ensureStates();
-    for (std::size_t i = 0; i < e.script->rules.size(); ++i) {
-        const auto &r = e.script->rules[i];
+    for (std::size_t i = 0; i < sc->rules.size(); ++i) {
+        const auto &r = sc->rules[i];
         if (r.enabled && r.trigger == ScriptTrigger::OnCollisionEnter)
             executeAction(r, states_[i], 0.0, false);
     }
 }
 
 void ScriptBehavior::onTriggerEnter(Entity *) {
-    auto &e = entity();
-    if (!e.script || !e.script->enabled)
+    auto e = entity();
+    const auto *sc = e.tryGet<ScriptComponent>();
+    if (!sc || !sc->enabled)
         return;
     ensureStates();
-    for (std::size_t i = 0; i < e.script->rules.size(); ++i) {
-        const auto &r = e.script->rules[i];
+    for (std::size_t i = 0; i < sc->rules.size(); ++i) {
+        const auto &r = sc->rules[i];
         if (r.enabled && r.trigger == ScriptTrigger::OnTriggerEnter)
             executeAction(r, states_[i], 0.0, false);
     }

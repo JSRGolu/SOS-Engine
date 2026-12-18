@@ -46,8 +46,8 @@ struct Run final : CommandReceiver {
     void spawnBody() override {
         RigidBody box;
         box.shape = Shape::Box;
-        box.position = player.camera.position + player.camera.forward() * 2;
-        box.velocity = player.camera.forward() * 7;
+        box.position = player.camera.position + player.camera.forward() * 2.0f;
+        box.velocity = player.camera.forward() * 7.0f;
         require(physics.spawn(box), "Spawn in resident tile failed");
     }
     void stream() {
@@ -107,8 +107,8 @@ struct Run final : CommandReceiver {
         for (bool fly: {false,true}) {
             for (double pitch: {-2000.,2000.}) {
                 for (auto [key,axis]: {std::pair{Scan::W,forward},{Scan::Up,forward},
-                    {Scan::S,forward*(-1)},{Scan::Down,forward*(-1)},{Scan::A,right*(-1)},
-                    {Scan::Left,right*(-1)},{Scan::D,right},{Scan::Right,right}})
+                    {Scan::S,forward*(-1.0f)},{Scan::Down,forward*(-1.0f)},{Scan::A,right*(-1.0f)},
+                    {Scan::Left,right*(-1.0f)},{Scan::D,right},{Scan::Right,right}})
                     require(travel(key,fly,false,pitch,axis) > .02,"Held key failed directional displacement");
             }
             auto walk = travel(Scan::W,fly,false,0,forward);

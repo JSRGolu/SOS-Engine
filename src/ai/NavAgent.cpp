@@ -46,24 +46,24 @@ Vec3 NavAgent::computeVelocity(Vec3 position, std::span<const Vec3> neighbors) {
         desiredSpeed = speed * std::clamp(dist / slowdownRadius, 0.15, 1.0);
     }
 
-    Vec3 desired = dist > 1e-6 ? toTarget * (desiredSpeed / dist) : Vec3{};
+    Vec3 desired = dist > 1e-6 ? toTarget * float(desiredSpeed / dist) : Vec3{};
 
     // Smooth inverse-distance local separation from sibling agents
     if (!neighbors.empty() && separationRadius > 1e-4 && separationWeight > 0.0) {
         Vec3 sep{};
         for (const Vec3 &other : neighbors) {
             Vec3 away = position - other;
-            away.y = 0.0;
+            away.y = 0.0f;
             double d = length(away);
             if (d > 1e-4 && d < separationRadius) {
                 double factor = (separationRadius - d) / separationRadius;
-                sep += away * (factor / d);
+                sep += away * float(factor / d);
             }
         }
-        desired += sep * separationWeight;
+        desired += sep * float(separationWeight);
         double mag = length(desired);
         if (mag > speed * 1.15)
-            desired = desired * ((speed * 1.15) / mag);
+            desired = desired * float((speed * 1.15) / mag);
     }
     return desired;
 }
@@ -89,32 +89,35 @@ bool NavAgentBehavior::setDestination(Vec3 goal) {
 void NavAgentBehavior::onFixedUpdate(double dt) {
     if (!hasOwner())
         return;
-    Vec3 pos = entity().transform.position;
+    auto self = entity();
+    Vec3 pos = self.transform().position;
     std::vector<Vec3> neighbors;
     if (!siblingIds.empty()) {
         neighbors.reserve(siblingIds.size());
         for (auto id : siblingIds) {
-            if (id == entity().id)
+            if (id == self.uuid())
                 continue;
-            if (Entity *sib = scene().find(id))
-                neighbors.push_back(sib->transform.position);
+            if (Entity sib = scene().find(id))
+                neighbors.push_back(sib.transform().position);
         }
     }
     Vec3 vel = agent_.computeVelocity(pos, neighbors);
-    if (entity().body) {
+    if (auto *rb = self.tryGet<RigidBodyComponent>()) {
         double gain = 1.0 - std::exp(-dt * 14.0);
-        entity().body->velocity.x += (vel.x - entity().body->velocity.x) * gain;
-        entity().body->velocity.z += (vel.z - entity().body->velocity.z) * gain;
+        rb->velocity.x += float((vel.x - rb->velocity.x) * gain);
+        rb->velocity.z += float((vel.z - rb->velocity.z) * gain);
     } else {
-        entity().transform.position.x += vel.x * dt;
-        entity().transform.position.z += vel.z * dt;
+        auto &tr = self.transform();
+        tr.position.x += float(vel.x * dt);
+        tr.position.z += float(vel.z * dt);
     }
     if (rotateToVelocity) {
         double spd = std::hypot(vel.x, vel.z);
         if (spd > 0.2) {
             double targetYaw = std::atan2(vel.x, -vel.z);
-            double diff = std::remainder(targetYaw - entity().transform.rotation.y, 2.0 * pi);
-            entity().transform.rotation.y += diff * (1.0 - std::exp(-dt * turnSpeed));
+            auto &tr = self.transform();
+            double diff = std::remainder(targetYaw - tr.rotation.y, 2.0 * pi);
+            tr.rotation.y += float(diff * (1.0 - std::exp(-dt * turnSpeed)));
         }
     }
 }

@@ -44,16 +44,19 @@ void testSceneAndSerializerM1() {
     EditorScene s;
     s.buildBlank();
 
-    auto &a = s.spawnWithId(10, "Root", {1, 2, 3});
-    a.mesh = MeshComponent{PrimitiveFactory::createCube()};
-    a.mesh->sourceTag = "cube";
-    a.mesh->maxDrawDistance = 120.f;
-    a.mesh->shadowMaxDistance = 60.f;
-    a.particles = ParticleEmitterComponent::sparks();
-    a.particles->seed = 0xCAFEBABE12345678ull; // > 2^53 to verify lossless 64-bit seed!
+    Entity a = s.spawnWithId(10, "Root", {1, 2, 3});
+    {
+        MeshComponent mc{PrimitiveFactory::createCube()};
+        mc.sourceTag = "cube";
+        mc.maxDrawDistance = 120.f;
+        mc.shadowMaxDistance = 60.f;
+        a.emplace<MeshComponent>(std::move(mc));
+    }
+    auto &aPart = a.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::sparks());
+    aPart.seed = 0xCAFEBABE12345678ull; // > 2^53 to verify lossless 64-bit seed!
 
-    auto &b = s.spawnWithId(25, "Child", {0, 1, 0});
-    b.setParent(a.id);
+    Entity b = s.spawnWithId(25, "Child", {0, 1, 0});
+    b.setParent(a.id());
 
     check(s.nextEntityId() == 26, "nextEntityId advances past spawnWithId");
     bool dupThrew = false;
@@ -67,9 +70,9 @@ void testSceneAndSerializerM1() {
     // Edit-mode immediate destruction via flushDestroyed()
     b.destroy();
     s.flushDestroyed();
-    check(s.find(25) == nullptr, "flushDestroyed removes dead entity outside tick()");
-    auto &b2 = s.spawnWithId(25, "ChildRestored", {0, 1, 0});
-    b2.setParent(a.id);
+    check(!s.find(25), "flushDestroyed removes dead entity outside tick()");
+    Entity b2 = s.spawnWithId(25, "ChildRestored", {0, 1, 0});
+    b2.setParent(a.id());
 
     // Custom projection & lighting round-trip
     s.rig.projection = Projection::perspective(Projection::focalFromFovDegrees(72.0), 0.15, 2500.0);
@@ -80,11 +83,13 @@ void testSceneAndSerializerM1() {
     EditorScene s2;
     auto res = SceneSerializer::deserialize(json, s2, true, true);
     check(res.ok && res.entitiesLoaded == 2, "ID-preserving deserialize loads both entities");
-    check(s2.find(10) != nullptr && s2.find(25) != nullptr, "exact IDs preserved");
-    check(s2.find(25)->parentId() == 10, "parent link preserved");
+    check(bool(s2.find(10)) && bool(s2.find(25)), "exact IDs preserved");
+    check(s2.find(25).parentId() == 10, "parent link preserved");
     check(s2.nextEntityId() == 26, "nextEntityId preserved");
-    check(s2.find(10)->particles->seed == 0xCAFEBABE12345678ull, "64-bit particle seed lossless");
-    check(std::abs(s2.find(10)->particles->stretchFactor - a.particles->stretchFactor) < 1e-4f,
+    check(s2.find(10).get<ParticleEmitterComponent>().seed == 0xCAFEBABE12345678ull,
+          "64-bit particle seed lossless");
+    check(std::abs(s2.find(10).get<ParticleEmitterComponent>().stretchFactor -
+                   aPart.stretchFactor) < 1e-4f,
           "sparks stretchFactor preserved");
     check(std::abs(s2.rig.projection.nearPlane - 0.15) < 1e-4 &&
               std::abs(s2.rig.projection.farPlane - 2500.0) < 1e-2,
@@ -118,36 +123,36 @@ void testUndoStackAndReparent() {
     std::uint64_t rootId = EditorPanels::createEntity(s, undo, state, CreateEntityKind::Cube);
     std::uint64_t childId =
         EditorPanels::createEntity(s, undo, state, CreateEntityKind::Sphere, rootId);
-    check(s.find(rootId) != nullptr && s.find(childId) != nullptr, "created parent & child");
+    check(bool(s.find(rootId)) && bool(s.find(childId)), "created parent & child");
     check(undo.isDirty(), "creating entities marks UndoStack dirty");
 
     // Move root
-    TransformComponent before = s.find(rootId)->transform;
-    s.find(rootId)->transform.position = {4, 2, -3};
-    TransformComponent after = s.find(rootId)->transform;
+    TransformComponent before = s.find(rootId).transform();
+    s.find(rootId).transform().position = {4, 2, -3};
+    TransformComponent after = s.find(rootId).transform();
     undo.pushAlreadyExecuted(std::make_unique<TransformCommand>(rootId, before, after));
 
     // Delete subtree -> Undo -> exact IDs & earlier Transform Undo still work!
     check(EditorPanels::deleteEntity(s, undo, state, rootId), "delete subtree");
-    check(s.find(rootId) == nullptr && s.find(childId) == nullptr, "subtree removed");
+    check(!s.find(rootId) && !s.find(childId), "subtree removed");
     check(undo.undo(s), "undo delete subtree");
-    check(s.find(rootId) != nullptr && s.find(childId) != nullptr, "subtree IDs restored");
-    check(s.find(childId)->parentId() == rootId, "child parent link restored");
+    check(bool(s.find(rootId)) && bool(s.find(childId)), "subtree IDs restored");
+    check(s.find(childId).parentId() == rootId, "child parent link restored");
     check(undo.undo(s), "undo earlier transform on restored ID");
-    check(length(s.find(rootId)->transform.position - before.position) < 1e-5,
+    check(length(s.find(rootId).transform().position - before.position) < 1e-5,
           "earlier TransformCommand still targets restored ID");
 
     // World-preserving Reparent across rotated/scaled parent
     std::uint64_t parentB = EditorPanels::createEntity(s, undo, state, CreateEntityKind::Empty);
-    s.find(parentB)->transform.position = {5, 1, 2};
-    s.find(parentB)->transform.rotation = {0, 0.7, 0};
-    s.find(parentB)->transform.scale = {2, 2, 2};
-    Vec3 worldBefore = s.worldTransform(*s.find(childId), false).position;
+    s.find(parentB).transform().position = {5, 1, 2};
+    s.find(parentB).transform().rotation = {0, 0.7, 0};
+    s.find(parentB).transform().scale = {2, 2, 2};
+    Vec3 worldBefore = s.worldTransform(s.find(childId), false).position;
     check(EditorPanels::reparentEntity(s, undo, state, childId, parentB), "reparent child");
-    Vec3 worldAfter = s.worldTransform(*s.find(childId), false).position;
+    Vec3 worldAfter = s.worldTransform(s.find(childId), false).position;
     check(length(worldBefore - worldAfter) < 1e-4, "reparent preserves world position");
     check(undo.undo(s), "undo reparent");
-    check(s.find(childId)->parentId() == rootId, "undo restores previous parent");
+    check(s.find(childId).parentId() == rootId, "undo restores previous parent");
 
     // Dirty flag clears when undoing back to saved cursor
     undo.markSaved();
@@ -166,26 +171,26 @@ void testViewportPicker() {
     FrameSize vp = FrameSize::make({800, 600}, {800, 600}, 1.f);
 
     // Collider-less non-uniformly scaled cube at origin
-    auto &cube = s.spawn("ScaledCube", {0, 0, 0});
-    cube.transform.scale = {2.0, 0.5, 1.5};
-    cube.mesh = MeshComponent{PrimitiveFactory::createCube()};
+    Entity cube = s.spawn("ScaledCube", {0, 0, 0});
+    cube.transform().scale = {2.0, 0.5, 1.5};
+    cube.emplace<MeshComponent>(PrimitiveFactory::createCube());
 
     // Negative-scale mesh behind it
-    auto &neg = s.spawn("NegMesh", {0, 0, -4});
-    neg.transform.scale = {-1.0, 1.0, 1.0};
-    neg.mesh = MeshComponent{PrimitiveFactory::createCube()};
+    Entity neg = s.spawn("NegMesh", {0, 0, -4});
+    neg.transform().scale = {-1.0, 1.0, 1.0};
+    neg.emplace<MeshComponent>(PrimitiveFactory::createCube());
 
     ViewportPicker picker;
     auto sp = cam.worldToScreen({0, 0, 0}, vp);
     auto hit = picker.pick(s, cam, sp.x, sp.y, vp);
-    check(hit.entityId == cube.id, "picks nearest collider-less scaled mesh");
+    check(hit.entityId == cube.id(), "picks nearest collider-less scaled mesh");
 
     // Light icon priority inside/near mesh
-    auto &lamp = s.spawn("Lamp", {0, 0.1, 0});
-    lamp.pointLight = PointLightComponent{};
+    Entity lamp = s.spawn("Lamp", {0, 0.1, 0});
+    lamp.emplace<PointLightComponent>();
     auto lsp = cam.worldToScreen({0, 0.1, 0}, vp);
     auto lhit = picker.pick(s, cam, lsp.x, lsp.y, vp);
-    check(lhit.entityId == lamp.id && lhit.isIcon, "light icon has pick priority");
+    check(lhit.entityId == lamp.id() && lhit.isIcon, "light icon has pick priority");
 
     // Sky miss returns 0
     auto miss = picker.pick(s, cam, 5.0, 5.0, vp);
@@ -200,11 +205,11 @@ void testGizmoController() {
     cam.focusPoint({0, 0, 0}, 3.0);
     FrameSize vp = FrameSize::make({800, 600}, {800, 600}, 1.f);
 
-    auto &parent = s.spawn("Parent", {1, 0, 0});
-    parent.transform.rotation = {0, pi * 0.5, 0};
-    auto &e = s.spawn("Target", {0, 0, 0});
-    e.setParent(parent.id);
-    state.selectedId = e.id;
+    Entity parent = s.spawn("Parent", {1, 0, 0});
+    parent.transform().rotation = {0, pi * 0.5, 0};
+    Entity e = s.spawn("Target", {0, 0, 0});
+    e.setParent(parent.id());
+    state.selectedId = e.id();
     state.tool = GizmoTool::Translate;
     state.space = GizmoSpace::World;
     state.snapEnabled = true;
@@ -239,29 +244,29 @@ void testPieController() {
     // Select dynamic Hero Cube (id 2 in buildDefault)
     std::uint64_t heroId = 0;
     for (const auto &ep : s.entities())
-        if (ep->name == "Hero Cube")
-            heroId = ep->id;
+        if (ep.name() == "Hero Cube")
+            heroId = ep.id();
     check(heroId != 0, "Hero Cube exists in default scene");
     state.selectedId = heroId;
-    Vec3 startPos = s.find(heroId)->transform.position;
+    Vec3 startPos = s.find(heroId).transform().position;
     std::uint64_t origNext = s.nextEntityId();
 
     check(pie.startPlay(s, state), "PIE starts cleanly");
     for (int i = 0; i < 20; ++i)
         s.tick(1.0 / 60.0, {});
-    check(s.find(heroId)->transform.position.y < startPos.y - 0.1,
+    check(s.find(heroId).transform().position.y < startPos.y - 0.1,
           "Hero Cube falls under gravity during PIE");
 
     pie.togglePause(state);
     check(state.mode == EditorMode::Paused, "PIE pauses");
-    double yBeforeStep = s.find(heroId)->transform.position.y;
+    double yBeforeStep = s.find(heroId).transform().position.y;
     pie.stepFrame(s, state);
-    check(s.find(heroId)->transform.position.y < yBeforeStep, "Step advances 1 fixed tick");
+    check(s.find(heroId).transform().position.y < yBeforeStep, "Step advances 1 fixed tick");
 
     check(pie.stopPlay(s, state), "PIE stops and restores snapshot");
     check(state.mode == EditorMode::Edit, "mode returns to Edit");
-    check(state.selectedId == heroId && s.find(heroId) != nullptr, "selection ID preserved");
-    check(length(s.find(heroId)->transform.position - startPos) < 1e-5,
+    check(state.selectedId == heroId && bool(s.find(heroId)), "selection ID preserved");
+    check(length(s.find(heroId).transform().position - startPos) < 1e-5,
           "Hero Cube position restored exactly");
     check(s.nextEntityId() == origNext, "nextEntityId restored exactly");
 }
@@ -292,15 +297,19 @@ void testUiDockAndEditorPanels() {
     check(hasExtTex, "EditorPanels emits ExternalTexture slot 1 for live viewport");
 
     // Frame 2: Selected entity inspector smoke (test every component type)
-    auto &full = s.spawn("FullEntity", {0, 1, 0});
-    full.mesh = MeshComponent{PrimitiveFactory::createCube()};
-    full.mesh->material = MaterialAsset::metal();
-    full.pointLight = PointLightComponent::spot({1, 1, 1}, 2.f, 8.f, {0, -1, 0});
-    full.collider = ColliderComponent{};
-    full.body = RigidBodyComponent{};
-    full.reflectionProbe = ReflectionProbeComponent{};
-    full.particles = ParticleEmitterComponent::fire();
-    state.selectedId = full.id;
+    Entity full = s.spawn("FullEntity", {0, 1, 0});
+    {
+        MeshComponent mc{PrimitiveFactory::createCube()};
+        mc.material = MaterialAsset::metal();
+        full.emplace<MeshComponent>(std::move(mc));
+    }
+    full.emplace<PointLightComponent>(
+        PointLightComponent::spot({1, 1, 1}, 2.f, 8.f, {0, -1, 0}));
+    full.emplace<ColliderComponent>();
+    full.emplace<RigidBodyComponent>();
+    full.emplace<ReflectionProbeComponent>();
+    full.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire());
+    state.selectedId = full.id();
 
     HudCanvas canvas2;
     ui.beginFrame(canvas2, in);
@@ -415,12 +424,13 @@ void testMilestone2WorkspaceAssetsAndSerialization() {
 
     std::uint64_t mRoot = AssetActions::spawnModelAsset(
         s, undo, state, ws, cache, "Assets/Models/tri.obj", {2.0, 0.0, -1.0});
-    check(mRoot != 0 && s.find(mRoot) != nullptr, "spawns OBJ model asset");
+    check(mRoot != 0 && bool(s.find(mRoot)), "spawns OBJ model asset");
 
     // Find mesh child (ObjLoader creates a node entity under root)
-    std::uint64_t meshEntId = s.find(mRoot)->mesh ? mRoot : s.find(mRoot)->children()[0];
-    check(s.find(meshEntId) && s.find(meshEntId)->mesh &&
-              s.find(meshEntId)->mesh->sourceTag.rfind("asset:", 0) == 0,
+    std::uint64_t meshEntId =
+        s.find(mRoot).has<MeshComponent>() ? mRoot : s.find(mRoot).children()[0];
+    check(s.find(meshEntId) && s.find(meshEntId).has<MeshComponent>() &&
+              s.find(meshEntId).get<MeshComponent>().sourceTag.rfind("asset:", 0) == 0,
           "spawnInto tags MeshComponent with project-relative asset: sourceTag");
 
     check(AssetActions::applyMaterialAssetToEntity(s, undo, state, ws, cache, meshEntId, matRel),
@@ -446,15 +456,17 @@ void testMilestone2WorkspaceAssetsAndSerialization() {
     AssetCache freshCache;
     auto loadRes =
         SceneSerializer::loadFile(scenePath, loaded, true, ws.serializeOptions(&freshCache, true));
-    check(loadRes.ok && loaded.find(meshEntId) != nullptr, "reloads M2 scene with IDs");
-    const Entity *le = loaded.find(meshEntId);
-    check(le->mesh && le->mesh->asset && !le->mesh->asset->empty(),
+    check(loadRes.ok && bool(loaded.find(meshEntId)), "reloads M2 scene with IDs");
+    Entity le = loaded.find(meshEntId);
+    const auto *leMesh = le ? le.tryGet<MeshComponent>() : nullptr;
+    check(leMesh && leMesh->asset && !leMesh->asset->empty(),
           "OBJ mesh geometry restored from asset: sourceTag");
-    check(le->mesh->material && le->mesh->material->customAlbedo &&
-              le->mesh->material->customNormal,
+    check(leMesh && leMesh->material && leMesh->material->customAlbedo &&
+              leMesh->material->customNormal,
           "6-channel custom textures restored on scene load");
-    const Entity *la = loaded.find(mRoot);
-    check(la && la->audioSource && la->audioSource->clip && la->audioSource->clip->valid(),
+    Entity la = loaded.find(mRoot);
+    const auto *laAud = la ? la.tryGet<AudioSourceComponent>() : nullptr;
+    check(la && laAud && laAud->clip && laAud->clip->valid(),
           "AudioSourceComponent clip restored on scene load");
     check(loaded.audio.reverb() == ReverbPreset::Hall &&
               std::abs(loaded.audio.busVolume(AudioBus::Music) - 0.45f) < 1e-4f,
@@ -465,9 +477,9 @@ void testMilestone2WorkspaceAssetsAndSerialization() {
     check(!pfbRel.empty(), "saves .sosprefab.json");
     std::uint64_t instId = AssetActions::instantiatePrefabAsset(
         s, undo, state, ws, cache, pfbRel, {8.0, 1.0, 4.0});
-    check(instId != 0 && length(s.find(instId)->transform.position - Vec3{8, 1, 4}) < 1e-4,
+    check(instId != 0 && length(s.find(instId).transform().position - Vec3{8, 1, 4}) < 1e-4,
           "instantiates prefab at target position");
-    check(undo.undo(s) && s.find(instId) == nullptr, "Undo removes instantiated prefab");
+    check(undo.undo(s) && !s.find(instId), "Undo removes instantiated prefab");
 
     // Unified UiContext Drag-and-Drop test
     UiContext ui;
@@ -545,27 +557,29 @@ void testMilestone3EffectsAtmosphereAndAudio() {
     // 2. Scene::stepEffects advances particles & trails WITHOUT stepping physics bodies
     EditorScene s;
     s.buildBlank();
-    auto &rbEnt = s.spawn("FallingBox", {0, 5, 0});
-    rbEnt.body = RigidBodyComponent{};
-    auto &fxEnt = s.spawn("VfxNode", {1, 2, 0});
-    fxEnt.particles = ParticleEmitterComponent::fire();
-    fxEnt.trail = TrailComponent{};
-    auto &probeEnt = s.spawn("Probe", {0, 2, 0});
-    probeEnt.reflectionProbe = ReflectionProbeComponent{12.f, 1.f, false};
+    Entity rbEnt = s.spawn("FallingBox", {0, 5, 0});
+    rbEnt.emplace<RigidBodyComponent>();
+    Entity fxEnt = s.spawn("VfxNode", {1, 2, 0});
+    fxEnt.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire());
+    fxEnt.emplace<TrailComponent>();
+    Entity probeEnt = s.spawn("Probe", {0, 2, 0});
+    probeEnt.emplace<ReflectionProbeComponent>(12.f, 1.f, false);
 
     for (int i = 0; i < 10; ++i) {
-        fxEnt.transform.position.x += 0.2;
+        fxEnt.transform().position.x += 0.2f;
         s.stepEffects(1.0 / 60.0);
     }
-    check(std::abs(rbEnt.transform.position.y - 5.0) < 1e-9,
+    check(std::abs(rbEnt.transform().position.y - 5.0) < 1e-9,
           "stepEffects does not simulate physics bodies");
-    check(!fxEnt.particles->live.empty(), "stepEffects advances particle emitters");
-    check(fxEnt.trail->points.size() >= 3, "stepEffects advances ribbon trails");
+    check(!fxEnt.get<ParticleEmitterComponent>().live.empty(),
+          "stepEffects advances particle emitters");
+    check(fxEnt.get<TrailComponent>().points.size() >= 3, "stepEffects advances ribbon trails");
 
     // 3. Scene::invalidateReflectionProbes marks probes dirty
-    check(!probeEnt.reflectionProbe->dirty, "probe starts clean");
+    check(!probeEnt.get<ReflectionProbeComponent>().dirty, "probe starts clean");
     s.invalidateReflectionProbes();
-    check(probeEnt.reflectionProbe->dirty, "invalidateReflectionProbes marks probe dirty");
+    check(probeEnt.get<ReflectionProbeComponent>().dirty,
+          "invalidateReflectionProbes marks probe dirty");
 
     // 4. TimeOfDay::apply respects autoEnableNightStars=false while default true sets it
     SceneLighting lit{};
@@ -582,11 +596,14 @@ void testMilestone3EffectsAtmosphereAndAudio() {
     clip->sampleRate = 48000;
     clip->channels = 1;
     clip->samples.assign(4800, 0.5f);
-    auto &audEnt = s.spawn("Ambience", {0, 1, 0});
-    audEnt.audioSource = AudioSourceComponent{};
-    audEnt.audioSource->clip = clip;
-    audEnt.audioSource->playOnStart = true;
-    audEnt.audioSource->loop = true;
+    Entity audEnt = s.spawn("Ambience", {0, 1, 0});
+    {
+        AudioSourceComponent asc;
+        asc.clip = clip;
+        asc.playOnStart = true;
+        asc.loop = true;
+        audEnt.emplace<AudioSourceComponent>(std::move(asc));
+    }
 
     EditorCamera edCam;
     s.audio.sync(s, 1.0 / 60.0, false, &edCam.camera());
@@ -639,7 +656,7 @@ void testMilestone3EffectsAtmosphereAndAudio() {
     // 7. Headless render of all 4 Effects & Atmosphere sub-tabs
     EditorState state;
     EditorPanels panels;
-    state.selectedId = fxEnt.id;
+    state.selectedId = fxEnt.id();
     state.dock.showBottom = true;
     state.bottomTab = 1; // EFFECTS
     UiContext ui;
@@ -670,10 +687,11 @@ void testMilestone4TerrainDebugAndUiDesigner() {
     state.newTerrainSizeIdx = 0; // 65x65
     state.newTerrainCellSize = 1.0f;
     std::uint64_t tid = EditorPanels::createEntity(s, undo, state, CreateEntityKind::Terrain);
-    Entity *tEnt = s.find(tid);
-    check(tEnt && tEnt->terrain && tEnt->terrain->asset && tEnt->terrain->asset->valid(),
+    Entity tEnt = s.find(tid);
+    auto *tComp = tEnt ? tEnt.tryGet<TerrainComponent>() : nullptr;
+    check(tEnt && tComp && tComp->asset && tComp->asset->valid(),
           "creates flat blank-canvas terrain entity");
-    auto &ta = *tEnt->terrain->asset;
+    auto &ta = *tComp->asset;
     check(std::abs(ta.sampleHeight(0.0, 0.0)) < 1e-6, "blank terrain starts flat at y=0");
 
     // 2. Sculpt Raise + Dirty-Rect Undo/Redo + Paint + Hole + Foliage Scatter
@@ -725,29 +743,30 @@ void testMilestone4TerrainDebugAndUiDesigner() {
     cfg.mode = TerrainBrushMode::FoliageScatter;
     cfg.radius = 8.0f;
     brushTool.applyStamp(s, tid, {-8.0, 0.0, -8.0}, 0.05, false, cfg);
-    Entity *fol = nullptr;
+    Entity fol;
     for (const auto &ep : s.entities())
-        if (ep->name == "Terrain Foliage" && ep->instancedMesh)
-            fol = ep.get();
-    check(fol && !fol->instancedMesh->instances.empty(),
+        if (ep.name() == "Terrain Foliage" && ep.has<InstancedMeshComponent>())
+            fol = ep;
+    check(fol && !fol.get<InstancedMeshComponent>().instances.empty(),
           "Foliage scatter populates GPU-instanced InstancedMeshComponent");
     std::uint64_t watId = TerrainBrushTool::spawnWaterPlane(s, undo, state, 0.25f, 64.f);
-    check(s.find(watId) && s.find(watId)->mesh && s.find(watId)->mesh->material->planarReflection,
+    check(s.find(watId) && s.find(watId).has<MeshComponent>() &&
+              s.find(watId).get<MeshComponent>().material->planarReflection,
           "spawnWaterPlane creates planar-reflective water plane");
 
     // 3. Live Physics collision + Raycast + Slope/Hole-aware NavGrid on authored terrain
     auto rayHit = s.physics.raycast(s, Ray{{0.0, 20.0, 0.0}, {0.0, -1.0, 0.0}}, 50.0);
-    check(rayHit && rayHit->entity == tEnt && std::abs(rayHit->point.y - sculptedY) < 0.05,
+    check(rayHit && rayHit->entity == tEnt.id() && std::abs(rayHit->point.y - sculptedY) < 0.05,
           "PhysicsEngine::raycast hits authored TerrainComponent accurately");
 
-    auto &ball = s.spawn("TestBall", {0.0, sculptedY + 1.2, 0.0});
-    ball.collider = ColliderComponent{Shape::Sphere, {}, 0.5};
-    ball.body = RigidBodyComponent{};
+    Entity ball = s.spawn("TestBall", {0.0, sculptedY + 1.2, 0.0});
+    ball.emplace<ColliderComponent>(Shape::Sphere, Vec3{}, 0.5);
+    ball.emplace<RigidBodyComponent>();
     GameInput emptyIn{};
     for (int f = 0; f < 90; ++f)
         s.tick(1.0 / 60.0, emptyIn);
-    check(ball.transform.position.y >= sculptedY + 0.35 &&
-              ball.transform.position.y <= sculptedY + 0.85,
+    check(ball.transform().position.y >= sculptedY + 0.35 &&
+              ball.transform().position.y <= sculptedY + 0.85,
           "Dynamic RigidBody collides and rests on sculpted authored terrain");
 
     NavGrid nav = NavGrid::bakeFromScene(s, {-16.0, 0.0, -16.0}, {16.0, 0.0, 16.0}, 1.0, 0.4);
@@ -819,7 +838,7 @@ void testMilestone5ScriptingRuntimeAndExport() {
         void onStart() override {
             if (flag)
                 *flag = true;
-            entity().transform.position.x += boost;
+            entity().transform().position.x += float(boost);
         }
     };
     BehaviorRegistry::global().registerBehavior(
@@ -832,8 +851,8 @@ void testMilestone5ScriptingRuntimeAndExport() {
     // 2. ScriptComponent rules + SceneSerializer round-trip + execution
     EditorScene s;
     s.buildBlank();
-    auto &actor = s.spawn("ScriptedCube", {1.0, 2.0, 0.0});
-    actor.pointLight = PointLightComponent{{1, 1, 1}, 2.5f, 10.f};
+    Entity actor = s.spawn("ScriptedCube", {1.0, 2.0, 0.0});
+    actor.emplace<PointLightComponent>(Vec3{1, 1, 1}, 2.5f, 10.f);
     ScriptComponent sc;
     sc.behaviorId = "M5TestProbe";
     sc.properties["boost"] = "3.5";
@@ -852,24 +871,26 @@ void testMilestone5ScriptingRuntimeAndExport() {
     rLight.trigger = ScriptTrigger::OnStart;
     rLight.action = ScriptAction::ToggleLight;
     sc.rules.push_back(rLight);
-    actor.script = sc;
+    actor.emplace<ScriptComponent>(std::move(sc));
 
     std::string json = SceneSerializer::serialize(s);
     EditorScene s2;
     auto loadRes = SceneSerializer::deserialize(json, s2, true, true);
     check(loadRes.ok, "SceneSerializer round-trips ScriptComponent");
-    Entity *a2 = s2.findByName("ScriptedCube");
-    check(a2 && a2->script && a2->script->behaviorId == "M5TestProbe" &&
-              a2->script->properties["boost"] == "3.5" && a2->script->rules.size() == 3,
+    Entity a2 = s2.findByName("ScriptedCube");
+    const auto *a2Sc = a2 ? a2.tryGet<ScriptComponent>() : nullptr;
+    check(a2 && a2Sc && a2Sc->behaviorId == "M5TestProbe" &&
+              a2Sc->properties.at("boost") == "3.5" && a2Sc->rules.size() == 3,
           "Deserialized ScriptComponent preserves behaviorId, properties, and rules");
 
     GameInput gi{};
     s2.tick(0.1, gi);
-    check(customRan && std::abs(a2->transform.position.x - 4.5) < 1e-4,
+    check(customRan && std::abs(a2.transform().position.x - 4.5) < 1e-4,
           "Custom registered behavior runs onStart and reads property bag");
-    check(a2->pointLight && std::abs(a2->pointLight->intensity) < 1e-4f,
+    const auto *a2Pl = a2.tryGet<PointLightComponent>();
+    check(a2Pl && std::abs(a2Pl->intensity) < 1e-4f,
           "ScriptBehavior OnStart ToggleLight rule executes cleanly");
-    check(std::abs(a2->transform.rotation.y - 0.2) < 1e-4,
+    check(std::abs(a2.transform().rotation.y - 0.2) < 1e-4,
           "ScriptBehavior OnUpdate Rotate rule executes cleanly");
 
     gi.jump = true; // Space
@@ -914,7 +935,7 @@ void testMilestone5ScriptingRuntimeAndExport() {
 
     DataDrivenScene dds(mLoaded.manifest.startupScene, stRes.outputPath);
     dds.build();
-    check(dds.isLoaded() && dds.findByName("ScriptedCube") != nullptr,
+    check(dds.isLoaded() && bool(dds.findByName("ScriptedCube")),
           "DataDrivenScene boots exported scene headlessly");
 
     ExportOptions cppOpt = stOpt;

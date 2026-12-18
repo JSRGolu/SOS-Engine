@@ -65,47 +65,47 @@ void buildWorldGrid(DebugDraw &dbg, Vec3 camPos) {
 
 void buildSceneHelpers(DebugDraw &dbg, const Scene &scene, const EditorState &state,
                        const ViewportPicker &picker) {
-    for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
             continue;
-        const Entity &e = *ep;
         WorldTransform wt = scene.worldTransform(e, false);
-        const bool sel = (e.id == state.selectedId);
+        const bool sel = (e.id() == state.selectedId);
 
-        if (e.pointLight) {
-            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : e.pointLight->color;
+        if (const auto *pl = e.tryGet<PointLightComponent>()) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : pl->color;
             dbg.wireDiamond(wt.position, 0.28, col, 0.92f, sel);
             if (sel) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.pointLight->range, 32, col,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, pl->range, 32, col,
                                0.45f, false);
             }
         }
-        if (e.reflectionProbe) {
+        if (const auto *rp = e.tryGet<ReflectionProbeComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.35, 0.85, 0.96};
             dbg.wireDiamond(wt.position, 0.32, col, 0.92f, sel);
             if (sel) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.reflectionProbe->radius, 32,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, rp->radius, 32,
                                col, 0.40f, false);
             }
         }
-        if (e.audioSource) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.96, 0.62, 0.26};
             dbg.wireDiamond(wt.position, 0.24, col, 0.90f, sel);
-            if (sel && e.audioSource->spatial) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.audioSource->minDistance, 24,
+            if (sel && as->spatial) {
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, as->minDistance, 24,
                                col, 0.55f, false);
             }
         }
-        if (e.particles) {
+        if (e.has<ParticleEmitterComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{1.0, 0.52, 0.22};
             dbg.wireDiamond(wt.position, 0.22, col, 0.88f, sel);
         }
-        if (e.trail) {
+        if (e.has<TrailComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.32, 0.92, 1.0};
             dbg.wireDiamond(wt.position, 0.20, col, 0.88f, sel);
         }
-        if (sel && e.mesh && e.mesh->asset && !e.mesh->asset->empty()) {
-            auto [lo, hi] = picker.meshLocalBounds(*e.mesh->asset);
+        if (const auto *mc = e.tryGet<MeshComponent>();
+            sel && mc && mc->asset && !mc->asset->empty()) {
+            auto [lo, hi] = picker.meshLocalBounds(*mc->asset);
             dbg.wireBox(wt, lo, hi, {0.98, 0.74, 0.26}, 0.85f, false);
         }
     }
@@ -222,8 +222,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (options.smokeTest && workspace.isOpen()) {
             // Seed a prefab inside smoke workspace so Assets Window has Material + Prefab!
             for (const auto &ep : scene.entities()) {
-                if (ep->name == "Hero Cube") {
-                    AssetActions::saveSelectionAsPrefab(scene, workspace, ep->id, "HeroCube");
+                if (ep.name() == "Hero Cube") {
+                    AssetActions::saveSelectionAsPrefab(scene, workspace, ep.id(), "HeroCube");
                     break;
                 }
             }
@@ -517,8 +517,10 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 scene.invalidateReflectionProbes();
                 EditorPanels::createEntity(scene, undo, state, CreateEntityKind::ParticleEmitter, 0,
                                            workspace.serializeOptions(&assetCache));
-                if (Entity *pe = scene.find(state.selectedId); pe && pe->particles)
-                    pe->particles->prewarm(0.5, pe->transform.position);
+                if (Entity pe = scene.find(state.selectedId)) {
+                    if (auto *pt = pe.tryGet<ParticleEmitterComponent>())
+                        pt->prewarm(0.5, pe.transform().position);
+                }
                 EditorPanels::createEntity(scene, undo, state, CreateEntityKind::Trail, 0,
                                            workspace.serializeOptions(&assetCache));
                 state.previewEffectsInEdit = true;
@@ -579,11 +581,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
 
             if (state.centerMode == 0 && terrainBrush.enabled) {
                 if (inViewport && !uiWantsMouse) {
-                    const Entity *activeT =
+                    Entity activeT =
                         TerrainBrushTool::resolveActiveTerrain(scene, state.selectedId);
                     lastTerrainHit = TerrainBrushTool::hitTest(
                         scene, editorCam, vpLocalX, vpLocalY, prevVpFrame,
-                        activeT ? activeT->id : 0);
+                        activeT ? activeT.uuid() : 0);
                 }
                 if (terrainTool.isStroking()) {
                     if (uiIn.mouseDown && lastTerrainHit.hit) {
@@ -658,19 +660,19 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 editorCam.update(camIn);
             }
             if (state.previewEffectsInEdit) {
-                Entity *orbitEnt =
+                Entity orbitEnt =
                     (state.previewTrailOrbit && state.selectedId) ? scene.find(state.selectedId)
-                                                                  : nullptr;
-                if (orbitEnt && orbitEnt->trail) {
-                    auto savedTrail = std::move(orbitEnt->trail);
-                    orbitEnt->trail.reset();
+                                                                  : Entity{};
+                if (orbitEnt && orbitEnt.has<TrailComponent>()) {
+                    TrailComponent savedTrail = std::move(orbitEnt.get<TrailComponent>());
+                    orbitEnt.remove<TrailComponent>();
                     scene.stepEffects(dt);
-                    orbitEnt->trail = std::move(savedTrail);
+                    auto &tr = orbitEnt.emplace<TrailComponent>(std::move(savedTrail));
                     state.trailOrbitAngle += dt * 3.2;
                     const double a = state.trailOrbitAngle;
                     Vec3 orbitOff{std::cos(a) * 1.4, std::sin(a * 2.0) * 0.45, std::sin(a) * 1.4};
-                    WorldTransform wt = scene.worldTransform(*orbitEnt, false);
-                    orbitEnt->trail->step(dt, wt.position + orbitOff);
+                    WorldTransform wt = scene.worldTransform(orbitEnt, false);
+                    tr.step(dt, wt.position + orbitOff);
                 } else {
                     scene.stepEffects(dt);
                 }
@@ -1052,10 +1054,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
             DebugVisualizer::emit(debugDraw, scene, state, dbgFlags,
                                   state.bakedNavGrid ? &(*state.bakedNavGrid) : nullptr);
             if (terrainBrush.enabled && lastTerrainHit.hit) {
-                if (const Entity *te = scene.find(lastTerrainHit.entityId);
-                    te && te->terrain && te->terrain->asset) {
-                    TerrainBrushTool::emitBrushRing(debugDraw, *te->terrain->asset,
-                                                    scene.worldTransform(*te, false).position,
+                Entity te = scene.find(lastTerrainHit.entityId);
+                const auto *ttc = te ? te.tryGet<TerrainComponent>() : nullptr;
+                if (ttc && ttc->asset) {
+                    TerrainBrushTool::emitBrushRing(debugDraw, *ttc->asset,
+                                                    scene.worldTransform(te, false).position,
                                                     lastTerrainHit.worldPos, terrainBrush);
                 }
             }

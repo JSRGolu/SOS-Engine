@@ -25,13 +25,14 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
 
     std::vector<RigidBody> obstacles;
     for (const auto &e : scene.entities()) {
-        if (!e->active() || !e->collider || e->collider->isTrigger)
+        const auto *col = e.tryGet<ColliderComponent>();
+        if (!e.active() || !col || col->isTrigger)
             continue;
-        if ((e->collider->layer & obstacleMask) == 0u)
+        if ((col->layer & obstacleMask) == 0u)
             continue;
-        if (e->body && e->body->inverseMass > 0.0)
+        if (const auto *rb = e.tryGet<RigidBodyComponent>(); rb && rb->inverseMass > 0.0)
             continue; // Ignore dynamic actors during static nav baking
-        RigidBody b = e->shape();
+        RigidBody b = e.shape();
         Vec3 ext = b.extent();
         // Skip floors strictly below the agent probe sphere
         if (b.position.y + ext.y < probeY - agentRadius * 0.5)
@@ -45,8 +46,9 @@ NavGrid NavGrid::bakeFromScene(const Scene &scene, Vec3 minXZ, Vec3 maxXZ, doubl
     };
     std::vector<ActiveTerrain> terrains;
     for (const auto &e : scene.entities()) {
-        if (e->active() && e->terrain && e->terrain->asset && e->terrain->asset->valid())
-            terrains.push_back({e->terrain->asset.get(), scene.worldTransform(*e, false).position});
+        if (const auto *tc = e.tryGet<TerrainComponent>();
+            e.active() && tc && tc->asset && tc->asset->valid())
+            terrains.push_back({tc->asset.get(), scene.worldTransform(e, false).position});
     }
     const double minWalkableNormalY = std::cos(42.0 * pi / 180.0);
 
@@ -109,8 +111,8 @@ void NavGrid::markBoxObstacle(Vec3 center, Vec3 half, Quat orientation, double a
     RigidBody box;
     box.shape = Shape::Box;
     box.position = {center.x, 0.0, center.z};
-    box.half = {half.x, std::max(1.0, half.y), half.z};
-    box.orientation = Quat::normalize(orientation);
+    box.half = {half.x, std::max(1.0f, half.y), half.z};
+    box.orientation = glm::normalize(orientation);
     Vec3 ext = box.extent();
 
     NavCell lo = worldToGrid({center.x - ext.x - agentRadius, 0.0, center.z - ext.z - agentRadius});
@@ -135,8 +137,8 @@ void NavGrid::markCostZone(Vec3 center, Vec3 half, Quat orientation, std::uint8_
     RigidBody box;
     box.shape = Shape::Box;
     box.position = {center.x, 0.0, center.z};
-    box.half = {half.x, std::max(1.0, half.y), half.z};
-    box.orientation = Quat::normalize(orientation);
+    box.half = {half.x, std::max(1.0f, half.y), half.z};
+    box.orientation = glm::normalize(orientation);
     Vec3 ext = box.extent();
 
     NavCell lo = worldToGrid({center.x - ext.x, 0.0, center.z - ext.z});

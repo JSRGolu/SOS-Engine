@@ -31,7 +31,7 @@ class FlyState final : public PlayerState {
         return MotionMode::Fly;
     }
     void update(FirstPersonController &p, double dt) const override {
-        p.camera.position += p.desired(true) * dt;
+        p.camera.position += p.desired(true) * float(dt);
     }
     void fixedUpdate(FirstPersonController &, double) const override {}
     void afterPhysics(FirstPersonController &) const override {}

@@ -9,7 +9,7 @@ namespace sos {
 struct Bone {
     std::string name;
     int nodeIndex = -1; // Index into ModelAsset::nodes
-    Mat4 inverseBind = Mat4::identity();
+    Mat4 inverseBind{1.f};
 };
 
 /// Immutable skeleton shared across instances of a rigged ModelAsset.

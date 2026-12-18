@@ -23,7 +23,7 @@ Vec3 randomDirectionCone(std::uint64_t &rng, Vec3 axis, double maxAngle) {
     double z = cosMax + (1. - cosMax) * rand01(rng);
     double r = std::sqrt(std::max(0., 1. - z * z));
     double phi = rand01(rng) * (2. * pi);
-    return unit(t * (r * std::cos(phi)) + b * (r * std::sin(phi)) + axis * z);
+    return unit(t * float(r * std::cos(phi)) + b * float(r * std::sin(phi)) + axis * float(z));
 }
 } // namespace
 
@@ -54,9 +54,10 @@ void ParticleEmitterComponent::step(double dt, Vec3 worldOrigin, Vec3 worldUp) {
             live.pop_back();
             continue;
         }
-        pt.velocity += gravity * dt;
-        pt.velocity = pt.velocity * damp;
-        pt.position += pt.velocity * dt;
+        const float fdt = float(dt);
+        pt.velocity += gravity * fdt;
+        pt.velocity = pt.velocity * float(damp);
+        pt.position += pt.velocity * fdt;
         pt.rotation += pt.rotationSpeed * float(dt);
         if (bounceFloor && worldSpace && pt.position.y < floorY && pt.velocity.y < 0.) {
             pt.position.y = floorY;
@@ -99,7 +100,7 @@ void ParticleEmitterComponent::step(double dt, Vec3 worldOrigin, Vec3 worldUp) {
             double r = std::cbrt(rand01(rngState)) * shapeExtents.x;
             double s = std::sqrt(std::max(0., 1. - u * u));
             Vec3 radial{s * std::cos(phi), u, s * std::sin(phi)};
-            spawnOffset = radial * r;
+            spawnOffset = radial * float(r);
             if (spread >= 3.0f)
                 dir = unit(radial, emitAxis);
             break;
@@ -115,7 +116,7 @@ void ParticleEmitterComponent::step(double dt, Vec3 worldOrigin, Vec3 worldUp) {
             Vec3 ref = std::abs(emitAxis.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
             Vec3 t = unit(cross(ref, emitAxis));
             Vec3 b = cross(emitAxis, t);
-            spawnOffset = (t * std::cos(phi) + b * std::sin(phi)) * rad;
+            spawnOffset = (t * float(std::cos(phi)) + b * float(std::sin(phi))) * float(rad);
             dir = randomDirectionCone(rngState, emitAxis,
                                       shapeExtents.y > 0.01 ? shapeExtents.y : double(spread));
             break;
@@ -125,7 +126,7 @@ void ParticleEmitterComponent::step(double dt, Vec3 worldOrigin, Vec3 worldUp) {
         Particle pt;
         pt.position = basePos + spawnOffset;
         double spd = randRange(rngState, double(speedMin), double(std::max(speedMin, speedMax)));
-        pt.velocity = dir * spd;
+        pt.velocity = dir * float(spd);
         pt.lifetime = float(
             std::max(0.05, randRange(rngState, double(lifetimeMin),
                                      double(std::max(lifetimeMin, lifetimeMax)))));
@@ -301,7 +302,7 @@ ParticleEmitterComponent ParticleEmitterComponent::magicAura(Vec3 color) {
     e.sizeStart = 0.18f;
     e.sizeEnd = 0.02f;
     e.colorStart = color;
-    e.colorEnd = color * 0.45 + Vec3{0.2, 0.1, 0.4};
+    e.colorEnd = color * 0.45f + Vec3{0.2f, 0.1f, 0.4f};
     e.opacityStart = 0.9f;
     e.opacityEnd = 0.f;
     e.emissionStart = 5.0f;

@@ -50,7 +50,7 @@ struct KeyframeTrack {
             u = u * u * (3. - 2. * u);
         else if (ease == Ease::EaseInOut)
             u = u < .5 ? 4 * u * u * u : 1. - std::pow(-2 * u + 2, 3) * .5;
-        return keys[i].value + (keys[i + 1].value - keys[i].value) * u;
+        return keys[i].value + (keys[i + 1].value - keys[i].value) * float(u);
     }
 };
 
@@ -92,7 +92,8 @@ class Animator final : public Behavior {
         return *this;
     }
     void resetBase() {
-        auto &tr = entity().transform;
+        auto e = entity();
+        auto &tr = e.transform();
         basePosition = tr.position;
         baseRotation = tr.rotation;
         baseScale = tr.scale;
@@ -108,18 +109,20 @@ class Animator final : public Behavior {
         if (!playing)
             return;
         elapsed += dt * speed;
-        auto &tr = entity().transform;
+        auto e = entity();
+        auto &tr = e.transform();
         if (!positionTrack.empty()) {
             tr.position = positionTrack.evaluate(elapsed);
         } else if (bobSpeed != 0) {
-            tr.position = basePosition + bobAmplitude * std::sin(elapsed * bobSpeed + bobPhase);
+            tr.position =
+                basePosition + bobAmplitude * float(std::sin(elapsed * bobSpeed + bobPhase));
         }
         if (!rotationTrack.empty()) {
             tr.rotation = rotationTrack.evaluate(elapsed);
         } else {
-            Vec3 rot = baseRotation + spinRate * elapsed;
+            Vec3 rot = baseRotation + spinRate * float(elapsed);
             if (swaySpeed != 0)
-                rot += swayAmplitude * std::sin(elapsed * swaySpeed + swayPhase);
+                rot += swayAmplitude * float(std::sin(elapsed * swaySpeed + swayPhase));
             tr.rotation = rot;
         }
         if (!scaleTrack.empty())

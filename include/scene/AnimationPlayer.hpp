@@ -47,8 +47,8 @@ class AnimationPlayer final : public Behavior {
     double currentTime() const { return current.time; }
     std::vector<std::string> clipNames() const;
     /// Finds a spawned child/bone entity by node name (e.g. to parent a weapon or lantern to a hand).
-    Entity *findNode(std::string_view nodeName) const;
-    Entity *nodeEntity(int nodeIndex) const;
+    Entity findNode(std::string_view nodeName) const;
+    Entity nodeEntity(int nodeIndex) const;
     void onStart() override;
     void onUpdate(double dt) override;
 };

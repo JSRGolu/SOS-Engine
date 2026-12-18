@@ -5,6 +5,7 @@
 #include "assets/TextureLoader.hpp"
 #include "audio/AudioLoader.hpp"
 #include "mesh/PrimitiveFactory.hpp"
+#include "scene/JsonHelpers.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
 #include <cctype>
@@ -123,8 +124,8 @@ struct JsonVal {
         if (auto *p = get(k); p && p->isArr()) {
             const auto &a = std::get<Arr>(p->v);
             if (a.size() >= 4 && a[0].isNum() && a[1].isNum() && a[2].isNum() && a[3].isNum())
-                return Quat::normalize(
-                    {a[0].asDouble(), a[1].asDouble(), a[2].asDouble(), a[3].asDouble()});
+                return glm::normalize(Quat{float(a[3].asDouble()), float(a[0].asDouble()),
+                                           float(a[1].asDouble()), float(a[2].asDouble())});
         }
         return {};
     }
@@ -132,191 +133,51 @@ struct JsonVal {
 
 class JsonParser {
     std::string_view src;
-    std::size_t pos = 0;
 
-    void skipWs() {
-        while (pos < src.size() && std::isspace(static_cast<unsigned char>(src[pos])))
-            ++pos;
+    static JsonVal convert(const nlohmann::json &j) {
+        JsonVal out;
+        if (j.is_object()) {
+            JsonVal::Obj obj;
+            for (auto it = j.begin(); it != j.end(); ++it)
+                obj.emplace(it.key(), convert(it.value()));
+            out.v = std::move(obj);
+        } else if (j.is_array()) {
+            JsonVal::Arr arr;
+            arr.reserve(j.size());
+            for (const auto &el : j)
+                arr.push_back(convert(el));
+            out.v = std::move(arr);
+        } else if (j.is_string()) {
+            out.v = j.get<std::string>();
+        } else if (j.is_boolean()) {
+            out.v = j.get<bool>();
+        } else if (j.is_number_unsigned()) {
+            out.v = j.get<std::uint64_t>();
+        } else if (j.is_number()) {
+            out.v = j.get<double>();
+        }
+        return out;
     }
-    bool consume(char c) {
-        skipWs();
-        if (pos < src.size() && src[pos] == c) {
-            ++pos;
-            return true;
-        }
-        return false;
-    }
-    bool parseString(std::string &out) {
-        if (!consume('"'))
-            return false;
-        out.clear();
-        while (pos < src.size()) {
-            char c = src[pos++];
-            if (c == '"')
-                return true;
-            if (c == '\\') {
-                if (pos >= src.size())
-                    return false;
-                char e = src[pos++];
-                switch (e) {
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case '/': out.push_back('/'); break;
-                case 'b': out.push_back('\b'); break;
-                case 'f': out.push_back('\f'); break;
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                default: out.push_back(e); break;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return false;
-    }
-    bool parseNumber(JsonVal &out) {
-        skipWs();
-        std::size_t start = pos;
-        bool isNeg = false;
-        if (pos < src.size() && src[pos] == '-') {
-            isNeg = true;
-            ++pos;
-        }
-        bool hasDigit = false;
-        while (pos < src.size() && std::isdigit(static_cast<unsigned char>(src[pos]))) {
-            ++pos;
-            hasDigit = true;
-        }
-        bool isFloat = false;
-        if (pos < src.size() && src[pos] == '.') {
-            isFloat = true;
-            ++pos;
-            while (pos < src.size() && std::isdigit(static_cast<unsigned char>(src[pos]))) {
-                ++pos;
-                hasDigit = true;
-            }
-        }
-        if (pos < src.size() && (src[pos] == 'e' || src[pos] == 'E')) {
-            isFloat = true;
-            ++pos;
-            if (pos < src.size() && (src[pos] == '+' || src[pos] == '-'))
-                ++pos;
-            while (pos < src.size() && std::isdigit(static_cast<unsigned char>(src[pos])))
-                ++pos;
-        }
-        if (!hasDigit)
-            return false;
-        std::string token(src.substr(start, pos - start));
-        if (!isNeg && !isFloat) {
-            try {
-                std::size_t consumed = 0;
-                unsigned long long val = std::stoull(token, &consumed, 10);
-                if (consumed == token.size()) {
-                    out.v = std::uint64_t(val);
-                    return true;
-                }
-            } catch (...) {
-                // Fall back to double for huge numbers
-            }
+
+  public:
+    explicit JsonParser(std::string_view s) : src(s) {}
+
+    bool parseValue(JsonVal &out) {
+        if (src.size() >= 3 && static_cast<unsigned char>(src[0]) == 0xEF &&
+            static_cast<unsigned char>(src[1]) == 0xBB &&
+            static_cast<unsigned char>(src[2]) == 0xBF) {
+            src.remove_prefix(3);
         }
         try {
-            double d = std::stod(token);
-            if (!std::isfinite(d))
-                return false;
-            out.v = d;
+            auto j = nlohmann::json::parse(src);
+            out = convert(j);
             return true;
         } catch (...) {
             return false;
         }
     }
 
-  public:
-    explicit JsonParser(std::string_view s) : src(s) {}
-
-    bool parseValue(JsonVal &out, int depth = 0) {
-        if (depth > 32)
-            return false;
-        skipWs();
-        if (pos >= src.size())
-            return false;
-        char c = src[pos];
-        if (c == '{') {
-            ++pos;
-            JsonVal::Obj obj;
-            skipWs();
-            if (pos < src.size() && src[pos] == '}') {
-                ++pos;
-                out.v = std::move(obj);
-                return true;
-            }
-            for (;;) {
-                std::string key;
-                if (!parseString(key) || !consume(':'))
-                    return false;
-                JsonVal val;
-                if (!parseValue(val, depth + 1))
-                    return false;
-                obj.emplace(std::move(key), std::move(val));
-                if (consume('}')) {
-                    out.v = std::move(obj);
-                    return true;
-                }
-                if (!consume(','))
-                    return false;
-            }
-        }
-        if (c == '[') {
-            ++pos;
-            JsonVal::Arr arr;
-            skipWs();
-            if (pos < src.size() && src[pos] == ']') {
-                ++pos;
-                out.v = std::move(arr);
-                return true;
-            }
-            for (;;) {
-                JsonVal val;
-                if (!parseValue(val, depth + 1))
-                    return false;
-                arr.push_back(std::move(val));
-                if (consume(']')) {
-                    out.v = std::move(arr);
-                    return true;
-                }
-                if (!consume(','))
-                    return false;
-            }
-        }
-        if (c == '"') {
-            std::string s;
-            if (!parseString(s))
-                return false;
-            out.v = std::move(s);
-            return true;
-        }
-        if (src.substr(pos, 4) == "true") {
-            pos += 4;
-            out.v = true;
-            return true;
-        }
-        if (src.substr(pos, 5) == "false") {
-            pos += 5;
-            out.v = false;
-            return true;
-        }
-        if (src.substr(pos, 4) == "null") {
-            pos += 4;
-            out.v = nullptr;
-            return true;
-        }
-        return parseNumber(out);
-    }
-
-    bool atEnd() {
-        skipWs();
-        return pos == src.size();
-    }
+    bool atEnd() const { return true; }
 };
 
 // --- Indented JSON writer helpers ---
@@ -553,21 +414,22 @@ std::shared_ptr<MaterialAsset> parseMaterialObject(const JsonVal &matj,
 
 void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view assetRoot = {}) {
     out << "    {\n";
-    out << "      \"id\": " << e.id << ",\n";
+    out << "      \"id\": " << e.uuid() << ",\n";
     out << "      \"parentId\": " << e.parentId() << ",\n";
-    out << "      \"name\": "; writeEscaped(out, e.name); out << ",\n";
+    out << "      \"name\": "; writeEscaped(out, e.name()); out << ",\n";
+    const auto &tr = e.transform();
     out << "      \"transform\": {\n";
-    out << "        \"position\": "; writeVec3(out, e.transform.position); out << ",\n";
-    out << "        \"rotation\": "; writeVec3(out, e.transform.rotation); out << ",\n";
-    out << "        \"scale\": "; writeVec3(out, e.transform.scale);
-    if (e.transform.orientation) {
+    out << "        \"position\": "; writeVec3(out, tr.position); out << ",\n";
+    out << "        \"rotation\": "; writeVec3(out, tr.rotation); out << ",\n";
+    out << "        \"scale\": "; writeVec3(out, tr.scale);
+    if (tr.orientation) {
         out << ",\n        \"orientation\": ";
-        writeQuat(out, *e.transform.orientation);
+        writeQuat(out, *tr.orientation);
     }
     out << "\n      }";
 
-    if (e.mesh) {
-        const auto &m = *e.mesh;
+    if (const auto *mp = e.tryGet<MeshComponent>()) {
+        const auto &m = *mp;
         out << ",\n      \"mesh\": {\n";
         out << "        \"source\": "; writeEscaped(out, detectPrimitiveTag(m, assetRoot)); out << ",\n";
         out << "        \"tint\": "; writeVec3(out, m.tint); out << ",\n";
@@ -585,8 +447,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "\n      }";
     }
 
-    if (e.collider) {
-        const auto &c = *e.collider;
+    if (const auto *cp = e.tryGet<ColliderComponent>()) {
+        const auto &c = *cp;
         out << ",\n      \"collider\": {\n";
         out << "        \"shape\": " << int(c.shape) << ",\n";
         out << "        \"half\": "; writeVec3(out, c.half); out << ",\n";
@@ -598,8 +460,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
-    if (e.body) {
-        const auto &b = *e.body;
+    if (const auto *bp = e.tryGet<RigidBodyComponent>()) {
+        const auto &b = *bp;
         out << ",\n      \"body\": {\n";
         out << "        \"velocity\": "; writeVec3(out, b.velocity); out << ",\n";
         out << "        \"inverseMass\": " << b.inverseMass << ",\n";
@@ -609,8 +471,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
-    if (e.pointLight) {
-        const auto &pl = *e.pointLight;
+    if (const auto *plp = e.tryGet<PointLightComponent>()) {
+        const auto &pl = *plp;
         out << ",\n      \"pointLight\": {\n";
         out << "        \"color\": "; writeVec3(out, pl.color); out << ",\n";
         out << "        \"intensity\": " << pl.intensity << ",\n";
@@ -621,16 +483,16 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
-    if (e.reflectionProbe) {
-        const auto &rp = *e.reflectionProbe;
+    if (const auto *rpp = e.tryGet<ReflectionProbeComponent>()) {
+        const auto &rp = *rpp;
         out << ",\n      \"reflectionProbe\": {\n";
         out << "        \"radius\": " << rp.radius << ",\n";
         out << "        \"intensity\": " << rp.intensity << "\n";
         out << "      }";
     }
 
-    if (e.particles) {
-        const auto &pt = *e.particles;
+    if (const auto *ptp = e.tryGet<ParticleEmitterComponent>()) {
+        const auto &pt = *ptp;
         out << ",\n      \"particles\": {\n";
         out << "        \"shape\": " << int(pt.shape) << ",\n";
         out << "        \"sprite\": " << int(pt.sprite) << ",\n";
@@ -672,8 +534,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "\n      }";
     }
 
-    if (e.trail) {
-        const auto &tr = *e.trail;
+    if (const auto *trp = e.tryGet<TrailComponent>()) {
+        const auto &tr = *trp;
         out << ",\n      \"trail\": {\n";
         out << "        \"emitting\": " << (tr.emitting ? "true" : "false") << ",\n";
         out << "        \"lifetime\": " << tr.lifetime << ",\n";
@@ -690,8 +552,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
-    if (e.audioSource) {
-        const auto &as = *e.audioSource;
+    if (const auto *asp = e.tryGet<AudioSourceComponent>()) {
+        const auto &as = *asp;
         std::string cPath = !as.clipPath.empty() ? as.clipPath
                                                  : (as.clip ? as.clip->sourcePath : std::string{});
         out << ",\n      \"audioSource\": {\n";
@@ -712,8 +574,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "      }";
     }
 
-    if (e.terrain && e.terrain->asset && e.terrain->asset->valid()) {
-        const auto &tc = *e.terrain;
+    if (const auto *tp = e.tryGet<TerrainComponent>(); tp && tp->asset && tp->asset->valid()) {
+        const auto &tc = *tp;
         const auto &ta = *tc.asset;
         std::string tPath = !tc.terrainPath.empty() ? tc.terrainPath : ta.sourcePath;
         if (!tPath.empty() && !assetRoot.empty()) {
@@ -753,8 +615,8 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
         out << "        ]\n      }";
     }
 
-    if (e.script) {
-        const auto &sc = *e.script;
+    if (const auto *scp = e.tryGet<ScriptComponent>()) {
+        const auto &sc = *scp;
         out << ",\n      \"script\": {\n";
         out << "        \"enabled\": " << (sc.enabled ? "true" : "false") << ",\n";
         out << "        \"behaviorId\": "; writeEscaped(out, sc.behaviorId); out << ",\n";
@@ -795,13 +657,15 @@ void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view 
 }
 
 void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeOptions &opt = {}) {
-    e.name = item.str("name", e.name);
+    e.name() = item.str("name", e.name());
     if (const auto *tj = item.get("transform"); tj && tj->isObj()) {
-        e.transform.position = tj->vec3("position", {});
-        e.transform.rotation = tj->vec3("rotation", {});
-        e.transform.scale = tj->vec3("scale", {1, 1, 1});
-        e.transform.orientation = tj->optQuat("orientation");
-        e.transform.hasPrevious = false;
+        auto &tr = e.transform();
+        tr.position = tj->vec3("position", {});
+        tr.rotation = tj->vec3("rotation", {});
+        tr.scale = tj->vec3("scale", {1, 1, 1});
+        tr.orientation = tj->optQuat("orientation");
+        tr.hasPrevious = false;
+        tr.dirty = true;
     }
 
     if (const auto *mj = item.get("mesh"); mj && mj->isObj()) {
@@ -831,10 +695,11 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
                 mc.material = sm.material;
             }
         }
-        if (!mc.asset && e.mesh && e.mesh->asset) {
-            mc.asset = e.mesh->asset;
-            mc.uvs = e.mesh->uvs;
-            mc.skin = e.mesh->skin;
+        const auto *prevMesh = e.tryGet<MeshComponent>();
+        if (!mc.asset && prevMesh && prevMesh->asset) {
+            mc.asset = prevMesh->asset;
+            mc.uvs = prevMesh->uvs;
+            mc.skin = prevMesh->skin;
         }
         mc.tint = mj->vec3("tint", {1, 1, 1});
         mc.emission = mj->flt("emission", 0.f);
@@ -844,28 +709,28 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         mc.maxDrawDistance = std::max(0.f, mj->flt("maxDrawDistance", 0.f));
         mc.shadowMaxDistance = std::max(0.f, mj->flt("shadowMaxDistance", 0.f));
         if (const auto *matj = mj->get("material"); matj && matj->isObj()) {
-            MaterialPtr prevMat = e.mesh ? e.mesh->material : MaterialPtr{};
+            MaterialPtr prevMat = prevMesh ? prevMesh->material : MaterialPtr{};
             if (!prevMat)
                 prevMat = mc.material;
             mc.material = parseMaterialObject(*matj, opt, prevMat);
         }
-        e.mesh = std::move(mc);
+        e.emplace<MeshComponent>(std::move(mc));
     } else {
-        e.mesh.reset();
+        e.remove<MeshComponent>();
     }
 
     if (const auto *colj = item.get("collider"); colj && colj->isObj()) {
         ColliderComponent c;
         c.shape = Shape(std::clamp(colj->i32("shape", int(Shape::Box)), 0, 2));
-        c.half = colj->vec3("half", {.5, .5, .5});
+        c.half = colj->vec3("half", {.5f, .5f, .5f});
         c.radius = colj->num("radius", .5);
         c.segment = colj->num("segment", 0.0);
         c.isTrigger = colj->flag("isTrigger", false);
         c.layer = colj->u32("layer", PhysicsLayer::Default);
         c.mask = colj->u32("mask", PhysicsLayer::All);
-        e.collider = c;
+        e.emplace<ColliderComponent>(c);
     } else {
-        e.collider.reset();
+        e.remove<ColliderComponent>();
     }
 
     if (const auto *bj = item.get("body"); bj && bj->isObj()) {
@@ -875,9 +740,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         b.gravity = bj->num("gravity", 1.0);
         b.friction = bj->num("friction", .55);
         b.restitution = bj->num("restitution", 0.0);
-        e.body = b;
+        e.emplace<RigidBodyComponent>(b);
     } else {
-        e.body.reset();
+        e.remove<RigidBodyComponent>();
     }
 
     if (const auto *plj = item.get("pointLight"); plj && plj->isObj()) {
@@ -888,9 +753,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         pl.direction = plj->vec3("direction", {0, -1, 0});
         pl.innerConeCos = plj->flt("innerConeCos", -2.f);
         pl.outerConeCos = plj->flt("outerConeCos", -2.f);
-        e.pointLight = pl;
+        e.emplace<PointLightComponent>(pl);
     } else {
-        e.pointLight.reset();
+        e.remove<PointLightComponent>();
     }
 
     if (const auto *rpj = item.get("reflectionProbe"); rpj && rpj->isObj()) {
@@ -898,9 +763,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         rp.radius = rpj->flt("radius", 12.f);
         rp.intensity = rpj->flt("intensity", 1.f);
         rp.dirty = true;
-        e.reflectionProbe = rp;
+        e.emplace<ReflectionProbeComponent>(rp);
     } else {
-        e.reflectionProbe.reset();
+        e.remove<ReflectionProbeComponent>();
     }
 
     if (const auto *ptj = item.get("particles"); ptj && ptj->isObj()) {
@@ -938,13 +803,14 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         pt.floorY = ptj->num("floorY", 0.0);
         pt.restitution = ptj->flt("restitution", pt.restitution);
         pt.seed = ptj->u64("seed", 1);
+        const auto *prevPt = e.tryGet<ParticleEmitterComponent>();
         if (std::string sp = ptj->str("customSpritePath"); !sp.empty())
             pt.customSprite = loadTextureAsset(sp, true, opt);
-        else if (e.particles && e.particles->customSprite && e.particles->customSprite->sourcePath.empty())
-            pt.customSprite = e.particles->customSprite;
-        e.particles = std::move(pt);
+        else if (prevPt && prevPt->customSprite && prevPt->customSprite->sourcePath.empty())
+            pt.customSprite = prevPt->customSprite;
+        e.emplace<ParticleEmitterComponent>(std::move(pt));
     } else {
-        e.particles.reset();
+        e.remove<ParticleEmitterComponent>();
     }
 
     if (const auto *trj = item.get("trail"); trj && trj->isObj()) {
@@ -962,18 +828,19 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         tr.opacityEnd = trj->flt("opacityEnd", tr.opacityEnd);
         tr.emission = trj->flt("emission", tr.emission);
         tr.blend = BlendStyle(std::clamp(trj->i32("blend", 1), 0, 1));
-        e.trail = std::move(tr);
+        e.emplace<TrailComponent>(std::move(tr));
     } else {
-        e.trail.reset();
+        e.remove<TrailComponent>();
     }
 
     if (const auto *asj = item.get("audioSource"); asj && asj->isObj()) {
         AudioSourceComponent as;
         as.clipPath = asj->str("clipPath");
+        const auto *prevAs = e.tryGet<AudioSourceComponent>();
         if (!as.clipPath.empty())
             as.clip = loadAudioAsset(as.clipPath, opt);
-        else if (e.audioSource && e.audioSource->clip)
-            as.clip = e.audioSource->clip;
+        else if (prevAs && prevAs->clip)
+            as.clip = prevAs->clip;
         as.bus = AudioBus(std::clamp(asj->i32("bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
         as.volume = std::clamp(asj->flt("volume", 1.f), 0.f, 4.f);
         as.pitch = std::clamp(asj->flt("pitch", 1.f), 0.1f, 4.f);
@@ -987,9 +854,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         as.dopplerFactor = std::clamp(asj->flt("dopplerFactor", 0.f), 0.f, 4.f);
         as.reverbSend = std::clamp(asj->flt("reverbSend", 0.25f), 0.f, 1.f);
         as.lowPassCutoff = std::clamp(asj->flt("lowPassCutoff", 0.f), 0.f, 22000.f);
-        e.audioSource = std::move(as);
+        e.emplace<AudioSourceComponent>(std::move(as));
     } else {
-        e.audioSource.reset();
+        e.remove<AudioSourceComponent>();
     }
 
     if (const auto *tj = item.get("terrain"); tj && tj->isObj()) {
@@ -1004,9 +871,10 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         float tcs = std::clamp(tj->flt("cellSize", 1.f), 0.1f, 64.f);
 
         TerrainAssetPtr asset;
-        if (e.terrain && e.terrain->asset && e.terrain->asset->width == tw &&
-            e.terrain->asset->height == th) {
-            asset = e.terrain->asset;
+        const auto *prevTerrain = e.tryGet<TerrainComponent>();
+        if (prevTerrain && prevTerrain->asset && prevTerrain->asset->width == tw &&
+            prevTerrain->asset->height == th) {
+            asset = prevTerrain->asset;
         } else {
             asset = TerrainAsset::createFlat(tw, tcs);
             if (tw != th)
@@ -1037,9 +905,9 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
             }
         }
         tc.asset = std::move(asset);
-        e.terrain = std::move(tc);
+        e.emplace<TerrainComponent>(std::move(tc));
     } else {
-        e.terrain.reset();
+        e.remove<TerrainComponent>();
     }
 
     if (const auto *scj = item.get("script"); scj && scj->isObj()) {
@@ -1064,16 +932,16 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
                 r.action = ScriptAction(std::clamp(rv.i32("action", 0), 0, 10));
                 r.interval = std::clamp(rv.flt("interval", 1.f), 0.01f, 3600.f);
                 r.keyName = rv.str("keyName", "Space");
-                r.vecParam = rv.vec3("vecParam", {0.0, 1.0, 0.0});
+                r.vecParam = rv.vec3("vecParam", {0.0f, 1.0f, 0.0f});
                 r.floatParam = rv.flt("floatParam", 1.f);
                 r.stringParam = rv.str("stringParam");
                 sc.rules.push_back(std::move(r));
             }
         }
         sc.runtimeAttached = false;
-        e.script = std::move(sc);
+        e.emplace<ScriptComponent>(std::move(sc));
     } else {
-        e.script.reset();
+        e.remove<ScriptComponent>();
     }
 }
 
@@ -1085,7 +953,7 @@ std::string serialize(const Scene &scene, std::string_view assetRoot) {
     std::ostringstream out;
     out << std::setprecision(9);
     out << "{\n";
-    out << "  \"version\": 1,\n";
+    out << "  \"version\": 2,\n";
     out << "  \"nextEntityId\": " << scene.nextEntityId() << ",\n";
 
     // --- Lighting & PostSettings ---
@@ -1173,12 +1041,12 @@ std::string serialize(const Scene &scene, std::string_view assetRoot) {
     out << "  \"entities\": [\n";
     bool firstEnt = true;
     for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+        if (!ep.active())
             continue;
         if (!firstEnt)
             out << ",\n";
         firstEnt = false;
-        writeEntityJson(out, *ep, assetRoot);
+        writeEntityJson(out, ep, assetRoot);
     }
     out << "\n  ]\n";
     out << "}\n";
@@ -1302,13 +1170,13 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
                 continue;
             std::uint64_t oldId = item.u64("id", 0);
             std::uint64_t oldParent = item.u64("parentId", 0);
-            Entity &e = (preserveIds && oldId != 0 && scene.find(oldId) == nullptr)
-                            ? scene.spawnWithId(oldId, item.str("name", "Entity"))
-                            : scene.spawn(item.str("name", "Entity"));
+            Entity e = (preserveIds && oldId != 0 && !scene.find(oldId))
+                           ? scene.spawnWithId(oldId, item.str("name", "Entity"))
+                           : scene.spawn(item.str("name", "Entity"));
             if (oldId != 0)
-                idRemap[oldId] = e.id;
+                idRemap[oldId] = e.uuid();
             if (oldParent != 0)
-                pendingParents.emplace_back(e.id, oldParent);
+                pendingParents.emplace_back(e.uuid(), oldParent);
 
             applyEntityComponents(item, e, opt);
             ++loaded;
@@ -1320,9 +1188,9 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
         auto it = idRemap.find(oldParentId);
         if (it == idRemap.end())
             continue;
-        if (Entity *child = scene.find(childId)) {
+        if (Entity child = scene.find(childId)) {
             try {
-                child->setParent(it->second);
+                child.setParent(it->second);
             } catch (...) {
                 // Ignore cyclic/broken links in malformed files
             }
@@ -1360,31 +1228,31 @@ bool applyEntitySnapshot(std::string_view json, Entity &entity, const SceneSeria
 
 std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId,
                                    std::string_view assetRoot) {
-    const Entity *root = scene.find(rootId);
+    Entity root = scene.find(rootId);
     if (!root)
         return {};
-    std::vector<const Entity *> ordered;
-    std::vector<const Entity *> stack{root};
+    std::vector<Entity> ordered;
+    std::vector<Entity> stack{root};
     while (!stack.empty()) {
-        const Entity *cur = stack.back();
+        Entity cur = stack.back();
         stack.pop_back();
         ordered.push_back(cur);
-        auto kids = cur->children();
+        auto kids = cur.children();
         for (auto it = kids.rbegin(); it != kids.rend(); ++it) {
-            if (const Entity *child = scene.find(*it))
+            if (Entity child = scene.find(*it))
                 stack.push_back(child);
         }
     }
     std::ostringstream out;
     out << std::setprecision(9);
     out << "{\n";
-    out << "  \"version\": 1,\n";
+    out << "  \"version\": 2,\n";
     out << "  \"rootId\": " << rootId << ",\n";
     out << "  \"entities\": [\n";
     for (std::size_t i = 0; i < ordered.size(); ++i) {
         if (i > 0)
             out << ",\n";
-        writeEntityJson(out, *ordered[i], assetRoot);
+        writeEntityJson(out, ordered[i], assetRoot);
     }
     out << "\n  ]\n";
     out << "}\n";
@@ -1423,15 +1291,15 @@ std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
             continue;
         std::uint64_t oldId = item.u64("id", 0);
         std::uint64_t oldParent = item.u64("parentId", 0);
-        Entity &e = (preserveIds && oldId != 0 && scene.find(oldId) == nullptr)
-                        ? scene.spawnWithId(oldId, item.str("name", "Entity"))
-                        : scene.spawn(item.str("name", "Entity"));
+        Entity e = (preserveIds && oldId != 0 && !scene.find(oldId))
+                       ? scene.spawnWithId(oldId, item.str("name", "Entity"))
+                       : scene.spawn(item.str("name", "Entity"));
         if (oldId != 0)
-            idRemap[oldId] = e.id;
+            idRemap[oldId] = e.uuid();
         if (spawnedRootId == 0 || (savedRootId != 0 && oldId == savedRootId))
-            spawnedRootId = e.id;
+            spawnedRootId = e.uuid();
         if (oldParent != 0)
-            pendingParents.emplace_back(e.id, oldParent);
+            pendingParents.emplace_back(e.uuid(), oldParent);
         applyEntityComponents(item, e, opt);
     }
 
@@ -1441,17 +1309,17 @@ std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
         auto it = idRemap.find(oldParentId);
         if (it == idRemap.end())
             continue;
-        if (Entity *child = scene.find(childId)) {
+        if (Entity child = scene.find(childId)) {
             try {
-                child->setParent(it->second);
+                child.setParent(it->second);
             } catch (...) {
             }
         }
     }
     if (overrideParentId != 0 && spawnedRootId != 0) {
-        if (Entity *r = scene.find(spawnedRootId); r && scene.find(overrideParentId)) {
+        if (Entity r = scene.find(spawnedRootId); r && scene.find(overrideParentId)) {
             try {
-                r->setParent(overrideParentId);
+                r.setParent(overrideParentId);
             } catch (...) {
             }
         }
@@ -1485,8 +1353,8 @@ std::uint64_t instantiatePrefabFile(const std::string &path, Scene &scene, std::
     SceneSerializeOptions localOpt = opt;
     localOpt.preserveIds = false;
     std::uint64_t rootId = deserializeEntitySubtree(text, scene, parentId, localOpt);
-    if (Entity *e = scene.find(rootId))
-        e->transform.position = spawnPos;
+    if (Entity e = scene.find(rootId))
+        e.transform().position = spawnPos;
     return rootId;
 }
 

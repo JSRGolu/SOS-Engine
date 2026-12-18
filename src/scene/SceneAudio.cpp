@@ -169,7 +169,7 @@ void SceneAudio::sync(Scene &scene, double dt, bool allowPlayOnStart,
     ls.right = unit(listenCam.right());
     ls.up = unit(cross(ls.right, ls.forward));
     if (hasPrevListener_ && dt > 1e-5) {
-        Vec3 rawVel = (ls.position - prevListenerPos_) * (1. / dt);
+        Vec3 rawVel = (ls.position - prevListenerPos_) * float(1.0 / dt);
         // Clamp extreme camera teleport spikes so Doppler never chirps on scene switches.
         if (length(rawVel) < 120.)
             ls.velocity = rawVel;
@@ -183,18 +183,18 @@ void SceneAudio::sync(Scene &scene, double dt, bool allowPlayOnStart,
     seenIds.reserve(entityVoices_.size() + 16);
 
     for (auto &e : scene.entities()) {
-        if (!e->active() || !e->audioSource)
+        if (!e.active() || !e.has<AudioSourceComponent>())
             continue;
-        auto &src = *e->audioSource;
-        seenIds.insert(e->id);
+        auto &src = e.get<AudioSourceComponent>();
+        seenIds.insert(e.uuid());
 
-        Vec3 worldPos = scene.worldTransform(*e, scene.interpolateTransforms).position;
+        Vec3 worldPos = scene.worldTransform(e, scene.interpolateTransforms).position;
         Vec3 vel{};
-        if (e->body) {
-            vel = e->body->velocity;
+        if (const auto *rb = e.tryGet<RigidBodyComponent>()) {
+            vel = rb->velocity;
         } else if (src.hasPrevPos && dt > 1e-5) {
-            Vec3 rawVel = (worldPos - src.prevWorldPos) * (1. / dt);
-            if (length(rawVel) < 150.)
+            Vec3 rawVel = (worldPos - src.prevWorldPos) * float(1.0 / dt);
+            if (length(rawVel) < 150.f)
                 vel = rawVel;
         }
         src.prevWorldPos = worldPos;
@@ -231,7 +231,7 @@ void SceneAudio::sync(Scene &scene, double dt, bool allowPlayOnStart,
             if (src.activeHandle) {
                 mixer_->stopVoice(src.activeHandle, src.stopFadeSec);
                 src.activeHandle = 0;
-                entityVoices_.erase(e->id);
+                entityVoices_.erase(e.uuid());
             }
         }
 
@@ -243,10 +243,10 @@ void SceneAudio::sync(Scene &scene, double dt, bool allowPlayOnStart,
                 src.activeHandle = mixer_->play(src.clip, makeParams());
                 src.lastPaused = false;
                 if (src.activeHandle)
-                    entityVoices_[e->id] = src.activeHandle;
+                    entityVoices_[e.uuid()] = src.activeHandle;
             } else {
                 src.activeHandle = 0;
-                entityVoices_.erase(e->id);
+                entityVoices_.erase(e.uuid());
             }
         } else if (src.activeHandle) {
             if (src.paused != src.lastPaused) {

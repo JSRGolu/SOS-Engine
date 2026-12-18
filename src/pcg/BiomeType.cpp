@@ -13,7 +13,7 @@ double BiomeType::elevation(double relief, double ridge, double dune) const {
            mesaScale * std::tanh(3 * relief);
 }
 Vec3 BiomeType::surface(double snow) const {
-    double t = snow * snowCover;
-    return color * (1 - t) + Vec3{.92, .95, .94} * t;
+    const float t = float(snow * snowCover);
+    return color * (1.f - t) + Vec3{.92f, .95f, .94f} * t;
 }
 } // namespace sos

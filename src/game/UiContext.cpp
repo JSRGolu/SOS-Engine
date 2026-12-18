@@ -307,7 +307,7 @@ void UiContext::pushFont(FontAssetPtr font, float fontScale) {
 void UiContext::pushAccent(Vec3 accent) {
     UiTheme next = theme_;
     next.accent = accent;
-    next.accentDark = accent * 0.65;
+    next.accentDark = accent * 0.65f;
     pushTheme(next);
 }
 
@@ -1987,14 +1987,14 @@ bool UiContext::vec3Field(std::string_view idStr, std::string_view label, Vec3 &
     const float cellW = std::max(24.f, (row.w - gap * 2.f) / 3.f);
     const Vec3 chips[3] = {{.82, .24, .24}, {.22, .68, .36}, {.24, .48, .86}};
     const char *names[3] = {"X", "Y", "Z"};
-    double *comps[3] = {&value.x, &value.y, &value.z};
+    float *comps[3] = {&value.x, &value.y, &value.z};
 
     pushId(idStr);
     for (int i = 0; i < 3; ++i) {
         UiRect cr{row.x + float(i) * (cellW + gap), row.y + 1.f, cellW, row.h - 2.f};
-        float f = float(*comps[i]);
+        float f = *comps[i];
         if (dragFloatAt(names[i], cr, f, speed, -1e9f, 1e9f, "%.2f", chips[i], true, names[i])) {
-            *comps[i] = double(f);
+            *comps[i] = f;
             changed = true;
         }
         anyStarted |= lastEditStarted_;
@@ -2002,8 +2002,8 @@ bool UiContext::vec3Field(std::string_view idStr, std::string_view label, Vec3 &
         // Right-click on the axis chip resets that component.
         UiRect chipRect{cr.x, cr.y, 16.f, cr.h};
         if (in_.mouseRightPressed && pointerAllowed(chipRect)) {
-            if (*comps[i] != double(resetValue)) {
-                *comps[i] = double(resetValue);
+            if (*comps[i] != resetValue) {
+                *comps[i] = resetValue;
                 changed = true;
                 anyStarted = true;
                 anyFinished = true;
@@ -2047,7 +2047,8 @@ bool UiContext::colorPicker(std::string_view idStr, std::string_view label, Vec3
         emitSound(UiSoundEvent::Click);
     }
 
-    Vec3 c{std::clamp(rgb.x, 0.0, 1.0), std::clamp(rgb.y, 0.0, 1.0), std::clamp(rgb.z, 0.0, 1.0)};
+    Vec3 c{std::clamp(rgb.x, 0.0f, 1.0f), std::clamp(rgb.y, 0.0f, 1.0f),
+           std::clamp(rgb.z, 0.0f, 1.0f)};
     canvas_->roundedRect(sw.x, sw.y, sw.w, sw.h, c, 1.f, 4.f, 1.2f,
                          (st.hovered || isOpen) ? theme_.accent : theme_.border,
                          (st.hovered || isOpen) ? 0.9f : 0.45f);

@@ -57,62 +57,62 @@ void UndoStack::clear() {
 }
 
 void TransformCommand::execute(Scene &scene) {
-    if (Entity *e = scene.find(entityId_)) {
-        e->transform = after_;
-        e->transform.hasPrevious = false;
+    if (Entity e = scene.find(entityId_)) {
+        e.transform() = after_;
+        e.transform().hasPrevious = false;
     }
 }
 
 void TransformCommand::undo(Scene &scene) {
-    if (Entity *e = scene.find(entityId_)) {
-        e->transform = before_;
-        e->transform.hasPrevious = false;
+    if (Entity e = scene.find(entityId_)) {
+        e.transform() = before_;
+        e.transform().hasPrevious = false;
     }
 }
 
 void EntitySnapshotCommand::execute(Scene &scene) {
-    if (Entity *e = scene.find(entityId_))
-        SceneSerializer::applyEntitySnapshot(afterJson_, *e, opt_);
+    if (Entity e = scene.find(entityId_))
+        SceneSerializer::applyEntitySnapshot(afterJson_, e, opt_);
 }
 
 void EntitySnapshotCommand::undo(Scene &scene) {
-    if (Entity *e = scene.find(entityId_))
-        SceneSerializer::applyEntitySnapshot(beforeJson_, *e, opt_);
+    if (Entity e = scene.find(entityId_))
+        SceneSerializer::applyEntitySnapshot(beforeJson_, e, opt_);
 }
 
 void CreateEntityCommand::execute(Scene &scene) {
-    if (scene.find(rootId_) != nullptr)
+    if (scene.find(rootId_))
         return;
     SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, opt_);
 }
 
 void CreateEntityCommand::undo(Scene &scene) {
-    if (Entity *e = scene.find(rootId_)) {
-        e->destroy();
+    if (Entity e = scene.find(rootId_)) {
+        e.destroy();
         scene.flushDestroyed();
     }
 }
 
 void DeleteSubtreeCommand::execute(Scene &scene) {
-    if (Entity *e = scene.find(rootId_)) {
-        e->destroy();
+    if (Entity e = scene.find(rootId_)) {
+        e.destroy();
         scene.flushDestroyed();
     }
 }
 
 void DeleteSubtreeCommand::undo(Scene &scene) {
-    if (scene.find(rootId_) != nullptr)
+    if (scene.find(rootId_))
         return;
     SceneSerializer::deserializeEntitySubtree(subtreeJson_, scene, parentId_, opt_);
 }
 
 void ReparentCommand::execute(Scene &scene) {
-    if (Entity *e = scene.find(entityId_)) {
+    if (Entity e = scene.find(entityId_)) {
         if (newParent_ == 0 || scene.find(newParent_)) {
             try {
-                e->setParent(newParent_);
-                e->transform = newLocal_;
-                e->transform.hasPrevious = false;
+                e.setParent(newParent_);
+                e.transform() = newLocal_;
+                e.transform().hasPrevious = false;
             } catch (...) {
             }
         }
@@ -120,12 +120,12 @@ void ReparentCommand::execute(Scene &scene) {
 }
 
 void ReparentCommand::undo(Scene &scene) {
-    if (Entity *e = scene.find(entityId_)) {
+    if (Entity e = scene.find(entityId_)) {
         if (oldParent_ == 0 || scene.find(oldParent_)) {
             try {
-                e->setParent(oldParent_);
-                e->transform = oldLocal_;
-                e->transform.hasPrevious = false;
+                e.setParent(oldParent_);
+                e.transform() = oldLocal_;
+                e.transform().hasPrevious = false;
             } catch (...) {
             }
         }
@@ -172,15 +172,15 @@ TransformComponent computeReparentedLocalTransform(const Scene &scene, const Ent
     WorldTransform world = scene.worldTransform(entity, false);
     Mat4 localM = world.toMat4();
     if (newParentId != 0) {
-        if (const Entity *np = scene.find(newParentId)) {
-            Mat4 invParent = scene.worldTransform(*np, false).toMat4().inverseAffine();
+        if (Entity np = scene.find(newParentId)) {
+            Mat4 invParent = inverseAffine(scene.worldTransform(np, false).toMat4());
             localM = invParent * localM;
         }
     }
-    Vec3 col0{localM.m[0], localM.m[1], localM.m[2]};
-    Vec3 col1{localM.m[4], localM.m[5], localM.m[6]};
-    Vec3 col2{localM.m[8], localM.m[9], localM.m[10]};
-    Vec3 pos{localM.m[12], localM.m[13], localM.m[14]};
+    Vec3 col0{localM[0]};
+    Vec3 col1{localM[1]};
+    Vec3 col2{localM[2]};
+    Vec3 pos{localM[3]};
 
     double sx = length(col0);
     double sy = length(col1);
@@ -190,11 +190,12 @@ TransformComponent computeReparentedLocalTransform(const Scene &scene, const Ent
 
     TransformComponent out;
     out.position = pos;
-    out.scale = {sx > 1e-6 ? sx : 1.0, sy > 1e-6 ? sy : 1.0, std::abs(sz) > 1e-6 ? sz : 1.0};
-    Vec3 b0 = sx > 1e-6 ? col0 * (1.0 / sx) : Vec3{1, 0, 0};
-    Vec3 b1 = sy > 1e-6 ? col1 * (1.0 / sy) : Vec3{0, 1, 0};
-    Vec3 b2 = std::abs(sz) > 1e-6 ? col2 * (1.0 / sz) : Vec3{0, 0, 1};
-    out.orientation = Quat::fromBasis(b0, b1, b2);
+    out.scale = {sx > 1e-6 ? float(sx) : 1.0f, sy > 1e-6 ? float(sy) : 1.0f,
+                 std::abs(sz) > 1e-6 ? float(sz) : 1.0f};
+    Vec3 b0 = sx > 1e-6 ? col0 * float(1.0 / sx) : Vec3{1, 0, 0};
+    Vec3 b1 = sy > 1e-6 ? col1 * float(1.0 / sy) : Vec3{0, 1, 0};
+    Vec3 b2 = std::abs(sz) > 1e-6 ? col2 * float(1.0 / sz) : Vec3{0, 0, 1};
+    out.orientation = glm::quat_cast(glm::mat3(b0, b1, b2));
     return out;
 }
 

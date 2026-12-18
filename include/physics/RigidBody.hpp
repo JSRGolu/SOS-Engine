@@ -12,7 +12,7 @@ struct RigidBody {
     double radius = .55, segment = 0, inverseMass = 1, restitution = .18, friction = .65,
            damping = .12;
     bool grounded = false;
-    Quat orientation = Quat::identity();
+    Quat orientation{1.f, 0.f, 0.f, 0.f};
 
     bool isAxisAligned() const {
         return std::abs(orientation.x) < 1e-7 && std::abs(orientation.y) < 1e-7 &&

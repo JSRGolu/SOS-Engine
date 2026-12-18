@@ -346,8 +346,8 @@ void testSceneAudioLifecycle() {
             // Queue commands inside build() BEFORE AudioMixer is attached!
             audio.setReverb(ReverbPreset::Room);
             audio.playMusic(music, 0.4f, 0.02f);
-            auto &e = spawn("Beacon", {5, 0, 0});
-            beaconId = e.id;
+            auto e = spawn("Beacon", {5, 0, 0});
+            beaconId = e.uuid();
             AudioSourceComponent src;
             src.clip = beacon;
             src.loop = true;
@@ -356,7 +356,7 @@ void testSceneAudioLifecycle() {
             src.minDistance = 1.f;
             src.maxDistance = 20.f;
             src.reverbSend = 0.f;
-            e.audioSource = src;
+            e.emplace<AudioSourceComponent>(std::move(src));
         }
     } stage;
     stage.build();
@@ -376,8 +376,8 @@ void testSceneAudioLifecycle() {
 
     // Destroying the entity stops its looping AudioSourceComponent cleanly!
     stage.audio.stopMusic(0.005f);
-    if (auto *e = stage.find(stage.beaconId))
-        e->destroy();
+    if (auto e = stage.find(stage.beaconId))
+        e.destroy();
     stage.tick(1. / 60., {});
     stage.audio.sync(stage, 1. / 60.);
     mixer.renderFrames(buf.data(), 4096); // Drain fade-out

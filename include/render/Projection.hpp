@@ -32,7 +32,8 @@ struct Projection {
     /// World-space ray through a normalized device coordinate.
     Ray ray(const Camera &camera, double ndcX, double ndcY, double aspect) const {
         auto f = camera.forward(), r = camera.right(), u = cross(r, f);
-        return {camera.position, unit(f + r * (ndcX * aspect / focal) + u * (ndcY / focal))};
+        return {camera.position,
+                unit(f + r * float(ndcX * aspect / focal) + u * float(ndcY / focal))};
     }
     struct Projected {
         double x, y, depth; // NDC x and y, view-space depth along the camera's forward axis

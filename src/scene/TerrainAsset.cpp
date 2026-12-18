@@ -189,8 +189,8 @@ Vec3 TerrainAsset::sampleNormal(double localX, double localZ) const {
     Vec3 p11 = gridToLocal(x0 + 1, z0 + 1);
 
     Vec3 n = (fx <= fz) ? cross(p01 - p00, p11 - p00) : cross(p11 - p00, p10 - p00);
-    if (n.y < 0.0)
-        n = n * -1.0;
+    if (n.y < 0.0f)
+        n = n * -1.0f;
     return unit(n, {0, 1, 0});
 }
 
@@ -248,14 +248,14 @@ std::optional<TerrainRayHit> TerrainAsset::raycastLocal(Ray localRay, double max
                                                std::min(maxDistance, bestT))) {
                     bestT = *t;
                     Vec3 n = cross(p01 - p00, p11 - p00);
-                    bestNormal = unit(n.y >= 0.0 ? n : n * -1.0, {0, 1, 0});
+                    bestNormal = unit(n.y >= 0.0f ? n : n * -1.0f, {0, 1, 0});
                     hitAny = true;
                 }
                 if (auto t = intersectTriangle(localRay.origin, localRay.direction, p00, p11, p10,
                                                std::min(maxDistance, bestT))) {
                     bestT = *t;
                     Vec3 n = cross(p11 - p00, p10 - p00);
-                    bestNormal = unit(n.y >= 0.0 ? n : n * -1.0, {0, 1, 0});
+                    bestNormal = unit(n.y >= 0.0f ? n : n * -1.0f, {0, 1, 0});
                     hitAny = true;
                 }
             }
@@ -264,7 +264,7 @@ std::optional<TerrainRayHit> TerrainAsset::raycastLocal(Ray localRay, double max
 
     if (!hitAny)
         return std::nullopt;
-    return TerrainRayHit{bestT, localRay.origin + localRay.direction * bestT, bestNormal};
+    return TerrainRayHit{bestT, localRay.origin + localRay.direction * float(bestT), bestNormal};
 }
 
 void TerrainAsset::rebuildPatchTable() {

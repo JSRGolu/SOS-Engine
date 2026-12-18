@@ -129,11 +129,11 @@ void ModelAsset::recomputeBounds() {
     }
 }
 
-Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
-                              std::string_view assetTagPath) const {
-    auto selfPtr = std::make_shared<ModelAsset>(*this);
-    Entity &root = scene.spawn(std::move(name), position);
-    const std::uint64_t rootId = root.id;
+Entity ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
+                             std::string_view assetTagPath) const {
+    auto modelPtr = std::make_shared<ModelAsset>(*this);
+    Entity root = scene.spawn(std::move(name), position);
+    const std::uint64_t rootId = root.uuid();
     const std::string tagBase =
         !assetTagPath.empty() ? std::string(assetTagPath) : sourcePath;
 
@@ -149,12 +149,12 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
         mc.doubleSided = sm.doubleSided || (sm.material && sm.material->doubleSided);
         if (!tagBase.empty())
             mc.sourceTag = "asset:" + tagBase + "#" + std::to_string(smIndex);
-        target.mesh = std::move(mc);
+        target.emplace<MeshComponent>(std::move(mc));
         if (sm.skin && sm.skeletonIndex >= 0 && size_t(sm.skeletonIndex) < skeletons.size()) {
             SkinnedMeshComponent sk;
             sk.skeleton = skeletons[size_t(sm.skeletonIndex)];
-            target.skinnedMesh = std::move(sk);
-            skinnedIds.push_back(target.id);
+            target.emplace<SkinnedMeshComponent>(std::move(sk));
+            skinnedIds.push_back(target.uuid());
         }
     };
 
@@ -164,7 +164,7 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
             if (subMeshes.size() == 1) {
                 attachSubMesh(root, sm, i);
             } else {
-                auto &child = scene.spawn(sm.name.empty() ? "SubMesh_" + std::to_string(i) : sm.name);
+                auto child = scene.spawn(sm.name.empty() ? "SubMesh_" + std::to_string(i) : sm.name);
                 child.setParent(rootId);
                 attachSubMesh(child, sm, i);
             }
@@ -173,44 +173,45 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
         // First pass: spawn every node entity with its local transform.
         for (size_t i = 0; i < nodes.size(); ++i) {
             const auto &n = nodes[i];
-            auto &ne = scene.spawn(n.name.empty() ? "Node_" + std::to_string(i) : n.name,
-                                   n.position);
-            ne.transform.orientation = n.rotation;
-            ne.transform.scale = n.scale;
-            nodeIds[i] = ne.id;
+            auto ne = scene.spawn(n.name.empty() ? "Node_" + std::to_string(i) : n.name,
+                                  n.position);
+            auto &ntr = ne.transform();
+            ntr.orientation = n.rotation;
+            ntr.scale = n.scale;
+            nodeIds[i] = ne.uuid();
         }
         // Second pass: link parent-child hierarchy (handles any node ordering in glTF).
         for (size_t i = 0; i < nodes.size(); ++i) {
-            auto *ne = scene.find(nodeIds[i]);
+            auto ne = scene.find(nodeIds[i]);
             if (!ne)
                 continue;
             int p = nodes[i].parentIndex;
             if (p >= 0 && size_t(p) < nodeIds.size() && size_t(p) != i && nodeIds[size_t(p)] != 0) {
                 try {
-                    ne->setParent(nodeIds[size_t(p)]);
+                    ne.setParent(nodeIds[size_t(p)]);
                 } catch (const std::invalid_argument &) {
-                    ne->setParent(rootId);
+                    ne.setParent(rootId);
                 }
             } else {
-                ne->setParent(rootId);
+                ne.setParent(rootId);
             }
         }
         // Third pass: attach sub-meshes to their owning nodes.
         for (size_t i = 0; i < nodes.size(); ++i) {
             const auto &n = nodes[i];
-            auto *ne = scene.find(nodeIds[i]);
+            auto ne = scene.find(nodeIds[i]);
             if (!ne || n.subMeshes.empty())
                 continue;
             if (n.subMeshes.size() == 1) {
                 int smIdx = n.subMeshes[0];
                 if (smIdx >= 0 && size_t(smIdx) < subMeshes.size())
-                    attachSubMesh(*ne, subMeshes[size_t(smIdx)], size_t(smIdx));
+                    attachSubMesh(ne, subMeshes[size_t(smIdx)], size_t(smIdx));
             } else {
                 for (int smIdx : n.subMeshes) {
                     if (smIdx < 0 || size_t(smIdx) >= subMeshes.size())
                         continue;
                     const auto &sm = subMeshes[size_t(smIdx)];
-                    auto &sub = scene.spawn(sm.name.empty() ? n.name + "_part" : sm.name);
+                    auto sub = scene.spawn(sm.name.empty() ? n.name + "_part" : sm.name);
                     sub.setParent(nodeIds[i]);
                     attachSubMesh(sub, sm, size_t(smIdx));
                 }
@@ -218,13 +219,13 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
         }
         // Fourth pass: map every skeleton bone to its spawned node entity.
         for (auto sid : skinnedIds) {
-            auto *se = scene.find(sid);
-            if (!se || !se->skinnedMesh || !se->skinnedMesh->skeleton)
+            auto se = scene.find(sid);
+            auto *skp = se.tryGet<SkinnedMeshComponent>();
+            if (!se || !skp || !skp->skeleton)
                 continue;
-            auto &sk = *se->skinnedMesh;
+            auto &sk = *skp;
             sk.boneEntities.resize(sk.skeleton->bones.size(), 0);
-            sk.palette.resize(std::min(sk.skeleton->bones.size(), Skeleton::maxBones),
-                              Mat4::identity());
+            sk.palette.resize(std::min(sk.skeleton->bones.size(), Skeleton::maxBones), Mat4{1.f});
             for (size_t b = 0; b < sk.skeleton->bones.size(); ++b) {
                 int ni = sk.skeleton->bones[b].nodeIndex;
                 if (ni >= 0 && size_t(ni) < nodeIds.size())
@@ -234,10 +235,10 @@ Entity &ModelAsset::spawnInto(Scene &scene, std::string name, Vec3 position,
     }
 
     if (!clips.empty() || !skinnedIds.empty()) {
-        if (auto *r = scene.find(rootId))
-            r->attach<AnimationPlayer>(std::move(selfPtr), std::move(nodeIds),
-                                       std::move(skinnedIds));
+        if (auto r = scene.find(rootId))
+            r.attach<AnimationPlayer>(std::move(modelPtr), std::move(nodeIds),
+                                      std::move(skinnedIds));
     }
-    return *scene.find(rootId);
+    return scene.find(rootId);
 }
 } // namespace sos

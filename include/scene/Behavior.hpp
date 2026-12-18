@@ -1,17 +1,21 @@
 #pragma once
+#include <entt/entt.hpp>
+
 namespace sos {
 class Scene;
 class Entity;
+
 class Behavior {
     friend class Entity;
     friend class Scene;
-    Entity *owner = nullptr;
+    entt::entity ownerHandle_{entt::null};
+    Scene *ownerScene_ = nullptr;
     bool started = false;
 
   protected:
-    bool hasOwner() const { return owner != nullptr; }
-    Entity &entity() const { return *owner; }
-    Scene &scene() const;
+    bool hasOwner() const { return ownerHandle_ != entt::null && ownerScene_ != nullptr; }
+    Entity entity() const;
+    Scene &scene() const { return *ownerScene_; }
 
   public:
     virtual ~Behavior() = default;

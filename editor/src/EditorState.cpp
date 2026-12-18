@@ -29,36 +29,36 @@ void EditorScene::buildBlank() {
 void EditorScene::buildDefault() {
     buildBlank();
 
-    auto &ground = spawn("Ground", {0.0, -0.1, 0.0});
-    ground.transform.scale = {24.0, 1.0, 24.0};
+    auto ground = spawn("Ground", {0.0, -0.1, 0.0});
+    ground.transform().scale = {24.0, 1.0, 24.0};
     MeshComponent gm;
     gm.asset = PrimitiveFactory::createPlane();
     gm.sourceTag = "plane";
     gm.material = MaterialAsset::stone({.68, .70, .72});
-    ground.mesh = std::move(gm);
-    ground.collider = ColliderComponent{Shape::Box, {12.0, 0.1, 12.0}, 0.5, 0.0, false,
-                                        PhysicsLayer::World, PhysicsLayer::All};
+    ground.emplace<MeshComponent>(std::move(gm));
+    ground.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {12.0, 0.1, 12.0}, 0.5, 0.0,
+                                                      false, PhysicsLayer::World, PhysicsLayer::All});
 
-    auto &hero = spawn("Hero Cube", {0.0, 1.8, 0.0});
+    auto hero = spawn("Hero Cube", {0.0, 1.8, 0.0});
     MeshComponent hm;
     hm.asset = PrimitiveFactory::createCube();
     hm.sourceTag = "cube";
     hm.material = MaterialAsset::metal({.92, .56, .28}, 0.24f);
-    hero.mesh = std::move(hm);
-    hero.collider = ColliderComponent{Shape::Box, {.5, .5, .5}, 0.5, 0.0, false,
-                                      PhysicsLayer::Default, PhysicsLayer::All};
-    hero.body = RigidBodyComponent{{}, 1.0, 1.0, 0.55, 0.25, false};
+    hero.emplace<MeshComponent>(std::move(hm));
+    hero.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {.5, .5, .5}, 0.5, 0.0, false,
+                                                    PhysicsLayer::Default, PhysicsLayer::All});
+    hero.emplace<RigidBodyComponent>(RigidBodyComponent{{}, 1.0, 1.0, 0.55, 0.25, false});
 
-    auto &orb = spawn("Glass Sphere", {2.6, 0.7, -1.2});
-    orb.transform.scale = {0.8, 0.8, 0.8};
+    auto orb = spawn("Glass Sphere", {2.6, 0.7, -1.2});
+    orb.transform().scale = {0.8, 0.8, 0.8};
     MeshComponent om;
     om.asset = PrimitiveFactory::createSphere();
     om.sourceTag = "sphere";
     om.material = MaterialAsset::glass({.58, .86, .98}, 0.34f, 0.06f);
-    orb.mesh = std::move(om);
+    orb.emplace<MeshComponent>(std::move(om));
 
-    auto &lamp = spawn("Warm Lamp", {-2.4, 2.5, 1.8});
-    lamp.pointLight = PointLightComponent{{1.0, 0.78, 0.45}, 3.6f, 12.0f};
+    auto lamp = spawn("Warm Lamp", {-2.4, 2.5, 1.8});
+    lamp.emplace<PointLightComponent>(PointLightComponent{{1.0, 0.78, 0.45}, 3.6f, 12.0f});
 }
 
 UiTheme EditorState::resolvedTheme() const {

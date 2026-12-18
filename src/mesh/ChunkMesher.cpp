@@ -9,7 +9,7 @@ void ChunkMesher::box(Mesh &m, Box b, Vec3 color) {
     constexpr int faces[][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 2, 6, 4},
                                 {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 3, 7, 6}};
     for (auto &f : faces) {
-        auto normal = (p[f[0]] + p[f[2]]) * .5 - b.center;
+        auto normal = (p[f[0]] + p[f[2]]) * 0.5f - b.center;
         triangle(m, p[f[0]], p[f[1]], p[f[2]], color, normal);
         triangle(m, p[f[0]], p[f[2]], p[f[3]], color, normal);
     }

@@ -34,9 +34,10 @@ void PhysicsEngine::fixedUpdate(double dt) {
             continue;
         }
         b.grounded = false;
-        b.velocity += (b.acceleration + Vec3{0, -9.81, 0}) * dt;
-        b.velocity = b.velocity * std::exp(-b.damping * dt);
-        auto next = b.position + b.velocity * dt;
+        const float fdt = float(dt);
+        b.velocity += (b.acceleration + Vec3{0.f, -9.81f, 0.f}) * fdt;
+        b.velocity = b.velocity * float(std::exp(-b.damping * dt));
+        auto next = b.position + b.velocity * fdt;
         if (collision.resident(next)) {
             b.position = next;
         } else {

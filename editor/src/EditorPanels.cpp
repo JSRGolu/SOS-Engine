@@ -34,11 +34,11 @@ bool containsCaseInsensitive(std::string_view hay, std::string_view needle) {
 }
 
 bool isDescendantOf(const Scene &scene, std::uint64_t candidateId, std::uint64_t ancestorId) {
-    for (const Entity *cur = scene.find(candidateId); cur != nullptr;
-         cur = cur->parentId() ? scene.find(cur->parentId()) : nullptr) {
-        if (cur->id == ancestorId)
+    for (Entity cur = scene.find(candidateId); cur;
+         cur = cur.parentId() ? scene.find(cur.parentId()) : Entity{}) {
+        if (cur.id() == ancestorId)
             return true;
-        if (cur->parentId() == 0)
+        if (cur.parentId() == 0)
             break;
     }
     return false;
@@ -46,21 +46,21 @@ bool isDescendantOf(const Scene &scene, std::uint64_t candidateId, std::uint64_t
 
 std::string entityBadgeLabel(const Entity &e) {
     const char *tag = "[E] ";
-    if (e.pointLight)
-        tag = e.pointLight->isSpot() ? "[S] " : "[L] ";
-    else if (e.reflectionProbe)
+    if (const auto *pl = e.tryGet<PointLightComponent>())
+        tag = pl->isSpot() ? "[S] " : "[L] ";
+    else if (e.has<ReflectionProbeComponent>())
         tag = "[P] ";
-    else if (e.particles)
+    else if (e.has<ParticleEmitterComponent>())
         tag = "[FX] ";
-    else if (e.trail)
+    else if (e.has<TrailComponent>())
         tag = "[TR] ";
-    else if (e.terrain)
+    else if (e.has<TerrainComponent>())
         tag = "[T] ";
-    else if (e.audioSource)
+    else if (e.has<AudioSourceComponent>())
         tag = "[A] ";
-    else if (e.mesh)
+    else if (e.has<MeshComponent>())
         tag = "[M] ";
-    return std::string(tag) + e.name;
+    return std::string(tag) + e.name();
 }
 
 int detectPrimitiveIndex(const MeshComponent &m) {
@@ -140,7 +140,7 @@ std::uint64_t EditorPanels::createEntity(Scene &scene, UndoStack &undo, EditorSt
     default: break;
     }
 
-    auto &e = scene.spawn(baseName, {0.0, 0.5, 0.0});
+    Entity e = scene.spawn(baseName, {0.0, 0.5, 0.0});
     if (parentId != 0 && scene.find(parentId)) {
         try {
             e.setParent(parentId);
@@ -153,71 +153,72 @@ std::uint64_t EditorPanels::createEntity(Scene &scene, UndoStack &undo, EditorSt
         MeshComponent mc;
         assignPrimitive(mc, 0);
         mc.material = std::make_shared<MaterialAsset>();
-        e.mesh = std::move(mc);
+        e.emplace<MeshComponent>(std::move(mc));
         break;
     }
     case CreateEntityKind::Sphere: {
         MeshComponent mc;
         assignPrimitive(mc, 1);
         mc.material = std::make_shared<MaterialAsset>();
-        e.mesh = std::move(mc);
+        e.emplace<MeshComponent>(std::move(mc));
         break;
     }
     case CreateEntityKind::Plane: {
-        e.transform.position = {0.0, 0.0, 0.0};
-        e.transform.scale = {6.0, 1.0, 6.0};
+        e.transform().position = {0.0, 0.0, 0.0};
+        e.transform().scale = {6.0, 1.0, 6.0};
         MeshComponent mc;
         assignPrimitive(mc, 2);
         mc.material = MaterialAsset::stone();
-        e.mesh = std::move(mc);
+        e.emplace<MeshComponent>(std::move(mc));
         break;
     }
     case CreateEntityKind::Cylinder: {
         MeshComponent mc;
         assignPrimitive(mc, 3);
         mc.material = std::make_shared<MaterialAsset>();
-        e.mesh = std::move(mc);
+        e.emplace<MeshComponent>(std::move(mc));
         break;
     }
     case CreateEntityKind::PointLight:
-        e.transform.position = {0.0, 2.5, 0.0};
-        e.pointLight = PointLightComponent{{1.0, 0.90, 0.72}, 3.0f, 10.0f};
+        e.transform().position = {0.0, 2.5, 0.0};
+        e.emplace<PointLightComponent>(Vec3{1.0, 0.90, 0.72}, 3.0f, 10.0f);
         break;
     case CreateEntityKind::SpotLight:
-        e.transform.position = {0.0, 3.5, 0.0};
-        e.pointLight = PointLightComponent::spot({1.0, 0.95, 0.85}, 4.5f, 14.0f, {0, -1, 0});
+        e.transform().position = {0.0, 3.5, 0.0};
+        e.emplace<PointLightComponent>(
+            PointLightComponent::spot({1.0, 0.95, 0.85}, 4.5f, 14.0f, {0, -1, 0}));
         break;
     case CreateEntityKind::ReflectionProbe:
-        e.transform.position = {0.0, 2.0, 0.0};
-        e.reflectionProbe = ReflectionProbeComponent{12.f, 1.f, true};
+        e.transform().position = {0.0, 2.0, 0.0};
+        e.emplace<ReflectionProbeComponent>(12.f, 1.f, true);
         break;
     case CreateEntityKind::ParticleEmitter:
-        e.transform.position = {0.0, 0.5, 0.0};
-        e.particles = ParticleEmitterComponent::fire();
+        e.transform().position = {0.0, 0.5, 0.0};
+        e.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire());
         break;
     case CreateEntityKind::Trail:
-        e.transform.position = {0.0, 1.2, 0.0};
-        e.trail = TrailComponent{};
+        e.transform().position = {0.0, 1.2, 0.0};
+        e.emplace<TrailComponent>();
         break;
     case CreateEntityKind::Terrain: {
         static constexpr int kSizes[4] = {65, 129, 257, 513};
         int sz = kSizes[std::clamp(state.newTerrainSizeIdx, 0, 3)];
-        e.transform.position = {0.0, 0.0, 0.0};
+        e.transform().position = {0.0, 0.0, 0.0};
         TerrainComponent tc;
         tc.asset = TerrainAsset::createFlat(sz, state.newTerrainCellSize);
-        tc.terrainPath = "Assets/Terrain_" + std::to_string(e.id) + ".sosterrain";
+        tc.terrainPath = "Assets/Terrain_" + std::to_string(e.id()) + ".sosterrain";
         tc.asset->sourcePath = tc.terrainPath;
-        e.terrain = std::move(tc);
+        e.emplace<TerrainComponent>(std::move(tc));
         break;
     }
     case CreateEntityKind::AudioSource:
-        e.transform.position = {0.0, 1.0, 0.0};
-        e.audioSource = AudioSourceComponent{};
+        e.transform().position = {0.0, 1.0, 0.0};
+        e.emplace<AudioSourceComponent>();
         break;
     default: break;
     }
 
-    std::uint64_t id = e.id;
+    std::uint64_t id = e.id();
     std::string sub = SceneSerializer::serializeEntitySubtree(scene, id, opt.assetRoot);
     if (state.mode == EditorMode::Edit)
         undo.pushAlreadyExecuted(std::make_unique<CreateEntityCommand>(
@@ -229,21 +230,22 @@ std::uint64_t EditorPanels::createEntity(Scene &scene, UndoStack &undo, EditorSt
 std::uint64_t EditorPanels::duplicateEntity(Scene &scene, UndoStack &undo, EditorState &state,
                                             std::uint64_t entityId,
                                             const SceneSerializeOptions &opt) {
-    const Entity *src = scene.find(entityId);
+    Entity src = scene.find(entityId);
     if (!src)
         return 0;
-    std::uint64_t parentId = src->parentId();
+    std::string srcName = src.name();
+    std::uint64_t parentId = src.parentId();
     std::string sub = SceneSerializer::serializeEntitySubtree(scene, entityId, opt.assetRoot);
     SceneSerializeOptions dupOpt = opt;
     dupOpt.preserveIds = false;
     std::uint64_t newId = SceneSerializer::deserializeEntitySubtree(sub, scene, parentId, dupOpt);
-    if (Entity *ne = scene.find(newId)) {
-        ne->name += " Copy";
-        ne->transform.position.x += 0.6;
+    if (Entity ne = scene.find(newId)) {
+        ne.name() += " Copy";
+        ne.transform().position.x += 0.6f;
         std::string newSub = SceneSerializer::serializeEntitySubtree(scene, newId, opt.assetRoot);
         if (state.mode == EditorMode::Edit)
             undo.pushAlreadyExecuted(std::make_unique<CreateEntityCommand>(
-                "Duplicate " + src->name, std::move(newSub), newId, parentId, opt));
+                "Duplicate " + srcName, std::move(newSub), newId, parentId, opt));
         state.selectedId = newId;
     }
     return newId;
@@ -251,18 +253,18 @@ std::uint64_t EditorPanels::duplicateEntity(Scene &scene, UndoStack &undo, Edito
 
 bool EditorPanels::deleteEntity(Scene &scene, UndoStack &undo, EditorState &state,
                                 std::uint64_t entityId, const SceneSerializeOptions &opt) {
-    Entity *e = scene.find(entityId);
+    Entity e = scene.find(entityId);
     if (!e)
         return false;
-    std::string name = e->name;
-    std::uint64_t parentId = e->parentId();
+    std::string name = e.name();
+    std::uint64_t parentId = e.parentId();
     std::string sub = SceneSerializer::serializeEntitySubtree(scene, entityId, opt.assetRoot);
     if (state.mode == EditorMode::Edit) {
         undo.pushAndExecute(std::make_unique<DeleteSubtreeCommand>(
                                 "Delete " + name, std::move(sub), entityId, parentId, opt),
                             scene);
     } else {
-        e->destroy();
+        e.destroy();
         scene.flushDestroyed();
     }
     if (state.selectedId == entityId || !scene.find(state.selectedId))
@@ -272,22 +274,22 @@ bool EditorPanels::deleteEntity(Scene &scene, UndoStack &undo, EditorState &stat
 
 bool EditorPanels::reparentEntity(Scene &scene, UndoStack &undo, EditorState &state,
                                   std::uint64_t entityId, std::uint64_t newParentId) {
-    Entity *e = scene.find(entityId);
-    if (!e || e->parentId() == newParentId)
+    Entity e = scene.find(entityId);
+    if (!e || e.parentId() == newParentId)
         return false;
     if (newParentId != 0 && (newParentId == entityId || isDescendantOf(scene, newParentId, entityId)))
         return false;
-    std::uint64_t oldParent = e->parentId();
-    TransformComponent oldLocal = e->transform;
-    TransformComponent newLocal = computeReparentedLocalTransform(scene, *e, newParentId);
+    std::uint64_t oldParent = e.parentId();
+    TransformComponent oldLocal = e.transform();
+    TransformComponent newLocal = computeReparentedLocalTransform(scene, e, newParentId);
     if (state.mode == EditorMode::Edit) {
         undo.pushAndExecute(
             std::make_unique<ReparentCommand>(entityId, oldParent, oldLocal, newParentId, newLocal),
             scene);
     } else {
         try {
-            e->setParent(newParentId);
-            e->transform = newLocal;
+            e.setParent(newParentId);
+            e.transform() = newLocal;
         } catch (...) {
             return false;
         }
@@ -557,18 +559,18 @@ void EditorPanels::drawHierarchyNode(UiContext &ui, Scene &scene, EditorState &s
                                      UndoStack &undo, std::uint64_t entityId, int depth,
                                      EditorPanelActions &act, const ProjectWorkspace *ws,
                                      AssetCache *assets) {
-    const Entity *e = scene.find(entityId);
+    Entity e = scene.find(entityId);
     if (!e)
         return;
 
-    bool hasKids = !e->children().empty();
+    bool hasKids = !e.children().empty();
     bool expanded = state.expandedNodes.count(entityId) > 0;
-    std::string label = entityBadgeLabel(*e);
+    std::string label = entityBadgeLabel(e);
 
     ui.pushId(int(entityId & 0x7FFFFFFFull));
     auto res = ui.treeNode("tn", label, depth, hasKids, expanded, state.selectedId == entityId);
     ui.beginDragSource("h_drag", res.rect,
-                       {"hierarchy:entity", std::to_string(entityId), e->name});
+                       {"hierarchy:entity", std::to_string(entityId), e.name()});
     if (auto dropped = ui.acceptDragDrop(res.rect, "hierarchy:entity")) {
         try {
             std::uint64_t draggedId = std::stoull(dropped->data);
@@ -599,7 +601,8 @@ void EditorPanels::drawHierarchyNode(UiContext &ui, Scene &scene, EditorState &s
     }
 
     if (res.open) {
-        std::vector<std::uint64_t> kids(e->children().begin(), e->children().end());
+        auto childSpan = e.children();
+        std::vector<std::uint64_t> kids(childSpan.begin(), childSpan.end());
         for (auto cid : kids)
             drawHierarchyNode(ui, scene, state, undo, cid, depth + 1, act, ws, assets);
     }
@@ -636,24 +639,24 @@ void EditorPanels::drawHierarchy(UiContext &ui, Scene &scene, EditorState &state
 
     std::vector<std::uint64_t> list;
     for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+        if (!ep.active())
             continue;
         if (!state.hierarchySearch.empty()) {
-            if (containsCaseInsensitive(ep->name, state.hierarchySearch))
-                list.push_back(ep->id);
-        } else if (ep->parentId() == 0) {
-            list.push_back(ep->id);
+            if (containsCaseInsensitive(ep.name(), state.hierarchySearch))
+                list.push_back(ep.id());
+        } else if (ep.parentId() == 0) {
+            list.push_back(ep.id());
         }
     }
 
     for (auto id : list) {
         if (!state.hierarchySearch.empty()) {
-            const Entity *e = scene.find(id);
+            Entity e = scene.find(id);
             if (!e)
                 continue;
             bool dummy = false;
             ui.pushId(int(id & 0x7FFFFFFFull));
-            auto res = ui.treeNode("tn_f", entityBadgeLabel(*e), 0, false, dummy,
+            auto res = ui.treeNode("tn_f", entityBadgeLabel(e), 0, false, dummy,
                                    state.selectedId == id);
             ui.popId();
             if (res.clicked)
@@ -743,7 +746,7 @@ void EditorPanels::drawViewportChrome(UiContext &ui, const EditorState &state, U
 void EditorPanels::drawInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                                  const EditorCamera &edCam, UiRect bounds, EditorPanelActions &act,
                                  const ProjectWorkspace *ws, AssetCache *assets) {
-    Entity *sel = state.selectedId ? scene.find(state.selectedId) : nullptr;
+    Entity sel = state.selectedId ? scene.find(state.selectedId) : Entity{};
     if (state.selectedId && !sel)
         state.selectedId = 0;
 
@@ -753,14 +756,14 @@ void EditorPanels::drawInspector(UiContext &ui, Scene &scene, EditorState &state
         return;
 
     if (sel)
-        drawEntityInspector(ui, scene, *sel, state, undo, act, ws, assets);
+        drawEntityInspector(ui, scene, sel, state, undo, act, ws, assets);
     else
         drawSceneInspector(ui, scene, state, undo, edCam);
 
     ui.endPanel();
 }
 
-void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, EditorState &state,
+void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, EditorState &state,
                                        UndoStack &undo, EditorPanelActions &act,
                                        const ProjectWorkspace *ws, AssetCache *assets) {
     const bool recordUndo = (state.mode == EditorMode::Edit);
@@ -768,18 +771,19 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
     const std::string_view assetRoot = ws ? std::string_view(ws->rootDir()) : std::string_view{};
 
     auto beginContinuous = [&]() {
-        if (recordUndo && (!editingEntity_ || editEntityId_ != e.id)) {
+        if (recordUndo && (!editingEntity_ || editEntityId_ != e.id())) {
             editingEntity_ = true;
-            editEntityId_ = e.id;
+            editEntityId_ = e.id();
             editBeforeEntityJson_ = SceneSerializer::serializeEntity(e, assetRoot);
         }
     };
     auto finishContinuous = [&](std::string lbl) {
-        if (recordUndo && editingEntity_ && editEntityId_ == e.id) {
+        if (recordUndo && editingEntity_ && editEntityId_ == e.id()) {
             std::string after = SceneSerializer::serializeEntity(e, assetRoot);
             if (after != editBeforeEntityJson_) {
                 undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
-                    std::move(lbl), e.id, std::move(editBeforeEntityJson_), std::move(after), opt));
+                    std::move(lbl), e.id(), std::move(editBeforeEntityJson_), std::move(after),
+                    opt));
             }
             editingEntity_ = false;
         }
@@ -790,14 +794,14 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         std::string after = SceneSerializer::serializeEntity(e, assetRoot);
         if (after != before) {
             undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
-                std::move(lbl), e.id, before, std::move(after), opt));
+                std::move(lbl), e.id(), before, std::move(after), opt));
         }
     };
 
-    ui.valueRow("Entity ID", "#" + std::to_string(e.id), ui.theme().accent);
+    ui.valueRow("Entity ID", "#" + std::to_string(e.id()), ui.theme().accent);
 
     std::string beforeName = SceneSerializer::serializeEntity(e, assetRoot);
-    ui.textInput("ins_name", "Name", e.name, 64, "Entity");
+    ui.textInput("ins_name", "Name", e.name(), 64, "Entity");
     if (ui.isTextInputCommitted())
         commitDiscrete("Rename Entity", beforeName);
 
@@ -805,63 +809,65 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
     std::vector<std::string> parentLabels{"None (Root)"};
     int curParentIdx = 0;
     for (const auto &ep : scene.entities()) {
-        if (!ep->active() || ep->id == e.id || isDescendantOf(scene, ep->id, e.id))
+        if (!ep.active() || ep.id() == e.id() || isDescendantOf(scene, ep.id(), e.id()))
             continue;
-        if (ep->id == e.parentId())
+        if (ep.id() == e.parentId())
             curParentIdx = int(parentIds.size());
-        parentIds.push_back(ep->id);
-        parentLabels.push_back(ep->name + " (#" + std::to_string(ep->id) + ")");
+        parentIds.push_back(ep.id());
+        parentLabels.push_back(ep.name() + " (#" + std::to_string(ep.id()) + ")");
     }
     std::vector<std::string_view> parentViews;
     parentViews.reserve(parentLabels.size());
     for (const auto &s : parentLabels)
         parentViews.push_back(s);
     if (ui.dropdown("ins_parent", "Parent", curParentIdx, parentViews)) {
-        reparentEntity(scene, undo, state, e.id, parentIds[std::size_t(curParentIdx)]);
+        reparentEntity(scene, undo, state, e.id(), parentIds[std::size_t(curParentIdx)]);
     }
 
     if (ws && ws->isOpen()) {
         if (ui.button("Save as Prefab"))
-            act.requestSavePrefabEntity = e.id;
+            act.requestSavePrefabEntity = e.id();
     }
 
     ui.separator();
 
     // --- Transform ---
     if (ui.collapsingHeader("ch_tr", "Transform", openTransform_)) {
-        ui.vec3Field("tr_pos", "Position", e.transform.position, 0.05f, 0.f);
+        auto &tr = e.transform();
+        ui.vec3Field("tr_pos", "Position", tr.position, 0.05f, 0.f);
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Move Entity");
 
         constexpr double kRadToDeg = 180.0 / pi;
         constexpr double kDegToRad = pi / 180.0;
-        Vec3 rotDeg{e.transform.rotation.x * kRadToDeg, e.transform.rotation.y * kRadToDeg,
-                    e.transform.rotation.z * kRadToDeg};
+        Vec3 rotDeg{tr.rotation.x * kRadToDeg, tr.rotation.y * kRadToDeg,
+                    tr.rotation.z * kRadToDeg};
         if (ui.vec3Field("tr_rot", "Rotation (deg)", rotDeg, 0.5f, 0.f)) {
-            e.transform.rotation = {rotDeg.x * kDegToRad, rotDeg.y * kDegToRad,
-                                    rotDeg.z * kDegToRad};
-            e.transform.orientation.reset();
+            tr.rotation = {rotDeg.x * kDegToRad, rotDeg.y * kDegToRad,
+                           rotDeg.z * kDegToRad};
+            tr.orientation.reset();
         }
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Rotate Entity");
 
-        ui.vec3Field("tr_scl", "Scale", e.transform.scale, 0.02f, 1.f);
+        ui.vec3Field("tr_scl", "Scale", tr.scale, 0.02f, 1.f);
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Scale Entity");
 
         if (ui.button("Reset Transform")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.transform.position = {};
-            e.transform.rotation = {};
-            e.transform.scale = {1, 1, 1};
-            e.transform.orientation.reset();
+            tr.position = {};
+            tr.rotation = {};
+            tr.scale = {1, 1, 1};
+            tr.orientation.reset();
             commitDiscrete("Reset Transform", before);
         }
     }
 
     // --- Mesh & 6-Channel PBR Material ---
-    if (e.mesh && ui.collapsingHeader("ch_mesh", "Mesh & Material", openMesh_)) {
-        auto &m = *e.mesh;
+    if (auto *meshComp = e.tryGet<MeshComponent>();
+        meshComp && ui.collapsingHeader("ch_mesh", "Mesh & Material", openMesh_)) {
+        auto &m = *meshComp;
         if (m.sourceTag.rfind("asset:", 0) == 0) {
             ui.valueRow("Model Mesh", shortFileName(m.sourceTag.substr(6)), ui.theme().accent);
         } else {
@@ -914,7 +920,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
                                     "Mat Asset: " + matLbl, 1.1f, ui.theme().accent,
                                     TextAlign::Start, TextAlign::Center, 0.95f, ui.theme().font);
             if (auto dropped = ui.acceptDragDrop(matSlot, "asset:material")) {
-                AssetActions::applyMaterialAssetToEntity(scene, undo, state, *ws, *assets, e.id,
+                AssetActions::applyMaterialAssetToEntity(scene, undo, state, *ws, *assets, e.id(),
                                                          dropped->data);
             }
         }
@@ -1089,13 +1095,13 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
                                             ui.theme().font);
                     if (auto dropped = ui.acceptDragDrop(dropR, "asset:texture")) {
                         AssetActions::assignTextureToMaterialSlot(scene, undo, state, *ws, *assets,
-                                                                  e.id, sd.slot, dropped->data);
+                                                                  e.id(), sd.slot, dropped->data);
                     }
                     if (*sd.tex) {
                         ui.pushId(sd.id);
                         if (ui.buttonAt("clr", {dropR.x + dropR.w + 4.f, sr.y, clearW, sr.h}, "Clr")) {
                             AssetActions::assignTextureToMaterialSlot(scene, undo, state, *ws,
-                                                                      *assets, e.id, sd.slot, {});
+                                                                      *assets, e.id(), sd.slot, {});
                         }
                         ui.popId();
                     }
@@ -1104,20 +1110,21 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
 
             if (ws && ws->isOpen()) {
                 if (ui.button("Save Material Asset (.sosmat)"))
-                    act.requestSaveMaterialEntity = e.id;
+                    act.requestSaveMaterialEntity = e.id();
             }
         }
 
         if (ui.button("Remove Mesh")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.mesh.reset();
+            e.remove<MeshComponent>();
             commitDiscrete("Remove Mesh", before);
         }
     }
 
     // --- Point / Spot Light ---
-    if (e.pointLight && ui.collapsingHeader("ch_light", "Point / Spot Light", openLight_)) {
-        auto &pl = *e.pointLight;
+    if (auto *plPtr = e.tryGet<PointLightComponent>();
+        plPtr && ui.collapsingHeader("ch_light", "Point / Spot Light", openLight_)) {
+        auto &pl = *plPtr;
         bool isSpot = pl.isSpot();
         {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
@@ -1165,14 +1172,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
         if (ui.button("Remove Light")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.pointLight.reset();
+            e.remove<PointLightComponent>();
             commitDiscrete("Remove Light", before);
         }
     }
 
     // --- Collider ---
-    if (e.collider && ui.collapsingHeader("ch_col", "Collider", openCollider_)) {
-        auto &col = *e.collider;
+    if (auto *colPtr = e.tryGet<ColliderComponent>();
+        colPtr && ui.collapsingHeader("ch_col", "Collider", openCollider_)) {
+        auto &col = *colPtr;
         static constexpr std::array<std::string_view, 3> kShapes{"Box", "Sphere", "Capsule"};
         int sIdx = int(col.shape);
         if (ui.dropdown("col_shp", "Shape", sIdx, kShapes)) {
@@ -1205,14 +1213,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
         if (ui.button("Remove Collider")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.collider.reset();
+            e.remove<ColliderComponent>();
             commitDiscrete("Remove Collider", before);
         }
     }
 
     // --- RigidBody ---
-    if (e.body && ui.collapsingHeader("ch_rb", "RigidBody", openBody_)) {
-        auto &rb = *e.body;
+    if (auto *rbPtr = e.tryGet<RigidBodyComponent>();
+        rbPtr && ui.collapsingHeader("ch_rb", "RigidBody", openBody_)) {
+        auto &rb = *rbPtr;
         bool kinematic = rb.inverseMass <= 1e-9;
         {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
@@ -1253,14 +1262,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
 
         if (ui.button("Remove RigidBody")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.body.reset();
+            e.remove<RigidBodyComponent>();
             commitDiscrete("Remove RigidBody", before);
         }
     }
 
     // --- Reflection Probe ---
-    if (e.reflectionProbe && ui.collapsingHeader("ch_rp", "Reflection Probe", openProbe_)) {
-        auto &rp = *e.reflectionProbe;
+    if (auto *rpPtr = e.tryGet<ReflectionProbeComponent>();
+        rpPtr && ui.collapsingHeader("ch_rp", "Reflection Probe", openProbe_)) {
+        auto &rp = *rpPtr;
         ui.valueRow("Cubemap", "64x64 IBL", ui.theme().muted);
         ui.dragFloat("rp_r", "Radius", rp.radius, 0.25f, 1.f, 200.f, "%.1f");
         if (ui.lastItemEditStarted()) beginContinuous();
@@ -1275,14 +1285,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
             rp.dirty = true;
         if (ui.button("Remove Probe")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.reflectionProbe.reset();
+            e.remove<ReflectionProbeComponent>();
             commitDiscrete("Remove Probe", before);
         }
     }
 
     // --- Particle Emitter ---
-    if (e.particles && ui.collapsingHeader("ch_pt", "Particle Emitter", openParticles_)) {
-        auto &pt = *e.particles;
+    if (auto *ptPtr = e.tryGet<ParticleEmitterComponent>();
+        ptPtr && ui.collapsingHeader("ch_pt", "Particle Emitter", openParticles_)) {
+        auto &pt = *ptPtr;
         static constexpr std::array<std::string_view, 7> kPtPre{
             "Preset...", "Fire", "Smoke", "Sparks", "Fireflies", "Rain", "Magic Aura"};
         int pIdx = 0;
@@ -1331,14 +1342,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
         if (ui.button("Remove Particles")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.particles.reset();
+            e.remove<ParticleEmitterComponent>();
             commitDiscrete("Remove Particles", before);
         }
     }
 
     // --- Ribbon Trail (Milestone 3!) ---
-    if (e.trail && ui.collapsingHeader("ch_tr_fx", "Ribbon Trail", openTrail_)) {
-        auto &tr = *e.trail;
+    if (auto *trPtr = e.tryGet<TrailComponent>();
+        trPtr && ui.collapsingHeader("ch_tr_fx", "Ribbon Trail", openTrail_)) {
+        auto &tr = *trPtr;
         {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
             if (ui.checkbox("Emitting", tr.emitting))
@@ -1380,14 +1392,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
 
         if (ui.button("Remove Trail")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.trail.reset();
+            e.remove<TrailComponent>();
             commitDiscrete("Remove Trail", before);
         }
     }
 
     // --- Terrain Component (Milestone 4!) ---
-    if (e.terrain && e.terrain->asset && ui.collapsingHeader("ch_terr", "Terrain Heightfield", openTerrain_)) {
-        auto &tc = *e.terrain;
+    if (auto *tcPtr = e.tryGet<TerrainComponent>();
+        tcPtr && tcPtr->asset && ui.collapsingHeader("ch_terr", "Terrain Heightfield", openTerrain_)) {
+        auto &tc = *tcPtr;
         const auto &ta = *tc.asset;
         ui.valueRow("Grid", std::to_string(ta.width) + " x " + std::to_string(ta.height),
                     ui.theme().accent);
@@ -1411,14 +1424,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
         if (ui.button("Remove Terrain")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.terrain.reset();
+            e.remove<TerrainComponent>();
             commitDiscrete("Remove Terrain", before);
         }
     }
 
     // --- Audio Source (Milestone 2!) ---
-    if (e.audioSource && ui.collapsingHeader("ch_aud", "Audio Source", openAudio_)) {
-        auto &as = *e.audioSource;
+    if (auto *asPtr = e.tryGet<AudioSourceComponent>();
+        asPtr && ui.collapsingHeader("ch_aud", "Audio Source", openAudio_)) {
+        auto &as = *asPtr;
         UiRect clipSlot = ui.allocateRect(0.f, 24.f);
         ui.canvas().roundedRect(clipSlot.x, clipSlot.y, clipSlot.w, clipSlot.h,
                                 ui.theme().controlBg, 0.9f, 3.f, 1.f, ui.theme().border, 0.3f);
@@ -1429,7 +1443,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
                                 TextAlign::Center, 0.95f, ui.theme().font);
         if (ws && assets) {
             if (auto dropped = ui.acceptDragDrop(clipSlot, "asset:audio")) {
-                AssetActions::assignAudioToEntity(scene, undo, state, *ws, *assets, e.id,
+                AssetActions::assignAudioToEntity(scene, undo, state, *ws, *assets, e.id(),
                                                   dropped->data);
             }
         }
@@ -1478,14 +1492,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
         }
         if (ui.button("Remove Audio Source")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.audioSource.reset();
+            e.remove<AudioSourceComponent>();
             commitDiscrete("Remove Audio Source", before);
         }
     }
 
     // --- Script / Behavior (Milestone 5) ---
-    if (e.script && ui.collapsingHeader("ins_script", "Script / Behavior", openScript_)) {
-        auto &sc = *e.script;
+    if (auto *scPtr = e.tryGet<ScriptComponent>();
+        scPtr && ui.collapsingHeader("ins_script", "Script / Behavior", openScript_)) {
+        auto &sc = *scPtr;
         {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
             if (ui.checkbox("Enabled", sc.enabled))
@@ -1584,7 +1599,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
 
         if (ui.button("Remove Script")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            e.script.reset();
+            e.remove<ScriptComponent>();
             commitDiscrete("Remove Script", before);
         }
     }
@@ -1598,32 +1613,32 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
     int addChoice = 0;
     if (ui.dropdown("ins_add", {}, addChoice, kAddComps) && addChoice > 0) {
         std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-        if (addChoice == 1 && !e.mesh) {
+        if (addChoice == 1 && !e.has<MeshComponent>()) {
             MeshComponent mc;
             assignPrimitive(mc, 0);
             mc.material = std::make_shared<MaterialAsset>();
-            e.mesh = std::move(mc);
-        } else if (addChoice == 2 && !e.pointLight) {
-            e.pointLight = PointLightComponent{};
-        } else if (addChoice == 3 && !e.collider) {
-            e.collider = ColliderComponent{};
-        } else if (addChoice == 4 && !e.body) {
-            e.body = RigidBodyComponent{};
-        } else if (addChoice == 5 && !e.reflectionProbe) {
-            e.reflectionProbe = ReflectionProbeComponent{};
-        } else if (addChoice == 6 && !e.particles) {
-            e.particles = ParticleEmitterComponent::fire();
-        } else if (addChoice == 7 && !e.trail) {
-            e.trail = TrailComponent{};
-        } else if (addChoice == 8 && !e.terrain) {
+            e.emplace<MeshComponent>(std::move(mc));
+        } else if (addChoice == 2 && !e.has<PointLightComponent>()) {
+            e.emplace<PointLightComponent>();
+        } else if (addChoice == 3 && !e.has<ColliderComponent>()) {
+            e.emplace<ColliderComponent>();
+        } else if (addChoice == 4 && !e.has<RigidBodyComponent>()) {
+            e.emplace<RigidBodyComponent>();
+        } else if (addChoice == 5 && !e.has<ReflectionProbeComponent>()) {
+            e.emplace<ReflectionProbeComponent>();
+        } else if (addChoice == 6 && !e.has<ParticleEmitterComponent>()) {
+            e.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire());
+        } else if (addChoice == 7 && !e.has<TrailComponent>()) {
+            e.emplace<TrailComponent>();
+        } else if (addChoice == 8 && !e.has<TerrainComponent>()) {
             TerrainComponent tc;
             tc.asset = TerrainAsset::createFlat(129, 1.0f);
-            tc.terrainPath = "Assets/Terrain_" + std::to_string(e.id) + ".sosterrain";
+            tc.terrainPath = "Assets/Terrain_" + std::to_string(e.id()) + ".sosterrain";
             tc.asset->sourcePath = tc.terrainPath;
-            e.terrain = std::move(tc);
-        } else if (addChoice == 9 && !e.audioSource) {
-            e.audioSource = AudioSourceComponent{};
-        } else if (addChoice == 10 && !e.script) {
+            e.emplace<TerrainComponent>(std::move(tc));
+        } else if (addChoice == 9 && !e.has<AudioSourceComponent>()) {
+            e.emplace<AudioSourceComponent>();
+        } else if (addChoice == 10 && !e.has<ScriptComponent>()) {
             ScriptComponent sc;
             sc.behaviorId = "ScriptRules";
             ScriptRule r;
@@ -1631,7 +1646,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, E
             r.action = ScriptAction::Rotate;
             r.vecParam = {0.0, 1.0, 0.0};
             sc.rules.push_back(std::move(r));
-            e.script = std::move(sc);
+            e.emplace<ScriptComponent>(std::move(sc));
         }
         commitDiscrete("Add Component", before);
     }
@@ -1975,7 +1990,8 @@ void EditorPanels::drawAssetsTab(UiContext &ui, Scene &scene, EditorState &state
             if (ui.buttonAt("as_opn", {ax, foot.y + 2.f, 96.f, kFooterH - 4.f}, "Open Scene", true))
                 act.requestOpenScenePath = state.selectedAssetPath;
         } else if (selKind == AssetKind::Material && state.selectedId != 0 &&
-                   scene.find(state.selectedId) && scene.find(state.selectedId)->mesh) {
+                   scene.find(state.selectedId) &&
+                   scene.find(state.selectedId).has<MeshComponent>()) {
             if (ui.buttonAt("as_mat", {ax, foot.y + 2.f, 96.f, kFooterH - 4.f}, "Apply Mat", true))
                 act.requestApplyMaterialPath = state.selectedAssetPath;
         } else if (selKind == AssetKind::Audio) {
@@ -2384,7 +2400,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
         createEntity(scene, undo, state, CreateEntityKind::Trail, 0, opt);
     ui.endRow();
 
-    Entity *sel = state.selectedId ? scene.find(state.selectedId) : nullptr;
+    Entity sel = state.selectedId ? scene.find(state.selectedId) : Entity{};
     if (!sel) {
         ui.separator();
         ui.label("Select an entity in Hierarchy/Viewport or spawn a Particle / Trail entity above.",
@@ -2393,18 +2409,18 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
     }
 
     auto beginContinuous = [&]() {
-        if (recordUndo && (!editingEntity_ || editEntityId_ != sel->id)) {
+        if (recordUndo && (!editingEntity_ || editEntityId_ != sel.id())) {
             editingEntity_ = true;
-            editEntityId_ = sel->id;
-            editBeforeEntityJson_ = SceneSerializer::serializeEntity(*sel, assetRoot);
+            editEntityId_ = sel.id();
+            editBeforeEntityJson_ = SceneSerializer::serializeEntity(sel, assetRoot);
         }
     };
     auto finishContinuous = [&](std::string lbl) {
-        if (recordUndo && editingEntity_ && editEntityId_ == sel->id) {
-            std::string after = SceneSerializer::serializeEntity(*sel, assetRoot);
+        if (recordUndo && editingEntity_ && editEntityId_ == sel.id()) {
+            std::string after = SceneSerializer::serializeEntity(sel, assetRoot);
             if (after != editBeforeEntityJson_) {
                 undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
-                    std::move(lbl), sel->id, std::move(editBeforeEntityJson_), std::move(after),
+                    std::move(lbl), sel.id(), std::move(editBeforeEntityJson_), std::move(after),
                     opt));
             }
             editingEntity_ = false;
@@ -2413,42 +2429,42 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
     auto commitDiscrete = [&](std::string lbl, const std::string &before) {
         if (!recordUndo)
             return;
-        std::string after = SceneSerializer::serializeEntity(*sel, assetRoot);
+        std::string after = SceneSerializer::serializeEntity(sel, assetRoot);
         if (after != before) {
             undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
-                std::move(lbl), sel->id, before, std::move(after), opt));
+                std::move(lbl), sel.id(), before, std::move(after), opt));
         }
     };
 
-    if (!sel->particles && !sel->trail) {
+    if (!sel.has<ParticleEmitterComponent>() && !sel.has<TrailComponent>()) {
         ui.separator();
-        ui.label("Selected entity '" + sel->name + "' has no Particle Emitter or Ribbon Trail.",
+        ui.label("Selected entity '" + sel.name() + "' has no Particle Emitter or Ribbon Trail.",
                  1.25f, true);
         ui.beginRow(2, 28.f);
         if (ui.button("+ Add Particle Emitter", 0.f, true)) {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
-            sel->particles = ParticleEmitterComponent::fire();
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
+            sel.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire());
             commitDiscrete("Add Particle Emitter", before);
         }
         if (ui.button("+ Add Ribbon Trail", 0.f, true)) {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
-            sel->trail = TrailComponent{};
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
+            sel.emplace<TrailComponent>();
             commitDiscrete("Add Ribbon Trail", before);
         }
         ui.endRow();
         return;
     }
 
-    if (sel->particles) {
-        auto &pt = *sel->particles;
+    if (auto *ptPtr = sel.tryGet<ParticleEmitterComponent>()) {
+        auto &pt = *ptPtr;
         ui.separator();
-        ui.sectionHeader("PARTICLE EMITTER  -  " + sel->name + " (" +
+        ui.sectionHeader("PARTICLE EMITTER  -  " + sel.name() + " (" +
                          std::to_string(pt.live.size()) + " live)");
 
         ui.beginRow(6, 26.f);
         auto presetBtn = [&](const char *lbl, ParticleEmitterComponent val) {
             if (ui.button(lbl)) {
-                std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+                std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
                 pt = std::move(val);
                 commitDiscrete(std::string("Preset ") + lbl, before);
             }
@@ -2463,7 +2479,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
 
         ui.beginRow(4, 26.f);
         {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
             if (ui.checkbox("Playing", pt.playing))
                 commitDiscrete("Toggle Particles", before);
         }
@@ -2472,7 +2488,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
         if (ui.button("Restart"))
             pt.restart();
         if (ui.button("Prewarm 1.5s")) {
-            WorldTransform wt = scene.worldTransform(*sel, false);
+            WorldTransform wt = scene.worldTransform(sel, false);
             pt.prewarm(1.5, wt.position);
         }
         ui.endRow();
@@ -2482,7 +2498,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
             static constexpr std::array<std::string_view, 4> kShp{"Point", "Sphere", "Box", "Cone"};
             int idx = int(pt.shape);
             if (ui.dropdown("fx_pt_shp", "Shape", idx, kShp)) {
-                std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+                std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
                 pt.shape = EmitterShape(idx);
                 commitDiscrete("Particle Shape", before);
             }
@@ -2492,7 +2508,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
                                                                   "Ring"};
             int idx = int(pt.sprite);
             if (ui.dropdown("fx_pt_spr", "Sprite", idx, kSpr)) {
-                std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+                std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
                 pt.sprite = ParticleSprite(idx);
                 commitDiscrete("Particle Sprite", before);
             }
@@ -2501,7 +2517,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
             static constexpr std::array<std::string_view, 2> kBld{"Alpha", "Additive"};
             int idx = int(pt.blend);
             if (ui.dropdown("fx_pt_bld", "Blend", idx, kBld)) {
-                std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+                std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
                 pt.blend = BlendStyle(idx);
                 commitDiscrete("Particle Blend", before);
             }
@@ -2577,12 +2593,12 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
         bool c2 = ui.lastItemEditFinished();
 
         {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
             if (ui.checkbox("Velocity Stretch", pt.stretchWithVelocity))
                 commitDiscrete("Toggle Velocity Stretch", before);
         }
         {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
             if (ui.checkbox("Floor Bounce", pt.bounceFloor))
                 commitDiscrete("Toggle Floor Bounce", before);
         }
@@ -2603,15 +2619,15 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
         if (g1 || g2) finishContinuous("Edit Particle Physics");
     }
 
-    if (sel->trail) {
-        auto &tr = *sel->trail;
+    if (auto *trPtr = sel.tryGet<TrailComponent>()) {
+        auto &tr = *trPtr;
         ui.separator();
-        ui.sectionHeader("3D RIBBON TRAIL  -  " + sel->name + " (" +
+        ui.sectionHeader("3D RIBBON TRAIL  -  " + sel.name() + " (" +
                          std::to_string(tr.points.size()) + " pts)");
 
         ui.beginRow(4, 28.f);
         {
-            std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
             if (ui.checkbox("Emitting", tr.emitting))
                 commitDiscrete("Toggle Trail Emitting", before);
         }
@@ -2619,7 +2635,7 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
             static constexpr std::array<std::string_view, 2> kBld{"Alpha", "Additive"};
             int idx = int(tr.blend);
             if (ui.dropdown("fx_tr_bld", "Blend", idx, kBld)) {
-                std::string before = SceneSerializer::serializeEntity(*sel, assetRoot);
+                std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
                 tr.blend = BlendStyle(idx);
                 commitDiscrete("Trail Blend", before);
             }
@@ -2785,7 +2801,7 @@ void EditorPanels::drawTerrainTab(UiContext &ui, Scene &scene, EditorState &stat
                        &state.terrainScroll, UiPanelMode::Interactive))
         return;
 
-    Entity *tEnt = TerrainBrushTool::resolveActiveTerrain(scene, state.selectedId);
+    Entity tEnt = TerrainBrushTool::resolveActiveTerrain(scene, state.selectedId);
     if (!tEnt) {
         ui.sectionHeader("BLANK-CANVAS TERRAIN & WORLD EDITOR");
         ui.label("Create an editable flat heightfield terrain and sculpt hills, cliffs, rivers, "
@@ -2808,8 +2824,8 @@ void EditorPanels::drawTerrainTab(UiContext &ui, Scene &scene, EditorState &stat
         return;
     }
 
-    auto &ta = *tEnt->terrain->asset;
-    ui.sectionHeader("TERRAIN SCULPT & WORLD EDITOR  -  " + tEnt->name + " (" +
+    auto &ta = *tEnt.get<TerrainComponent>().asset;
+    ui.sectionHeader("TERRAIN SCULPT & WORLD EDITOR  -  " + tEnt.name() + " (" +
                      std::to_string(ta.width) + "x" + std::to_string(ta.height) + ", " +
                      std::to_string(int(ta.worldWidth())) + "m)");
 
@@ -2822,7 +2838,7 @@ void EditorPanels::drawTerrainTab(UiContext &ui, Scene &scene, EditorState &stat
     }
     ui.dragFloat("tr_wy", "Water Y", state.terrainWaterY, 0.1f, -50.f, 100.f, "%.2f");
     if (ui.button("Select Terrain"))
-        state.selectedId = tEnt->id;
+        state.selectedId = tEnt.id();
     ui.endRow();
 
     ui.beginRow(7, 26.f);
@@ -2883,16 +2899,16 @@ void EditorPanels::drawTerrainTab(UiContext &ui, Scene &scene, EditorState &stat
 
         ui.beginRow(5, 28.f);
         if (ui.button("Fill Active Layer")) {
-            TerrainBrushTool::fillLayer(scene, undo, tEnt->id, brush.paintLayer);
+            TerrainBrushTool::fillLayer(scene, undo, tEnt.id(), brush.paintLayer);
             state.toasts.push("Filled terrain with Layer " + std::to_string(brush.paintLayer));
         }
         if (ui.button("Auto-Paint Cliffs")) {
-            TerrainBrushTool::autoPaintSlopes(scene, undo, tEnt->id, 2, state.terrainSlopeDeg);
+            TerrainBrushTool::autoPaintSlopes(scene, undo, tEnt.id(), 2, state.terrainSlopeDeg);
             state.toasts.push("Auto-painted steep slopes with Layer 2");
         }
         ui.dragFloat("tr_slp", "Cliff Deg", state.terrainSlopeDeg, 1.f, 10.f, 70.f, "%.0f");
         if (ui.button("Auto-Paint Altitude")) {
-            TerrainBrushTool::autoPaintAltitude(scene, undo, tEnt->id, 0, 3, state.terrainAltSplitY);
+            TerrainBrushTool::autoPaintAltitude(scene, undo, tEnt.id(), 0, 3, state.terrainAltSplitY);
             state.toasts.push("Auto-painted altitude split (L0 -> L3)");
         }
         ui.dragFloat("tr_alt", "Split Y", state.terrainAltSplitY, 0.2f, -20.f, 80.f, "%.1f");
@@ -3288,12 +3304,12 @@ void EditorPanels::drawStatusBar(UiContext &ui, const Scene &scene, const Editor
 
     std::size_t activeCount = 0;
     for (const auto &ep : scene.entities())
-        if (ep->active())
+        if (ep.active())
             ++activeCount;
 
     std::string selStr = "None";
-    if (const Entity *e = scene.find(state.selectedId))
-        selStr = e->name + " (#" + std::to_string(e->id) + ")";
+    if (Entity e = scene.find(state.selectedId))
+        selStr = e.name() + " (#" + std::to_string(e.id()) + ")";
 
     std::string leftTxt = projLabel + sceneLabel + "   |   Entities: " +
                           std::to_string(activeCount) + "   |   Selected: " + selStr;

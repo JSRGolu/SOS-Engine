@@ -42,11 +42,12 @@ Vec3 FirstPersonController::desired(bool flight) const {
     if (!flight) {
         forward = unit({forward.x, 0, forward.z});
     }
-    Vec3 v = forward * intent.forward + camera.right() * intent.right;
+    Vec3 v = forward * float(intent.forward) + camera.right() * float(intent.right);
     if (flight) {
-        v.y += intent.vertical;
+        v.y += float(intent.vertical);
     }
-    return v * ((flight ? 14. : 4.3) * (intent.sprint ? 1.85 : 1) / std::max(1., length(v)));
+    return v * float((flight ? 14.0 : 4.3) * (intent.sprint ? 1.85 : 1.0) /
+                     std::max(1.0, double(length(v))));
 }
 void FirstPersonController::steer(double dt, double rate) {
     auto &b = body();

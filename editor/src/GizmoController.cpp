@@ -19,8 +19,8 @@ bool rayToAxisParam(const Ray &ray, Vec3 lineOrigin, Vec3 lineDir, double &outS,
         return false;
     double t = std::max(0.0, (b * e - c * d) / denom);
     double s = (a * e - b * d) / denom;
-    Vec3 pRay = ray.origin + ray.direction * t;
-    Vec3 pLine = lineOrigin + lineDir * s;
+    Vec3 pRay = ray.origin + ray.direction * float(t);
+    Vec3 pLine = lineOrigin + lineDir * float(s);
     Vec3 diff = pRay - pLine;
     outS = s;
     outDistSq = dot(diff, diff);
@@ -34,7 +34,7 @@ bool rayPlaneIntersect(const Ray &ray, Vec3 planeOrigin, Vec3 planeNormal, Vec3 
     double t = dot(planeOrigin - ray.origin, planeNormal) / denom;
     if (t < 0.0)
         return false;
-    outHit = ray.origin + ray.direction * t;
+    outHit = ray.origin + ray.direction * float(t);
     return true;
 }
 
@@ -76,11 +76,11 @@ GizmoHandle GizmoController::hitTest(const Scene &scene, const EditorState &stat
     hovered_ = GizmoHandle::None;
     if (state.tool == GizmoTool::Select || state.selectedId == 0)
         return GizmoHandle::None;
-    const Entity *e = scene.find(state.selectedId);
+    Entity e = scene.find(state.selectedId);
     if (!e)
         return GizmoHandle::None;
 
-    WorldTransform wt = scene.worldTransform(*e, false);
+    WorldTransform wt = scene.worldTransform(e, false);
     Vec3 origin = wt.position;
     Vec3 axes[3];
     computeBasis(wt, state.space, axes);
@@ -170,14 +170,14 @@ bool GizmoController::beginDrag(const Scene &scene, const EditorState &state,
     GizmoHandle h = hitTest(scene, state, cam, localX, localY, vpFrame);
     if (h == GizmoHandle::None)
         return false;
-    const Entity *e = scene.find(state.selectedId);
+    Entity e = scene.find(state.selectedId);
     if (!e)
         return false;
 
     active_ = h;
-    dragEntityId_ = e->id;
-    beforeTransform_ = e->transform;
-    WorldTransform wt = scene.worldTransform(*e, false);
+    dragEntityId_ = e.uuid();
+    beforeTransform_ = e.transform();
+    WorldTransform wt = scene.worldTransform(e, false);
     dragOrigin_ = wt.position;
     computeBasis(wt, state.space, dragAxes_);
     dragStartMouseX_ = localX;
@@ -212,7 +212,7 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
                                  double localX, double localY, const FrameSize &vpFrame) {
     if (active_ == GizmoHandle::None)
         return;
-    Entity *e = scene.find(dragEntityId_);
+    Entity e = scene.find(dragEntityId_);
     if (!e) {
         active_ = GizmoHandle::None;
         return;
@@ -231,7 +231,7 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
                 double delta = curT - dragStartAxisT_;
                 if (state.snapEnabled)
                     delta = snapValue(delta, double(state.snapTranslate));
-                worldDelta = dragAxes_[idx] * delta;
+                worldDelta = dragAxes_[idx] * float(delta);
             }
         } else if (active_ == GizmoHandle::PlaneXY || active_ == GizmoHandle::PlaneXZ ||
                    active_ == GizmoHandle::PlaneYZ) {
@@ -245,15 +245,15 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
                                           double(state.snapTranslate));
                     double dv = snapValue(dot(worldDelta, dragAxes_[vIdx]),
                                           double(state.snapTranslate));
-                    worldDelta = dragAxes_[uIdx] * du + dragAxes_[vIdx] * dv;
+                    worldDelta = dragAxes_[uIdx] * float(du) + dragAxes_[vIdx] * float(dv);
                 }
             }
         }
         Vec3 localDelta = worldDelta;
-        if (e->parentId() != 0) {
-            if (const Entity *p = scene.find(e->parentId())) {
-                Mat4 invP = scene.worldTransform(*p, false).toMat4().inverseAffine();
-                localDelta = invP.transformVector(worldDelta);
+        if (e.parentId() != 0) {
+            if (Entity p = scene.find(e.parentId())) {
+                Mat4 invP = inverseAffine(scene.worldTransform(p, false).toMat4());
+                localDelta = transformVector(invP, worldDelta);
             }
         }
         next.position = beforeTransform_.position + localDelta;
@@ -272,29 +272,29 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
             }
             if (beforeTransform_.orientation) {
                 Vec3 localAxis = dragAxes_[idx];
-                if (e->parentId() != 0) {
-                    if (const Entity *p = scene.find(e->parentId())) {
-                        Mat4 invP = scene.worldTransform(*p, false).toMat4().inverseAffine();
-                        localAxis = unit(invP.transformVector(dragAxes_[idx]), dragAxes_[idx]);
+                if (e.parentId() != 0) {
+                    if (Entity p = scene.find(e.parentId())) {
+                        Mat4 invP = inverseAffine(scene.worldTransform(p, false).toMat4());
+                        localAxis = unit(transformVector(invP, dragAxes_[idx]), dragAxes_[idx]);
                     }
                 }
-                next.orientation =
-                    Quat::normalize(Quat::fromAxisAngle(localAxis, dTheta) * (*beforeTransform_.orientation));
+                next.orientation = glm::normalize(
+                    quatFromAxisAngle(localAxis, float(dTheta)) * (*beforeTransform_.orientation));
             } else {
                 // Direct Euler delta on selected axis
                 if (idx == 0)
-                    next.rotation.x = beforeTransform_.rotation.x + dTheta;
+                    next.rotation.x = beforeTransform_.rotation.x + float(dTheta);
                 else if (idx == 1)
-                    next.rotation.y = beforeTransform_.rotation.y - dTheta;
+                    next.rotation.y = beforeTransform_.rotation.y - float(dTheta);
                 else
-                    next.rotation.z = beforeTransform_.rotation.z + dTheta;
+                    next.rotation.z = beforeTransform_.rotation.z + float(dTheta);
             }
         }
     } else if (state.tool == GizmoTool::Scale) {
         auto clampAxis = [](double v) {
             if (std::abs(v) < 0.01)
-                return v < 0.0 ? -0.01 : 0.01;
-            return v;
+                return v < 0.0 ? -0.01f : 0.01f;
+            return float(v);
         };
         if (active_ == GizmoHandle::UniformScale) {
             double delta = (localX - dragStartMouseX_) * 0.01;
@@ -322,10 +322,12 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
         }
     }
 
-    if (next.position != e->transform.position || next.rotation != e->transform.rotation ||
-        next.scale != e->transform.scale || next.orientation != e->transform.orientation) {
-        e->transform = next;
-        e->transform.hasPrevious = false;
+    auto &etr = e.transform();
+    if (next.position != etr.position || next.rotation != etr.rotation ||
+        next.scale != etr.scale || next.orientation != etr.orientation) {
+        etr = next;
+        etr.hasPrevious = false;
+        etr.dirty = true;
         dragChanged_ = true;
     }
 }
@@ -336,18 +338,18 @@ std::optional<GizmoTransformDelta> GizmoController::endDrag(const Scene &scene) 
     active_ = GizmoHandle::None;
     if (!dragChanged_)
         return std::nullopt;
-    const Entity *e = scene.find(dragEntityId_);
+    Entity e = scene.find(dragEntityId_);
     if (!e)
         return std::nullopt;
-    return GizmoTransformDelta{dragEntityId_, beforeTransform_, e->transform};
+    return GizmoTransformDelta{dragEntityId_, beforeTransform_, e.transform()};
 }
 
 void GizmoController::cancelDrag(Scene &scene) {
     if (active_ == GizmoHandle::None)
         return;
-    if (Entity *e = scene.find(dragEntityId_)) {
-        e->transform = beforeTransform_;
-        e->transform.hasPrevious = false;
+    if (Entity e = scene.find(dragEntityId_)) {
+        e.transform() = beforeTransform_;
+        e.transform().hasPrevious = false;
     }
     active_ = GizmoHandle::None;
     dragChanged_ = false;
@@ -357,11 +359,11 @@ void GizmoController::emitDebug(DebugDraw &dbg, const Scene &scene, const Editor
                                 const EditorCamera &cam) const {
     if (state.tool == GizmoTool::Select || state.selectedId == 0)
         return;
-    const Entity *e = scene.find(state.selectedId);
+    Entity e = scene.find(state.selectedId);
     if (!e)
         return;
 
-    WorldTransform wt = scene.worldTransform(*e, false);
+    WorldTransform wt = scene.worldTransform(e, false);
     Vec3 origin = wt.position;
     Vec3 axes[3];
     computeBasis(wt, state.space, axes);
@@ -373,22 +375,22 @@ void GizmoController::emitDebug(DebugDraw &dbg, const Scene &scene, const Editor
     if (state.tool == GizmoTool::Translate) {
         for (int i = 0; i < 3; ++i) {
             Vec3 col = handleColor(i, hi == axisHandles[i]);
-            Vec3 end = origin + axes[i] * (s * 0.96);
-            Vec3 tip = origin + axes[i] * (s * 1.22);
+            Vec3 end = origin + axes[i] * float(s * 0.96);
+            Vec3 tip = origin + axes[i] * float(s * 1.22);
             dbg.quadRibbon(origin, end, s * 0.022, viewDir, col, 0.95f);
             dbg.cone(end, tip, s * 0.072, 12, col, 0.98f);
         }
         auto drawPlane = [&](GizmoHandle h, int u, int v, Vec3 col) {
             bool lit = (hi == h);
-            Vec3 c = lit ? Vec3{1.0, 0.92, 0.35} : col;
-            double a = s * 0.25, b = s * 0.48;
+            Vec3 c = lit ? Vec3{1.0f, 0.92f, 0.35f} : col;
+            float a = float(s * 0.25), b = float(s * 0.48);
             dbg.solidQuad(origin + axes[u] * a + axes[v] * a, origin + axes[u] * b + axes[v] * a,
                           origin + axes[u] * b + axes[v] * b, origin + axes[u] * a + axes[v] * b, c,
                           lit ? 0.65f : 0.32f);
         };
-        drawPlane(GizmoHandle::PlaneXY, 0, 1, {0.26, 0.56, 0.96});
-        drawPlane(GizmoHandle::PlaneXZ, 0, 2, {0.24, 0.84, 0.36});
-        drawPlane(GizmoHandle::PlaneYZ, 1, 2, {0.92, 0.24, 0.24});
+        drawPlane(GizmoHandle::PlaneXY, 0, 1, {0.26f, 0.56f, 0.96f});
+        drawPlane(GizmoHandle::PlaneXZ, 0, 2, {0.24f, 0.84f, 0.36f});
+        drawPlane(GizmoHandle::PlaneYZ, 1, 2, {0.92f, 0.24f, 0.24f});
     } else if (state.tool == GizmoTool::Rotate) {
         for (int i = 0; i < 3; ++i) {
             Vec3 col = handleColor(i, hi == axisHandles[i]);
@@ -398,7 +400,7 @@ void GizmoController::emitDebug(DebugDraw &dbg, const Scene &scene, const Editor
     } else if (state.tool == GizmoTool::Scale) {
         for (int i = 0; i < 3; ++i) {
             Vec3 col = handleColor(i, hi == axisHandles[i]);
-            Vec3 end = origin + axes[i] * (s * 0.95);
+            Vec3 end = origin + axes[i] * float(s * 0.95);
             dbg.quadRibbon(origin, end, s * 0.022, viewDir, col, 0.95f);
             dbg.solidCube(end, axes[0], axes[1], axes[2], s * 0.068, col, 0.98f);
         }

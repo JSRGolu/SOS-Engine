@@ -37,11 +37,11 @@ void drawSpotCone(DebugDraw &dbg, Vec3 apex, Vec3 dir, double range, float outer
     double sinA = std::sqrt(std::max(0.0, 1.0 - cosA * cosA));
     double baseDist = range * cosA;
     double baseRad = range * sinA;
-    Vec3 baseCenter = apex + d * baseDist;
+    Vec3 baseCenter = apex + d * float(baseDist);
     dbg.wireCircle(baseCenter, rx, ry, baseRad, 24, col, alpha, false);
     for (int i = 0; i < 4; ++i) {
         double a = double(i) * (pi * 0.5);
-        Vec3 rim = baseCenter + (rx * std::cos(a) + ry * std::sin(a)) * baseRad;
+        Vec3 rim = baseCenter + (rx * float(std::cos(a)) + ry * float(std::sin(a))) * float(baseRad);
         dbg.line(apex, rim, col, alpha, false);
     }
 }
@@ -59,9 +59,9 @@ void drawCameraFrustum(DebugDraw &dbg, const Camera &cam, const Projection &proj
     auto corners = [&](double dist) -> std::array<Vec3, 4> {
         double hh = dist * invF;
         double hw = hh * aspect;
-        Vec3 c = cam.position + fwd * dist;
-        return {c - right * hw + up * hh, c + right * hw + up * hh, c + right * hw - up * hh,
-                c - right * hw - up * hh};
+        Vec3 c = cam.position + fwd * float(dist);
+        return {c - right * float(hw) + up * float(hh), c + right * float(hw) + up * float(hh),
+                c + right * float(hw) - up * float(hh), c - right * float(hw) - up * float(hh)};
     };
     auto nc = corners(n);
     auto fc = corners(f);
@@ -77,23 +77,26 @@ void drawCameraFrustum(DebugDraw &dbg, const Camera &cam, const Projection &proj
 
 void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState &state,
                            const DebugOverlayFlags &flags, const NavGrid *navGrid) {
-    for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
             continue;
-        const Entity &e = *ep;
-        const bool sel = (e.id == state.selectedId);
+        const bool sel = (e.uuid() == state.selectedId);
         WorldTransform wt = scene.worldTransform(e, false);
 
         // 1. Accurate Physics Colliders from Entity::shape()
-        if (e.collider && (flags.showColliders || sel)) {
+        if (const auto *collider = e.tryGet<ColliderComponent>();
+            collider && (flags.showColliders || sel)) {
             RigidBody rb = e.shape();
-            Vec3 col = e.collider->isTrigger ? Vec3{0.96, 0.72, 0.22} : Vec3{0.26, 0.92, 0.54};
+            Vec3 col = collider->isTrigger ? Vec3{0.96, 0.72, 0.22} : Vec3{0.26, 0.92, 0.54};
             float alpha = sel ? 0.92f : 0.55f;
             if (rb.shape == Shape::Box) {
                 WorldTransform boxWt{};
                 boxWt.position = rb.position;
-                rb.orientation.toBasis(boxWt.col0, boxWt.col1, boxWt.col2);
-                dbg.wireBox(boxWt, rb.half * -1.0, rb.half, col, alpha, false);
+                glm::mat3 m = glm::mat3_cast(glm::normalize(rb.orientation));
+                boxWt.col0 = m[0];
+                boxWt.col1 = m[1];
+                boxWt.col2 = m[2];
+                dbg.wireBox(boxWt, rb.half * -1.0f, rb.half, col, alpha, false);
             } else if (rb.shape == Shape::Sphere) {
                 drawWireSphere(dbg, rb.position, rb.radius, col, alpha, false);
             } else {
@@ -102,34 +105,35 @@ void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState
         }
 
         // 2. Point & Spot Light ranges / cones
-        if (e.pointLight && (flags.showLights || sel)) {
-            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : e.pointLight->color;
-            if (e.pointLight->isSpot()) {
-                drawSpotCone(dbg, wt.position, e.pointLight->direction, e.pointLight->range,
-                             e.pointLight->outerConeCos, col, sel ? 0.75f : 0.35f);
+        if (const auto *pl = e.tryGet<PointLightComponent>(); pl && (flags.showLights || sel)) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : pl->color;
+            if (pl->isSpot()) {
+                drawSpotCone(dbg, wt.position, pl->direction, pl->range,
+                             pl->outerConeCos, col, sel ? 0.75f : 0.35f);
             } else if (sel || flags.showLights) {
                 if (sel)
-                    drawWireSphere(dbg, wt.position, e.pointLight->range, col, 0.42f, false);
+                    drawWireSphere(dbg, wt.position, pl->range, col, 0.42f, false);
             }
         }
 
         // 3. Spatial Audio min/max attenuation spheres
-        if (e.audioSource && e.audioSource->spatial && (flags.showAudio || sel)) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>();
+            as && as->spatial && (flags.showAudio || sel)) {
             Vec3 colMin{0.98, 0.68, 0.24};
             Vec3 colMax{0.96, 0.42, 0.22};
-            drawWireSphere(dbg, wt.position, e.audioSource->minDistance, colMin,
+            drawWireSphere(dbg, wt.position, as->minDistance, colMin,
                            sel ? 0.65f : 0.35f, false);
             if (sel || flags.showAudio) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.audioSource->maxDistance, 28,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, as->maxDistance, 28,
                                colMax, sel ? 0.40f : 0.22f, false);
             }
         }
 
         // 4. Reflection Probe influence bounds
-        if (e.reflectionProbe && (flags.showProbes || sel)) {
+        if (const auto *rp = e.tryGet<ReflectionProbeComponent>(); rp && (flags.showProbes || sel)) {
             Vec3 col{0.34, 0.86, 0.96};
             if (flags.showProbes)
-                drawWireSphere(dbg, wt.position, e.reflectionProbe->radius, col,
+                drawWireSphere(dbg, wt.position, rp->radius, col,
                                sel ? 0.50f : 0.24f, false);
         }
     }
@@ -147,9 +151,10 @@ void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState
         const TerrainAsset *ta = nullptr;
         Vec3 tOrigin{};
         for (const auto &ep : scene.entities()) {
-            if (ep->active() && ep->terrain && ep->terrain->asset && ep->terrain->asset->valid()) {
-                ta = ep->terrain->asset.get();
-                tOrigin = scene.worldTransform(*ep, false).position;
+            const auto *tc = ep.tryGet<TerrainComponent>();
+            if (ep.active() && tc && tc->asset && tc->asset->valid()) {
+                ta = tc->asset.get();
+                tOrigin = scene.worldTransform(ep, false).position;
                 break;
             }
         }

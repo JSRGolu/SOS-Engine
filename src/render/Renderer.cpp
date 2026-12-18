@@ -17,7 +17,8 @@ Vec3 wrapOrigin(Vec3 p) {
             p.z - std::floor(p.z / texturePeriod) * texturePeriod};
 }
 double daylightFactor(Vec3 sun, float sunIntensity) {
-    return .025 + .975 * smooth(-.10, .25, sun.y) * std::clamp(sunIntensity / .83f, 0.f, 1.f);
+    return .025 + .975 * smooth(-0.10, 0.25, double(sun.y)) *
+                      double(std::clamp(sunIntensity / .83f, 0.f, 1.f));
 }
 void writeVec4(float dst[4], Vec3 v, float w) {
     dst[0] = float(v.x);
@@ -415,27 +416,27 @@ std::size_t Renderer::auxTargetBytes() const {
 void Renderer::populateLights(FrameBlock &blk, const Camera &cam, Vec3 forward,
                               const Scene *entities) {
     struct Candidate {
-        const Entity *entity = nullptr;
+        const PointLightComponent *lamp = nullptr;
         Vec3 worldPos{};
         double score = -1;
     };
     std::array<Candidate, 8> best{};
     size_t count = 0;
     if (entities) {
-        for (auto &e : entities->entities()) {
-            if (!e->active() || !e->pointLight || e->pointLight->range <= 0 ||
-                e->pointLight->intensity <= 0)
+        for (const auto &e : entities->entities()) {
+            const auto *lampPtr = e.tryGet<PointLightComponent>();
+            if (!e.active() || !lampPtr || lampPtr->range <= 0 || lampPtr->intensity <= 0)
                 continue;
-            const auto &lamp = *e->pointLight;
-            Vec3 worldPos = e->parentId()
-                                ? entities->worldTransform(*e, entities->interpolateTransforms).position
-                                : e->transform.position;
+            const auto &lamp = *lampPtr;
+            Vec3 worldPos = e.parentId()
+                                ? entities->worldTransform(e, entities->interpolateTransforms).position
+                                : e.transform().position;
             Vec3 delta = worldPos - cam.position;
             double along = dot(delta, forward);
             if (along < -double(lamp.range))
                 continue;
             double clampedAlong = std::clamp(along, 0., std::max(12., double(lamp.range) * 2.5));
-            Vec3 closest = forward * clampedAlong;
+            Vec3 closest = forward * float(clampedAlong);
             double distToView = length(delta - closest);
             double distCam = length(delta);
             double effDist = std::min(distToView, distCam);
@@ -452,11 +453,11 @@ void Renderer::populateLights(FrameBlock &blk, const Camera &cam, Vec3 forward,
             count = std::min(count + 1, best.size());
             for (size_t k = count - 1; k > pos; --k)
                 best[k] = best[k - 1];
-            best[pos] = {e.get(), worldPos, score};
+            best[pos] = {lampPtr, worldPos, score};
         }
     }
     for (size_t i = 0; i < count; ++i) {
-        const auto &lamp = *best[i].entity->pointLight;
+        const auto &lamp = *best[i].lamp;
         writeVec4(blk.lampPosRange[i], best[i].worldPos - cam.position, lamp.range);
         writeVec4(blk.lampColInner[i], lamp.color * lamp.intensity, lamp.innerConeCos);
         writeVec4(blk.lampDirOuter[i], unit(lamp.direction, {0, -1, 0}), lamp.outerConeCos);
@@ -475,8 +476,8 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
         return;
     }
     for (auto it = instancedCaches.begin(); it != instancedCaches.end();) {
-        auto *e = entities->find(it->first);
-        if (!e || !e->instancedMesh)
+        auto e = entities->find(it->first);
+        if (!e || !e.has<InstancedMeshComponent>())
             it = instancedCaches.erase(it);
         else
             ++it;
@@ -485,18 +486,19 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
     const bool interp = entities->interpolateTransforms;
     frameItems.reserve(entities->entities().size());
     for (auto &e : entities->entities()) {
-        if (!e->active())
+        if (!e.active())
             continue;
-        if (e->mesh && e->mesh->visible && e->mesh->asset) {
-            const auto &m = *e->mesh;
-            WorldTransform wt = entities->worldTransform(*e, interp);
+        if (const auto *mp = e.tryGet<MeshComponent>(); mp && mp->visible && mp->asset) {
+            const auto &m = *mp;
+            WorldTransform wt = entities->worldTransform(e, interp);
             Vec3 rel = wt.position - cam.position;
             double distSq = dot(rel, rel);
             double dist = std::sqrt(distSq);
             auto [meshAsset, uvAsset] =
                 m.lods.empty() ? std::pair<const MeshAsset &, const UvAsset &>{m.asset, m.uvs}
                                : m.selectLod(dist);
-            const bool isSkinned = e->skinnedMesh && e->skinnedMesh->skeleton && m.skin &&
+            const auto *smcPtr = e.tryGet<SkinnedMeshComponent>();
+            const bool isSkinned = smcPtr && smcPtr->skeleton && m.skin &&
                                    m.skin->validFor(meshAsset->size());
             GpuMesh &gpu = ensureAsset(meshAsset, uvAsset, isSkinned ? m.skin : SkinDataPtr{});
             const MaterialAsset *mat = m.material.get();
@@ -514,27 +516,26 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
             if (isSkinned) {
                 SkinnedItem sk;
                 sk.item = std::move(extracted);
-                const auto &smc = *e->skinnedMesh;
+                const auto &smc = *smcPtr;
                 const auto &bones = smc.skeleton->bones;
                 std::size_t nBones = std::min<std::size_t>(bones.size(), Skeleton::maxBones);
                 sk.boneFloats.resize(nBones * 16);
                 if (!smc.boneEntities.empty()) {
-                    Mat4 invMesh = wt.toMat4().inverseAffine();
+                    Mat4 invMesh = inverseAffine(wt.toMat4());
                     for (std::size_t b = 0; b < nBones; ++b) {
-                        Mat4 mBone = Mat4::identity();
+                        Mat4 mBone{1.f};
                         if (b < smc.boneEntities.size() && smc.boneEntities[b] != 0) {
-                            if (auto *be = entities->find(smc.boneEntities[b])) {
-                                Mat4 bw = entities->worldTransform(*be, interp).toMat4();
+                            if (auto be = entities->find(smc.boneEntities[b])) {
+                                Mat4 bw = entities->worldTransform(be, interp).toMat4();
                                 mBone = invMesh * bw * bones[b].inverseBind;
                             }
                         }
-                        mBone.toFloat(sk.boneFloats.data() + b * 16);
+                        mat4ToFloat(mBone, sk.boneFloats.data() + b * 16);
                     }
                 } else {
                     for (std::size_t b = 0; b < nBones; ++b) {
-                        const Mat4 &mBone =
-                            (b < smc.palette.size()) ? smc.palette[b] : Mat4::identity();
-                        mBone.toFloat(sk.boneFloats.data() + b * 16);
+                        const Mat4 mBone = (b < smc.palette.size()) ? smc.palette[b] : Mat4{1.f};
+                        mat4ToFloat(mBone, sk.boneFloats.data() + b * 16);
                     }
                 }
                 sk.item.boundRadius *= 1.75;
@@ -548,12 +549,12 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
                 frameItems.push_back(std::move(extracted));
             }
         }
-        if (e->instancedMesh && e->instancedMesh->visible && e->instancedMesh->asset &&
-            !e->instancedMesh->instances.empty()) {
-            auto &im = *e->instancedMesh;
+        if (auto *imp = e.tryGet<InstancedMeshComponent>();
+            imp && imp->visible && imp->asset && !imp->instances.empty()) {
+            auto &im = *imp;
             GpuMesh &gpu = ensureAsset(im.asset, im.uvs);
-            WorldTransform parentWt = entities->worldTransform(*e, interp);
-            auto &cache = instancedCaches[e->id];
+            WorldTransform parentWt = entities->worldTransform(e, interp);
+            auto &cache = instancedCaches[e.uuid()];
             bool parentMoved = !cache.initialized ||
                                cache.lastEntityWorld.position != parentWt.position ||
                                cache.lastEntityWorld.col0 != parentWt.col0 ||
@@ -577,8 +578,9 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
                     WorldTransform wt = WorldTransform::compose(parentWt, tc.toWorld());
                     Vec3 t{inst.tint.x * matBase.x, inst.tint.y * matBase.y,
                            inst.tint.z * matBase.z};
-                    cache.items.push_back({wt, t, inst.emission + matEm,
-                                           localR * wt.maxAxisScale(), wt.determinant() < 0.});
+                    cache.items.push_back({wt, t, float(inst.emission + matEm),
+                                           localR * double(wt.maxAxisScale()),
+                                           double(wt.determinant()) < 0.0});
                 }
                 cache.clusters.clear();
                 constexpr std::size_t clusterSize = 64;
@@ -596,7 +598,7 @@ void Renderer::extractFrame(const Camera &cam, const Scene *entities, bool allow
                         hi.z = std::max(hi.z, p.z);
                         maxR = std::max(maxR, cache.items[i].boundRadius);
                     }
-                    Vec3 center = (lo + hi) * .5;
+                    Vec3 center = (lo + hi) * 0.5f;
                     double radius = length(hi - center) + maxR;
                     cache.clusters.push_back({center, radius, start, end - start});
                 }
@@ -622,8 +624,8 @@ void Renderer::updateLocalProbes(const Scene *entities, std::span<const RigidBod
         return;
     }
     for (auto it = localProbes.begin(); it != localProbes.end();) {
-        auto *e = entities->find(it->first);
-        if (!e || !e->reflectionProbe)
+        Entity e = entities->find(it->first);
+        if (!e || !e.has<ReflectionProbeComponent>())
             it = localProbes.erase(it);
         else
             ++it;
@@ -631,18 +633,20 @@ void Renderer::updateLocalProbes(const Scene *entities, std::span<const RigidBod
     GLint prevDraw = 0;
     glGetIntegerv(DrawFramebufferBinding, &prevDraw);
     Projection cubeProj = Projection::perspective(1.0, .08, 250.);
-    for (auto &e : entities->entities()) {
-        if (!e->active() || !e->reflectionProbe)
+    for (const auto &e : entities->entities()) {
+        Entity mutE = e;
+        auto *rpPtr = mutE.tryGet<ReflectionProbeComponent>();
+        if (!e.active() || !rpPtr)
             continue;
-        auto &rp = *e->reflectionProbe;
-        auto [it, created] = localProbes.try_emplace(e->id, nullptr);
+        auto &rp = *rpPtr;
+        auto [it, created] = localProbes.try_emplace(e.id(), nullptr);
         if (created)
             it->second = std::make_unique<SkyProbe>(gl, SkyProbe::resolution);
         if (!rp.dirty && !created)
             continue;
         rp.dirty = false;
         Camera probeCam;
-        probeCam.position = entities->worldTransform(*e, false).position;
+        probeCam.position = entities->worldTransform(e, false).position;
         for (int f = 0; f < 6; ++f) {
             Vec3 fwd, rgt;
             it->second->beginFace(f, fwd, rgt);
@@ -696,10 +700,10 @@ void Renderer::renderView(const Camera &cam, std::span<const RigidBody> bodies, 
     const auto sun = unit(lighting.sunDirection);
     const auto sunlight = lighting.sunColor * std::max(0.f, lighting.sunIntensity);
     const double daylight = daylightFactor(sun, lighting.sunIntensity);
-    skyProbe.updateSky(sky, skyTriangle, sun, sunlight, lighting.horizonColor * daylight,
-                       lighting.zenithColor * daylight, float(elapsedTime), lighting.cloudCoverage,
-                       lighting.cloudSpeed, lighting.nightStars, lighting.heightFogColor,
-                       lighting.heightFogDensity);
+    skyProbe.updateSky(sky, skyTriangle, sun, sunlight, lighting.horizonColor * float(daylight),
+                       lighting.zenithColor * float(daylight), float(elapsedTime),
+                       lighting.cloudCoverage, lighting.cloudSpeed, lighting.nightStars,
+                       lighting.heightFogColor, lighting.heightFogDensity);
 
     extractFrame(cam, entities, linearOutput);
     updateLocalProbes(entities, bodies, radius);
@@ -743,7 +747,8 @@ void Renderer::renderPass(const Camera &cam, Vec3 forward, Vec3 right,
         const double texel = 2 * range / double(shadowMap.resolution());
         Vec3 snap{std::remainder(dot(cam.position, lx), texel) / range,
                   std::remainder(dot(cam.position, ly), texel) / range, 0};
-        return LightBasis{lx * (1 / range), ly * (1 / range), sun * (-.5 / range), snap, range};
+        return LightBasis{lx * float(1.0 / range), ly * float(1.0 / range),
+                          sun * float(-0.5 / range), snap, range};
     };
 
     bool shadows = useShadows && lighting.shadows && lighting.sunIntensity > 0;
@@ -766,10 +771,10 @@ void Renderer::renderPass(const Camera &cam, Vec3 forward, Vec3 right,
     writeVec4(blk.sunDirTime, sun, float(elapsedTime));
     writeVec4(blk.sunlightHorizon, sunlight,
               float(radius * Side) * std::max(.01f, lighting.fogDistanceScale));
-    writeVec4(blk.ambientEnv, lighting.ambient * daylight,
+    writeVec4(blk.ambientEnv, lighting.ambient * float(daylight),
               std::max(0.f, lighting.environmentReflections));
-    writeVec4(blk.groundFillFlags, lighting.groundFill * daylight, outputLinear ? 1.f : 0.f);
-    writeVec4(blk.fogShadowFlags, lighting.horizonColor * daylight,
+    writeVec4(blk.groundFillFlags, lighting.groundFill * float(daylight), outputLinear ? 1.f : 0.f);
+    writeVec4(blk.fogShadowFlags, lighting.horizonColor * float(daylight),
               float((shadows ? 1 : 0) | (cascadeCount << 1)));
     blk.clipPlane[0] = clipPlane.x;
     blk.clipPlane[1] = clipPlane.y;
@@ -879,17 +884,18 @@ void Renderer::renderPass(const Camera &cam, Vec3 forward, Vec3 right,
     if (entities && !localProbes.empty() && !skipPlanar) {
         double bestDist = 1e18;
         for (auto &[id, probe] : localProbes) {
-            auto *e = entities->find(id);
-            if (!e || !e->reflectionProbe)
+            Entity e = entities->find(id);
+            const auto *rp = e ? e.tryGet<ReflectionProbeComponent>() : nullptr;
+            if (!rp)
                 continue;
-            Vec3 p = entities->worldTransform(*e, false).position;
+            Vec3 p = entities->worldTransform(e, false).position;
             double d = length(p - cam.position);
             if (d < bestDist) {
                 bestDist = d;
                 activeLocal = probe.get();
                 probePos = p;
-                probeRadius = e->reflectionProbe->radius;
-                probeIntensity = e->reflectionProbe->intensity;
+                probeRadius = rp->radius;
+                probeIntensity = rp->intensity;
             }
         }
     }
@@ -1283,9 +1289,9 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
     // 2.5 Authored Blank-Canvas Heightfield Terrains (4-layer PBR splatmap + dirty 32x32 patches)
     {
         for (auto it = terrainGpus.begin(); it != terrainGpus.end();) {
-            const Entity *te = entities->find(it->first);
-            if (!te || !te->active() || !te->terrain || !te->terrain->asset ||
-                !te->terrain->asset->valid()) {
+            Entity te = entities->find(it->first);
+            const auto *ttc = te ? te.tryGet<TerrainComponent>() : nullptr;
+            if (!te || !te.active() || !ttc || !ttc->asset || !ttc->asset->valid()) {
                 if (it->second.splatTex)
                     glDeleteTextures(1, &it->second.splatTex);
                 it = terrainGpus.erase(it);
@@ -1312,14 +1318,15 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
         };
 
         for (const auto &ep : entities->entities()) {
-            if (!ep->active() || !ep->terrain || !ep->terrain->visible || !ep->terrain->asset ||
-                !ep->terrain->asset->valid())
+            const auto *tcPtr = ep.tryGet<TerrainComponent>();
+            if (!ep.active() || !tcPtr || !tcPtr->visible || !tcPtr->asset ||
+                !tcPtr->asset->valid())
                 continue;
-            const auto &tc = *ep->terrain;
+            const auto &tc = *tcPtr;
             if (depthMode == 1 && !tc.castsShadow)
                 continue;
             const auto &ta = *tc.asset;
-            auto &tg = terrainGpus[ep->id];
+            auto &tg = terrainGpus[ep.id()];
 
             if (tg.layoutVersion != ta.layoutVersion || tg.patches.size() != ta.patches.size()) {
                 tg.patches.clear();
@@ -1407,7 +1414,7 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
             }
 
             // Bind shader state & draw frustum-visible patches
-            WorldTransform wt = entities->worldTransform(*ep, false);
+            WorldTransform wt = entities->worldTransform(ep, false);
             Vec3 rel = wt.position - cam.position;
             gl.Uniform1i(locInst, 0);
             gl.Uniform1i(locSkin, 0);
@@ -1461,8 +1468,8 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
                 Vec3 hi{rel.x + double(p.x1) * cs - hw, rel.y + double(p.maxY) + 0.1,
                         rel.z + double(p.z1) * cs - hd};
                 if (cullBasis) {
-                    Vec3 mid = (lo + hi) * 0.5;
-                    double rad = length((hi - lo) * 0.5);
+                    Vec3 mid = (lo + hi) * 0.5f;
+                    double rad = length((hi - lo) * 0.5f);
                     if (!visibleInShadow(mid, rad))
                         continue;
                 } else if (frustum) {
@@ -1583,10 +1590,11 @@ void Renderer::drawGeometry(const Camera &cam, std::span<const RigidBody> bodies
 
     // Explicit InstancedMeshComponent batches with 64-instance cluster culling.
     for (auto &[id, cache] : instancedCaches) {
-        auto *e = entities->find(id);
-        if (!e || !e->instancedMesh || !e->instancedMesh->visible || !e->instancedMesh->asset)
+        Entity e = entities->find(id);
+        const auto *imPtr = e ? e.tryGet<InstancedMeshComponent>() : nullptr;
+        if (!imPtr || !imPtr->visible || !imPtr->asset)
             continue;
-        const auto &im = *e->instancedMesh;
+        const auto &im = *imPtr;
         if (depthMode == 1 && !im.castsShadow)
             continue;
         const MaterialAsset *mat = im.material.get();
@@ -1883,12 +1891,13 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
     particleScratch.clear();
     const bool interp = entities->interpolateTransforms;
     for (const auto &e : entities->entities()) {
-        if (!e->active() || !e->particles || e->particles->live.empty())
+        const auto *emPtr = e.tryGet<ParticleEmitterComponent>();
+        if (!e.active() || !emPtr || emPtr->live.empty())
             continue;
-        const auto &em = *e->particles;
+        const auto &em = *emPtr;
         GLuint spriteTex = em.customSprite ? textures.get(em.customSprite)
                                            : textures.getParticleSprite(em.sprite);
-        WorldTransform wt = em.worldSpace ? WorldTransform{} : entities->worldTransform(*e, interp);
+        WorldTransform wt = em.worldSpace ? WorldTransform{} : entities->worldTransform(e, interp);
         Vec3 cStartLin = srgbVecToLinear(em.colorStart);
         Vec3 cEndLin = srgbVecToLinear(em.colorEnd);
 
@@ -1907,7 +1916,7 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
             if (alpha <= 0.004f)
                 continue;
             float hdrEm = em.emissionStart + (em.emissionEnd - em.emissionStart) * t;
-            Vec3 col = (cStartLin * (1. - t) + cEndLin * t) * double(hdrEm);
+            Vec3 col = (cStartLin * float(1.f - t) + cEndLin * t) * hdrEm;
 
             ParticleGpu gpu{};
             gpu.posSize[0] = float(rel.x);
@@ -1986,15 +1995,16 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
     // 2. Render camera-facing 3D Ribbon Trails.
     bool trailShaderActive = false;
     for (const auto &e : entities->entities()) {
-        if (!e->active() || !e->trail || e->trail->points.size() < 2)
+        const auto *trPtr = e.tryGet<TrailComponent>();
+        if (!e.active() || !trPtr || trPtr->points.size() < 2)
             continue;
-        const auto &tr = *e->trail;
+        const auto &tr = *trPtr;
         const std::size_t n = tr.points.size();
         trailVertScratch.clear();
         trailVertScratch.reserve((n - 1) * 6);
 
-        Vec3 cStartLin = srgbVecToLinear(tr.colorStart) * double(tr.emission);
-        Vec3 cEndLin = srgbVecToLinear(tr.colorEnd) * double(tr.emission);
+        Vec3 cStartLin = srgbVecToLinear(tr.colorStart) * tr.emission;
+        Vec3 cEndLin = srgbVecToLinear(tr.colorEnd) * tr.emission;
 
         auto makeEdge = [&](std::size_t idx, Vec3 &leftRel, Vec3 &rightRel, float &u, float &alpha,
                             Vec3 &col) {
@@ -2007,10 +2017,10 @@ void Renderer::drawParticlesAndTrails(const Camera &cam, const Scene *entities,
             u = std::clamp(tr.points[idx].age / std::max(tr.lifetime, 1e-4f), 0.f, 1.f);
             float halfW = (tr.widthStart + (tr.widthEnd - tr.widthStart) * u) * 0.5f;
             alpha = tr.opacityStart + (tr.opacityEnd - tr.opacityStart) * u;
-            col = cStartLin * (1. - u) + cEndLin * u;
+            col = cStartLin * (1.f - u) + cEndLin * u;
             Vec3 rel = cur - cam.position;
-            leftRel = rel - side * double(halfW);
-            rightRel = rel + side * double(halfW);
+            leftRel = rel - side * halfW;
+            rightRel = rel + side * halfW;
         };
 
         Vec3 prevL{}, prevR{}, prevCol{};

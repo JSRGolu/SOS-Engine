@@ -12,7 +12,7 @@ std::optional<Contact> boxContact(Vec3 delta, Vec3 ext, double radius) {
     if (d > 0) {
         if (d >= radius)
             return {};
-        return Contact{offset * (1 / d), radius - d};
+        return Contact{offset * float(1.0 / d), radius - d};
     }
     Vec3 gap{ext.x - std::abs(delta.x), ext.y - std::abs(delta.y), ext.z - std::abs(delta.z)};
     if (gap.y <= gap.x && gap.y <= gap.z)
@@ -23,9 +23,9 @@ std::optional<Contact> boxContact(Vec3 delta, Vec3 ext, double radius) {
 }
 
 double pointAabbDistSq(Vec3 p, Vec3 ext) {
-    double dx = std::max(0.0, std::abs(p.x) - ext.x);
-    double dy = std::max(0.0, std::abs(p.y) - ext.y);
-    double dz = std::max(0.0, std::abs(p.z) - ext.z);
+    double dx = std::max(0.0, double(std::abs(p.x) - ext.x));
+    double dy = std::max(0.0, double(std::abs(p.y) - ext.y));
+    double dz = std::max(0.0, double(std::abs(p.z) - ext.z));
     return dx * dx + dy * dy + dz * dz;
 }
 
@@ -49,10 +49,10 @@ Vec3 closestSegmentPointToAabb(Vec3 l0, Vec3 l1, Vec3 ext) {
     if (clipAxis(l0.x, d.x, ext.x) && clipAxis(l0.y, d.y, ext.y) && clipAxis(l0.z, d.z, ext.z)) {
         // Segment enters the box: return the interior point with deepest penetration (endpoints or mid).
         double candidates[3] = {lo, hi, 0.5 * (lo + hi)};
-        Vec3 bestP = l0 + d * candidates[2];
+        Vec3 bestP = l0 + d * float(candidates[2]);
         double bestDepth = -1.0;
         for (double t : candidates) {
-            Vec3 p = l0 + d * t;
+            Vec3 p = l0 + d * float(t);
             double depth = std::min({ext.x - std::abs(p.x), ext.y - std::abs(p.y),
                                      ext.z - std::abs(p.z)});
             if (depth > bestDepth) {
@@ -85,7 +85,7 @@ Vec3 closestSegmentPointToAabb(Vec3 l0, Vec3 l1, Vec3 ext) {
     double bestT = 0.0;
     double bestD2 = pointAabbDistSq(l0, ext);
     auto testT = [&](double t) {
-        double d2 = pointAabbDistSq(l0 + d * t, ext);
+        double d2 = pointAabbDistSq(l0 + d * float(t), ext);
         if (d2 < bestD2) {
             bestD2 = d2;
             bestT = t;
@@ -96,7 +96,7 @@ Vec3 closestSegmentPointToAabb(Vec3 l0, Vec3 l1, Vec3 ext) {
         double a = ts[i], b = ts[i + 1];
         if (b - a < 1e-12)
             continue;
-        Vec3 mid = l0 + d * (0.5 * (a + b));
+        Vec3 mid = l0 + d * float(0.5 * (a + b));
         double qa = 0.0, qb = 0.0;
         auto accum = [&](double o, double v, double m, double e) {
             if (m > e) {
@@ -117,14 +117,15 @@ Vec3 closestSegmentPointToAabb(Vec3 l0, Vec3 l1, Vec3 ext) {
         testT(a);
         testT(b);
     }
-    return l0 + d * bestT;
+    return l0 + d * float(bestT);
 }
 
 /// Exact 15-axis Separating Axis Theorem for two 3D oriented boxes (normal points B -> A).
 std::optional<Contact> obbPair(const RigidBody &a, const RigidBody &b) {
-    Vec3 ax[3], bx[3];
-    a.orientation.toBasis(ax[0], ax[1], ax[2]);
-    b.orientation.toBasis(bx[0], bx[1], bx[2]);
+    const glm::mat3 ma = glm::mat3_cast(glm::normalize(a.orientation));
+    const glm::mat3 mb = glm::mat3_cast(glm::normalize(b.orientation));
+    const Vec3 ax[3] = {ma[0], ma[1], ma[2]};
+    const Vec3 bx[3] = {mb[0], mb[1], mb[2]};
     const double ha[3] = {a.half.x, a.half.y, a.half.z};
     const double hb[3] = {b.half.x, b.half.y, b.half.z};
 
@@ -150,7 +151,7 @@ std::optional<Contact> obbPair(const RigidBody &a, const RigidBody &b) {
         if (score < bestScore) {
             bestScore = score;
             minDepth = overlap;
-            bestAxis = projDelta < 0.0 ? axis * (-1.0) : axis;
+            bestAxis = projDelta < 0.0 ? axis * (-1.0f) : axis;
         }
         return true;
     };
@@ -179,7 +180,7 @@ std::optional<Contact> obbPair(const RigidBody &a, const RigidBody &b) {
             if (len2 < 1e-8)
                 continue;
             double invLen = 1.0 / std::sqrt(len2);
-            Vec3 n = axis * invLen;
+            Vec3 n = axis * float(invLen);
             double rA = ha[0] * std::abs(dot(n, ax[0])) + ha[1] * std::abs(dot(n, ax[1])) +
                         ha[2] * std::abs(dot(n, ax[2]));
             double rB = hb[0] * std::abs(dot(n, bx[0])) + hb[1] * std::abs(dot(n, bx[1])) +
@@ -253,8 +254,8 @@ std::optional<Contact> CollisionWorld::pair(const RigidBody &a, const RigidBody 
         // Sphere or upright Capsule vs Box/OBB
         if (b.isAxisAligned())
             return boxContact(delta, b.half + Vec3{0, a.segment, 0}, a.radius);
-        Vec3 u0, u1, u2;
-        b.orientation.toBasis(u0, u1, u2);
+        const glm::mat3 mb = glm::mat3_cast(glm::normalize(b.orientation));
+        const Vec3 &u0 = mb[0], &u1 = mb[1], &u2 = mb[2];
         auto toLocal = [&](Vec3 v) -> Vec3 { return {dot(v, u0), dot(v, u1), dot(v, u2)}; };
         auto toWorld = [&](Vec3 v) -> Vec3 { return u0 * v.x + u1 * v.y + u2 * v.z; };
         Vec3 localPoint;
@@ -273,10 +274,10 @@ std::optional<Contact> CollisionWorld::pair(const RigidBody &a, const RigidBody 
     if (a.shape == Shape::Box) {
         auto hit = pair(b, a);
         if (hit)
-            hit->normal = hit->normal * (-1);
+            hit->normal = hit->normal * (-1.0f);
         return hit;
     }
-    double span = a.segment + b.segment;
+    float span = float(a.segment + b.segment);
     delta.y -= std::clamp(delta.y, -span, span);
     double depth = a.radius + b.radius - length(delta);
     if (depth <= 0)
@@ -302,7 +303,7 @@ std::optional<Contact> CollisionWorld::deepest(const RigidBody &b) const {
             return plus ? (*plus - *f) / e : minus ? (*f - *minus) / e : 0.;
         };
         Vec3 grad{derivative({e, 0, 0}), derivative({0, e, 0}), derivative({0, 0, e})};
-        double depth = r - *f / std::max(.25, length(grad));
+        double depth = r - *f / std::max(0.25, double(length(grad)));
         if (depth > 0)
             consider(Contact{unit(grad), depth});
     };
@@ -314,7 +315,7 @@ std::optional<Contact> CollisionWorld::deepest(const RigidBody &b) const {
                     if (x || y || z) {
                         Vec3 off{x * b.half.x, y * b.half.y, z * b.half.z};
                         if (!aligned)
-                            off = b.orientation.rotate(off);
+                            off = rotateVec(b.orientation, off);
                         probe(b.position + off, 0);
                     }
                 }

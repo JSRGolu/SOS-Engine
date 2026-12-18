@@ -22,12 +22,14 @@ class SpinnerBehavior : public Behavior {
 
   public:
     explicit SpinnerBehavior(const BehaviorRegistry::PropertyMap &props)
-        : speed_{propDouble(props, "speedX", 0.0), propDouble(props, "speedY", 1.2),
-                 propDouble(props, "speedZ", 0.0)} {}
+        : speed_{float(propDouble(props, "speedX", 0.0)),
+                 float(propDouble(props, "speedY", 1.2)),
+                 float(propDouble(props, "speedZ", 0.0))} {}
     void onUpdate(double dt) override {
-        auto &e = entity();
-        e.transform.rotation += speed_ * dt;
-        e.transform.orientation.reset();
+        auto e = entity();
+        auto &tr = e.transform();
+        tr.rotation += speed_ * float(dt);
+        tr.orientation.reset();
     }
 };
 
@@ -41,10 +43,11 @@ class FloaterBehavior : public Behavior {
     explicit FloaterBehavior(const BehaviorRegistry::PropertyMap &props)
         : amplitude_(propDouble(props, "amplitude", 0.35)),
           frequency_(propDouble(props, "frequency", 2.0)) {}
-    void onStart() override { baseY_ = entity().transform.position.y; }
+    void onStart() override { baseY_ = entity().transform().position.y; }
     void onUpdate(double dt) override {
         elapsed_ += dt;
-        entity().transform.position.y = baseY_ + std::sin(elapsed_ * frequency_) * amplitude_;
+        entity().transform().position.y =
+            float(baseY_ + std::sin(elapsed_ * frequency_) * amplitude_);
     }
 };
 
@@ -57,26 +60,26 @@ class ThirdPersonMoverBehavior : public Behavior {
         : moveSpeed_(propDouble(props, "moveSpeed", 6.5)),
           jumpSpeed_(propDouble(props, "jumpSpeed", 7.0)) {}
     void onFixedUpdate(double dt) override {
-        auto &e = entity();
+        auto e = entity();
         const auto &in = scene().input;
-        double mx = in.movement.right + in.gamepadMoveX;
-        double mz = in.movement.forward + in.gamepadMoveY;
+        const float mx = float(in.movement.right + in.gamepadMoveX);
+        const float mz = float(in.movement.forward + in.gamepadMoveY);
         Vec3 fwd = scene().rig.camera.forward();
-        fwd.y = 0.0;
-        fwd = unit(fwd, {0.0, 0.0, -1.0});
-        Vec3 rgt = unit(cross(fwd, {0.0, 1.0, 0.0}), {1.0, 0.0, 0.0});
+        fwd.y = 0.f;
+        fwd = unit(fwd, {0.f, 0.f, -1.f});
+        Vec3 rgt = unit(cross(fwd, {0.f, 1.f, 0.f}), {1.f, 0.f, 0.f});
         Vec3 wish = rgt * mx + fwd * mz;
-        double len = length(wish);
-        if (len > 1.0)
-            wish = wish * (1.0 / len);
+        const float len = length(wish);
+        if (len > 1.f)
+            wish = wish * (1.f / len);
 
-        if (e.body) {
-            e.body->velocity.x = wish.x * moveSpeed_;
-            e.body->velocity.z = wish.z * moveSpeed_;
-            if (in.jump && std::abs(e.body->velocity.y) < 0.08)
-                e.body->velocity.y = jumpSpeed_;
+        if (auto *rb = e.tryGet<RigidBodyComponent>()) {
+            rb->velocity.x = float(wish.x * moveSpeed_);
+            rb->velocity.z = float(wish.z * moveSpeed_);
+            if (in.jump && std::abs(rb->velocity.y) < 0.08f)
+                rb->velocity.y = float(jumpSpeed_);
         } else {
-            e.transform.position += wish * (moveSpeed_ * dt);
+            e.transform().position += wish * float(moveSpeed_ * dt);
         }
     }
 };

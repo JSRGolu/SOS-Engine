@@ -217,7 +217,7 @@ TextureImage TextureCache::generate(ProceduralTexture kind, std::uint64_t seed, 
                 double shade = blockTone * (.80 + .28 * grain + .08 * (fine - .5));
                 Vec3 stone{shade * .96, shade * .94, shade * .90};
                 Vec3 seam{.42, .41, .39};
-                col = stone * (1. - mortar) + seam * mortar;
+                col = stone * float(1.0 - mortar) + seam * float(mortar);
                 break;
             }
             case ProceduralTexture::DirtRoad: {
@@ -263,7 +263,7 @@ TextureImage TextureCache::generate(ProceduralTexture kind, std::uint64_t seed, 
                 Vec3 brick{var * (.88 + .16 * grain), var * (.48 + .10 * grain),
                            var * (.36 + .08 * grain)};
                 Vec3 seam{.72, .70, .65};
-                col = brick * (1. - mortar) + seam * mortar;
+                col = brick * float(1.0 - mortar) + seam * float(mortar);
                 break;
             }
             case ProceduralTexture::Metal: {

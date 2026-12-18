@@ -5,12 +5,12 @@
 
 namespace sos {
 
-inline glm::vec3 toGlmVec3(Vec3 v) { return {float(v.x), float(v.y), float(v.z)}; }
-inline glm::dvec3 toGlmDVec3(Vec3 v) { return {v.x, v.y, v.z}; }
-inline Vec3 fromGlmVec3(glm::vec3 v) { return {double(v.x), double(v.y), double(v.z)}; }
-inline Vec3 fromGlmDVec3(glm::dvec3 v) { return {v.x, v.y, v.z}; }
+inline glm::vec3 toGlmVec3(Vec3 v) { return v; }
+inline glm::dvec3 toGlmDVec3(Vec3 v) { return glm::dvec3(v); }
+inline Vec3 fromGlmVec3(glm::vec3 v) { return v; }
+inline Vec3 fromGlmDVec3(glm::dvec3 v) { return glm::vec3(v); }
 
-inline glm::quat toGlmQuat(Quat q) { return glm::quat(float(q.w), float(q.x), float(q.y), float(q.z)); }
-inline Quat fromGlmQuat(glm::quat q) { return {double(q.x), double(q.y), double(q.z), double(q.w)}; }
+inline glm::quat toGlmQuat(Quat q) { return q; }
+inline Quat fromGlmQuat(glm::quat q) { return q; }
 
 } // namespace sos

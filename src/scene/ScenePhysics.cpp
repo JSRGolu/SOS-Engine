@@ -4,31 +4,33 @@
 
 namespace sos {
 void Scene::simulate(double dt) {
-    std::vector<Entity *> owners;
+    const float fdt = float(dt);
+    std::vector<Entity> owners;
     std::vector<RigidBody> bodies;
-    for (auto &p : objects) {
-        auto &e = *p;
+    for (auto e : entities()) {
         // A script spawned mid-tick must receive onStart before its first contact.
-        if (!e.active() || e.hasPendingScript() || (!e.collider && !e.body))
+        auto *col = e.tryGet<ColliderComponent>();
+        auto *rb = e.tryGet<RigidBodyComponent>();
+        if (!e.active() || e.hasPendingScript() || (!col && !rb))
             continue;
         auto b = e.shape();
-        if (e.body && b.inverseMass > 0) {
-            b.velocity.y -= 9.81 * dt * e.body->gravity;
-            auto nextPosition = b.position + b.velocity * dt;
+        if (rb && b.inverseMass > 0) {
+            b.velocity.y -= 9.81f * fdt * float(rb->gravity);
+            auto nextPosition = b.position + b.velocity * fdt;
             if (!procedural || physics.collision.resident(nextPosition))
                 b.position = nextPosition;
             else
                 b.velocity = {};
         }
-        if (!e.collider) {
-            if (e.body && b.inverseMass > 0) {
-                if (e.parentEntity == 0)
-                    e.transform.position = b.position;
-                e.body->velocity = b.velocity;
+        if (!col) {
+            if (rb && b.inverseMass > 0) {
+                if (e.parentId() == 0)
+                    e.transform().position = b.position;
+                rb->velocity = b.velocity;
             }
             continue;
         }
-        owners.push_back(&e);
+        owners.push_back(e);
         bodies.push_back(b);
     }
 
@@ -38,9 +40,10 @@ void Scene::simulate(double dt) {
         Vec3 origin{};
     };
     std::vector<ActiveTerrain> terrains;
-    for (const auto &p : objects) {
-        if (p->active() && p->terrain && p->terrain->asset && p->terrain->asset->valid())
-            terrains.push_back({p->id, &(*p->terrain), worldTransform(*p, false).position});
+    for (const auto &p : entities()) {
+        if (const auto *tc = p.tryGet<TerrainComponent>();
+            p.active() && tc && tc->asset && tc->asset->valid())
+            terrains.push_back({p.uuid(), tc, worldTransform(p, false).position});
     }
 
     auto collideTerrain = [](const RigidBody &b, const TerrainAsset &t,
@@ -52,7 +55,7 @@ void Scene::simulate(double dt) {
                 return;
             double surfY = tOrigin.y + t.sampleHeight(lx, lz);
             Vec3 n = t.sampleNormal(lx, lz);
-            double signedDist = (pt.y - surfY) * std::max(0.25, n.y);
+            double signedDist = (pt.y - surfY) * std::max(0.25, double(n.y));
             double pen = pad - signedDist;
             if (pen > 0.0 && (!best || pen > best->depth))
                 best = Contact{n, pen};
@@ -61,17 +64,22 @@ void Scene::simulate(double dt) {
         if (b.shape == Shape::Sphere) {
             testSample(b.position, b.radius, best);
         } else if (b.shape == Shape::Capsule) {
-            testSample(b.position - Vec3{0, b.segment, 0}, b.radius, best);
-            testSample(b.position + Vec3{0, b.segment, 0}, b.radius, best);
+            testSample(b.position - Vec3{0.f, float(b.segment), 0.f}, b.radius, best);
+            testSample(b.position + Vec3{0.f, float(b.segment), 0.f}, b.radius, best);
         } else {
-            Vec3 u0{1, 0, 0}, u1{0, 1, 0}, u2{0, 0, 1};
-            if (!b.isAxisAligned())
-                b.orientation.toBasis(u0, u1, u2);
+            Vec3 u0{1.f, 0.f, 0.f}, u1{0.f, 1.f, 0.f}, u2{0.f, 0.f, 1.f};
+            if (!b.isAxisAligned()) {
+                const glm::mat3 m = glm::mat3_cast(glm::normalize(b.orientation));
+                u0 = m[0];
+                u1 = m[1];
+                u2 = m[2];
+            }
             for (int sx : {-1, 1})
                 for (int sy : {-1, 1})
                     for (int sz : {-1, 1}) {
-                        Vec3 corner = b.position + u0 * (sx * b.half.x) + u1 * (sy * b.half.y) +
-                                      u2 * (sz * b.half.z);
+                        Vec3 corner = b.position + u0 * (float(sx) * b.half.x) +
+                                      u1 * (float(sy) * b.half.y) +
+                                      u2 * (float(sz) * b.half.z);
                         testSample(corner, 0.0, best);
                     }
             testSample(b.position - u1 * b.half.y, 0.0, best);
@@ -84,38 +92,42 @@ void Scene::simulate(double dt) {
         if (procedural)
             for (size_t i = 0; i < bodies.size(); ++i) {
                 auto &b = bodies[i];
-                if (b.inverseMass && !owners[i]->collider->isTrigger) {
+                const auto *col = owners[i].tryGet<ColliderComponent>();
+                if (b.inverseMass && col && !col->isTrigger) {
                     if (auto hit = physics.collision.deepest(b)) {
                         Solver::resolve(b, nullptr, *hit);
-                        current[{0, owners[i]->id}] = false;
+                        current[{0, owners[i].uuid()}] = false;
                     }
                 }
             }
         if (!terrains.empty())
             for (size_t i = 0; i < bodies.size(); ++i) {
                 auto &b = bodies[i];
-                if (!b.inverseMass || owners[i]->collider->isTrigger)
+                const auto *col = owners[i].tryGet<ColliderComponent>();
+                if (!b.inverseMass || !col || col->isTrigger)
                     continue;
                 for (const auto &tr : terrains) {
-                    if (!tr.comp->collidesWith(*owners[i]->collider))
+                    if (!tr.comp->collidesWith(*col))
                         continue;
                     if (auto hit = collideTerrain(b, *tr.comp->asset, tr.origin)) {
                         Solver::resolve(b, nullptr, *hit);
-                        current[{std::min(tr.id, owners[i]->id), std::max(tr.id, owners[i]->id)}] =
-                            false;
+                        current[{std::min(tr.id, owners[i].uuid()),
+                                 std::max(tr.id, owners[i].uuid())}] = false;
                     }
                 }
             }
         for (auto [i, j] : BodyPartition::candidates(bodies)) {
-            auto &ea = *owners[i], &eb = *owners[j];
-            if (!ea.collider->collidesWith(*eb.collider))
+            auto &ea = owners[i], &eb = owners[j];
+            const auto *ca = ea.tryGet<ColliderComponent>();
+            const auto *cb = eb.tryGet<ColliderComponent>();
+            if (!ca || !cb || !ca->collidesWith(*cb))
                 continue;
             auto &a = bodies[i], &b = bodies[j];
             auto hit = CollisionWorld::pair(a, b);
             if (!hit)
                 continue;
-            bool isTrig = ea.collider->isTrigger || eb.collider->isTrigger;
-            current[{std::min(ea.id, eb.id), std::max(ea.id, eb.id)}] = isTrig;
+            bool isTrig = ca->isTrigger || cb->isTrigger;
+            current[{std::min(ea.uuid(), eb.uuid()), std::max(ea.uuid(), eb.uuid())}] = isTrig;
             if (!isTrig)
                 Solver::resolve(a, &b, *hit);
         }
@@ -123,16 +135,16 @@ void Scene::simulate(double dt) {
 
     // Write back simulated state ONLY for dynamic bodies (protects parented static/kinematic OBBs).
     for (size_t i = 0; i < bodies.size(); ++i) {
-        auto &e = *owners[i];
-        if (e.body && bodies[i].inverseMass > 0) {
-            if (e.parentEntity == 0) {
-                e.transform.position = bodies[i].position;
-            } else if (const Entity *par = find(e.parentEntity)) {
-                Mat4 invParent = worldTransform(*par, false).toMat4().inverseAffine();
-                e.transform.position = invParent.transformPoint(bodies[i].position);
+        auto &e = owners[i];
+        if (auto *rb = e.tryGet<RigidBodyComponent>(); rb && bodies[i].inverseMass > 0) {
+            if (e.parentId() == 0) {
+                e.transform().position = bodies[i].position;
+            } else if (Entity par = find(e.parentId())) {
+                Mat4 invParent = inverseAffine(worldTransform(par, false).toMat4());
+                e.transform().position = transformPoint(invParent, bodies[i].position);
             }
-            e.body->velocity = bodies[i].velocity;
-            e.body->grounded = bodies[i].grounded;
+            rb->velocity = bodies[i].velocity;
+            rb->grounded = bodies[i].grounded;
         }
     }
 
@@ -146,26 +158,30 @@ void Scene::simulate(double dt) {
         auto notify = [&](std::uint64_t selfId, std::uint64_t otherId) {
             if (sceneGeneration != gen || selfId == 0)
                 return;
-            Entity *e = find(selfId);
-            if (!e || !e->active())
+            Entity e = find(selfId);
+            if (!e.active())
                 return;
-            auto sc = e->scripts.size();
+            auto *bc = e.tryGet<BehaviorComponent>();
+            if (!bc)
+                return;
+            const auto sc = bc->instances.size();
             for (size_t k = 0; k < sc; ++k) {
-                if (sceneGeneration != gen || !e->active())
+                if (sceneGeneration != gen || !e.active())
                     break;
-                Entity *other = otherId ? find(otherId) : nullptr;
-                auto &s = *e->scripts[k];
+                Entity other = otherId ? find(otherId) : Entity{};
+                Entity *otherPtr = other ? &other : nullptr;
+                auto &s = *bc->instances[k];
                 if (!s.started)
                     continue;
                 if (phase == ContactPhase::Enter) {
-                    if (trigger) s.onTriggerEnter(other);
-                    else s.onCollisionEnter(other);
+                    if (trigger) s.onTriggerEnter(otherPtr);
+                    else s.onCollisionEnter(otherPtr);
                 } else if (phase == ContactPhase::Stay) {
-                    if (trigger) s.onTriggerStay(other);
-                    else s.onCollisionStay(other);
+                    if (trigger) s.onTriggerStay(otherPtr);
+                    else s.onCollisionStay(otherPtr);
                 } else {
-                    if (trigger) s.onTriggerExit(other);
-                    else s.onCollisionExit(other);
+                    if (trigger) s.onTriggerExit(otherPtr);
+                    else s.onCollisionExit(otherPtr);
                 }
             }
         };
@@ -175,12 +191,9 @@ void Scene::simulate(double dt) {
         notify(y, x);
     };
 
-    // Snapshot previous contacts into a local map so Scene::clear() during callbacks never
-    // invalidates iterators or leaves stale pre-clear contacts in `previous`.
     Contacts prevContacts = std::move(previous);
     previous.clear();
 
-    // Enter & Stay callbacks for active contacts
     for (const auto &[pair, trigger] : current) {
         if (sceneGeneration != gen)
             return;
@@ -189,7 +202,6 @@ void Scene::simulate(double dt) {
                  existed ? ContactPhase::Stay : ContactPhase::Enter);
     }
 
-    // Exit callbacks for contacts that separated or had an entity destroyed
     for (const auto &[pair, wasTrigger] : prevContacts) {
         if (sceneGeneration != gen)
             return;

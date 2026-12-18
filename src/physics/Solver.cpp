@@ -6,20 +6,21 @@ void Solver::resolve(RigidBody &a, RigidBody *b, Contact c) {
         return;
     }
     Vec3 v = a.velocity - (b ? b->velocity : Vec3{});
-    double speed = dot(v, c.normal);
+    const float speed = dot(v, c.normal);
     // Divide by combined inverse mass so the equal and opposite impulses conserve momentum.
-    double bounce = speed < -1.5 ? std::min(a.restitution, b ? b->restitution : a.restitution) : 0;
-    double impulse = std::max(0., -(1 + bounce) * speed / total);
-    Vec3 tangent = v - c.normal * speed;
-    double friction = std::min(length(tangent) / total,
-                               impulse * std::sqrt(a.friction * (b ? b->friction : a.friction)));
-    Vec3 kick = c.normal * impulse - unit(tangent, {}) * friction;
-    Vec3 correction = c.normal * (.85 * std::max(0., c.depth - .0005) / total);
-    a.position += correction * wa;
-    a.velocity += kick * wa;
+    const float bounce =
+        speed < -1.5f ? float(std::min(a.restitution, b ? b->restitution : a.restitution)) : 0.f;
+    const float impulse = std::max(0.f, -(1.f + bounce) * speed / float(total));
+    const Vec3 tangent = v - c.normal * speed;
+    const float friction = float(std::min(double(length(tangent)) / total,
+                                          double(impulse) * std::sqrt(a.friction * (b ? b->friction : a.friction))));
+    const Vec3 kick = c.normal * impulse - unit(tangent, {}) * friction;
+    const Vec3 correction = c.normal * float(0.85 * std::max(0.0, c.depth - 0.0005) / total);
+    a.position += correction * float(wa);
+    a.velocity += kick * float(wa);
     if (b) {
-        b->position += correction * (-wb);
-        b->velocity += kick * (-wb);
+        b->position += correction * float(-wb);
+        b->velocity += kick * float(-wb);
     }
     if (c.normal.y > .62 && speed < .5) {
         a.grounded = true;

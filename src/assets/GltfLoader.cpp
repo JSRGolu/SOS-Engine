@@ -564,10 +564,10 @@ void decomposeMatrix(const std::array<double, 16> &m, Vec3 &pos, Quat &rot, Vec3
     if (det < 0.)
         sz = -sz;
     scale = {sx > 1e-8 ? sx : 1., sy > 1e-8 ? sy : 1., std::abs(sz) > 1e-8 ? sz : 1.};
-    Vec3 r0 = sx > 1e-8 ? c0 * (1. / sx) : Vec3{1, 0, 0};
-    Vec3 r1 = sy > 1e-8 ? c1 * (1. / sy) : Vec3{0, 1, 0};
-    Vec3 r2 = std::abs(sz) > 1e-8 ? c2 * (1. / sz) : Vec3{0, 0, 1};
-    rot = Quat::fromBasis(r0, r1, r2);
+    Vec3 r0 = sx > 1e-8 ? c0 * float(1.0 / sx) : Vec3{1, 0, 0};
+    Vec3 r1 = sy > 1e-8 ? c1 * float(1.0 / sy) : Vec3{0, 1, 0};
+    Vec3 r2 = std::abs(sz) > 1e-8 ? c2 * float(1.0 / sz) : Vec3{0, 0, 1};
+    rot = glm::quat_cast(glm::mat3(r0, r1, r2));
 }
 
 LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
@@ -835,7 +835,7 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                     bone.nodeIndex = jointsJ->asArr()[b].asInt(-1);
                     if (ibmV.valid() && b < ibmV.count && ibmV.compCount == 16) {
                         for (int k = 0; k < 16; ++k)
-                            bone.inverseBind.m[k] = ibmV.readFloat(b, k);
+                            bone.inverseBind[k / 4][k % 4] = ibmV.readFloat(b, k);
                     }
                 }
             }
@@ -861,9 +861,9 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                     node.position = {tJ->asArr()[0].asNum(0.), tJ->asArr()[1].asNum(0.),
                                      tJ->asArr()[2].asNum(0.)};
                 if (const Json *rJ = nj.get("rotation"); rJ && rJ->asArr().size() == 4)
-                    node.rotation = Quat::normalize(
-                        {rJ->asArr()[0].asNum(0.), rJ->asArr()[1].asNum(0.),
-                         rJ->asArr()[2].asNum(0.), rJ->asArr()[3].asNum(1.)});
+                    node.rotation = glm::normalize(Quat{
+                        float(rJ->asArr()[3].asNum(1.)), float(rJ->asArr()[0].asNum(0.)),
+                        float(rJ->asArr()[1].asNum(0.)), float(rJ->asArr()[2].asNum(0.))});
                 if (const Json *sJ = nj.get("scale"); sJ && sJ->asArr().size() == 3)
                     node.scale = {sJ->asArr()[0].asNum(1.), sJ->asArr()[1].asNum(1.),
                                   sJ->asArr()[2].asNum(1.)};
@@ -1024,8 +1024,9 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                             continue;
                         std::size_t oi = outIndex(k);
                         nc.rotations.push_back(
-                            {t, Quat::normalize({outV.readFloat(oi, 0), outV.readFloat(oi, 1),
-                                                 outV.readFloat(oi, 2), outV.readFloat(oi, 3)})});
+                            {t, glm::normalize(Quat{
+                                    float(outV.readFloat(oi, 3)), float(outV.readFloat(oi, 0)),
+                                    float(outV.readFloat(oi, 1)), float(outV.readFloat(oi, 2))})});
                         clip.duration = std::max(clip.duration, t);
                     }
                     std::stable_sort(nc.rotations.begin(), nc.rotations.end(),

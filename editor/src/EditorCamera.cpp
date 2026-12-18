@@ -16,7 +16,7 @@ void EditorCamera::reset() {
 }
 
 void EditorCamera::syncPositionFromPivot() {
-    cam_.position = pivot_ - cam_.forward() * distance_;
+    cam_.position = pivot_ - cam_.forward() * float(distance_);
 }
 
 void EditorCamera::update(const EditorCameraInput &in) {
@@ -32,11 +32,11 @@ void EditorCamera::update(const EditorCameraInput &in) {
         Vec3 fwd = cam_.forward();
         Vec3 right = cam_.right();
         Vec3 up{0.0, 1.0, 0.0};
-        Vec3 move = fwd * double(in.moveForward) + right * double(in.moveRight) +
-                    up * double(in.moveUp);
-        if (length(move) > 1e-6)
-            cam_.position += unit(move) * (speed * in.dt);
-        pivot_ = cam_.position + cam_.forward() * distance_;
+        Vec3 move = fwd * float(in.moveForward) + right * float(in.moveRight) +
+                    up * float(in.moveUp);
+        if (length(move) > 1e-6f)
+            cam_.position += unit(move) * float(speed * in.dt);
+        pivot_ = cam_.position + cam_.forward() * float(distance_);
     } else if (in.altDown && in.lmbDown) {
         // Orbit around pivot
         cam_.yaw += double(in.mouseDeltaX) * kLookSens;
@@ -48,8 +48,8 @@ void EditorCamera::update(const EditorCameraInput &in) {
         double panScale = distance_ * 0.0018;
         Vec3 right = cam_.right();
         Vec3 up = cross(right, cam_.forward());
-        pivot_ += right * (-double(in.mouseDeltaX) * panScale) +
-                  up * (double(in.mouseDeltaY) * panScale);
+        pivot_ += right * float(-double(in.mouseDeltaX) * panScale) +
+                  up * float(double(in.mouseDeltaY) * panScale);
         syncPositionFromPivot();
     }
 
@@ -66,25 +66,26 @@ void EditorCamera::focusPoint(Vec3 center, double boundRadius) {
 }
 
 void EditorCamera::focusEntity(const Scene &scene, std::uint64_t entityId) {
-    const Entity *e = scene.find(entityId);
+    Entity e = scene.find(entityId);
     if (!e)
         return;
-    WorldTransform wt = scene.worldTransform(*e, false);
-    double r = std::max(0.75, wt.maxAxisScale());
-    if (e->mesh && e->mesh->asset && !e->mesh->asset->empty()) {
-        Vec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
-        for (const auto &v : *e->mesh->asset) {
-            lo.x = std::min(lo.x, double(v.x));
-            lo.y = std::min(lo.y, double(v.y));
-            lo.z = std::min(lo.z, double(v.z));
-            hi.x = std::max(hi.x, double(v.x));
-            hi.y = std::max(hi.y, double(v.y));
-            hi.z = std::max(hi.z, double(v.z));
+    WorldTransform wt = scene.worldTransform(e, false);
+    double r = std::max(0.75, double(wt.maxAxisScale()));
+    const auto *mp = e.tryGet<MeshComponent>();
+    if (mp && mp->asset && !mp->asset->empty()) {
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (const auto &v : *mp->asset) {
+            lo.x = std::min(lo.x, v.x);
+            lo.y = std::min(lo.y, v.y);
+            lo.z = std::min(lo.z, v.z);
+            hi.x = std::max(hi.x, v.x);
+            hi.y = std::max(hi.y, v.y);
+            hi.z = std::max(hi.z, v.z);
         }
-        Vec3 centerL = (lo + hi) * 0.5;
-        Vec3 halfL = (hi - lo) * 0.5;
-        double localR = std::max(0.25, length(halfL));
-        focusPoint(wt.transformPoint(centerL), localR * wt.maxAxisScale());
+        Vec3 centerL = (lo + hi) * 0.5f;
+        Vec3 halfL = (hi - lo) * 0.5f;
+        double localR = std::max(0.25, double(length(halfL)));
+        focusPoint(wt.transformPoint(centerL), localR * double(wt.maxAxisScale()));
         return;
     }
     focusPoint(wt.position, r);

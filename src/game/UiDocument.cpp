@@ -1,6 +1,7 @@
 #include "game/UiDocument.hpp"
 #include "assets/AssetPaths.hpp"
 #include "assets/TextureLoader.hpp"
+#include "scene/JsonHelpers.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -8,7 +9,6 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
-#include <variant>
 
 namespace sos {
 namespace {
@@ -16,231 +16,6 @@ namespace {
 constexpr std::size_t kMaxUiJsonBytes = 8ull * 1024ull * 1024ull;
 constexpr std::size_t kMaxUiNodes = 8192u;
 constexpr int kMaxUiDepth = 64;
-
-struct JsonVal {
-    using Arr = std::vector<JsonVal>;
-    using Obj = std::map<std::string, JsonVal>;
-    std::variant<std::nullptr_t, bool, double, std::string, Arr, Obj> v{nullptr};
-
-    bool isBool() const { return std::holds_alternative<bool>(v); }
-    bool isNum() const { return std::holds_alternative<double>(v); }
-    bool isStr() const { return std::holds_alternative<std::string>(v); }
-    bool isArr() const { return std::holds_alternative<Arr>(v); }
-    bool isObj() const { return std::holds_alternative<Obj>(v); }
-
-    bool asBool(bool def = false) const { return isBool() ? std::get<bool>(v) : def; }
-    double asNum(double def = 0.0) const {
-        if (!isNum())
-            return def;
-        double d = std::get<double>(v);
-        return std::isfinite(d) ? d : def;
-    }
-    const std::string &asStr() const {
-        static const std::string empty;
-        return isStr() ? std::get<std::string>(v) : empty;
-    }
-    const Arr &asArr() const {
-        static const Arr empty;
-        return isArr() ? std::get<Arr>(v) : empty;
-    }
-    const Obj &asObj() const {
-        static const Obj empty;
-        return isObj() ? std::get<Obj>(v) : empty;
-    }
-    const JsonVal *get(const std::string &k) const {
-        if (!isObj())
-            return nullptr;
-        const auto &o = std::get<Obj>(v);
-        auto it = o.find(k);
-        return it == o.end() ? nullptr : &it->second;
-    }
-};
-
-struct JsonParser {
-    const char *p = nullptr;
-    const char *end = nullptr;
-    std::string err;
-
-    void ws() {
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
-            ++p;
-    }
-
-    bool parseStr(std::string &out) {
-        if (p >= end || *p != '"')
-            return err = "expected '\"'", false;
-        ++p;
-        out.clear();
-        while (p < end) {
-            char c = *p++;
-            if (c == '"')
-                return true;
-            if (c == '\\') {
-                if (p >= end)
-                    return err = "unterminated escape", false;
-                char e = *p++;
-                switch (e) {
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case '/': out.push_back('/'); break;
-                case 'b': out.push_back('\b'); break;
-                case 'f': out.push_back('\f'); break;
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                case 'u': {
-                    if (end - p < 4)
-                        return err = "short \\u escape", false;
-                    unsigned code = 0;
-                    for (int i = 0; i < 4; ++i) {
-                        char h = *p++;
-                        unsigned d = 0;
-                        if (h >= '0' && h <= '9') d = unsigned(h - '0');
-                        else if (h >= 'a' && h <= 'f') d = unsigned(h - 'a' + 10);
-                        else if (h >= 'A' && h <= 'F') d = unsigned(h - 'A' + 10);
-                        else return err = "invalid \\u hex", false;
-                        code = (code << 4) | d;
-                    }
-                    if (code == 0)
-                        out.push_back('\0');
-                    else if (code < 0x80)
-                        out.push_back(char(code));
-                    else
-                        out.push_back('?');
-                    break;
-                }
-                default:
-                    return err = "invalid escape", false;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return err = "unterminated string", false;
-    }
-
-    bool parseVal(JsonVal &out, int depth = 0) {
-        if (depth > 96)
-            return err = "JSON nesting too deep", false;
-        ws();
-        if (p >= end)
-            return err = "unexpected end of input", false;
-        char c = *p;
-        if (c == '"') {
-            std::string s;
-            if (!parseStr(s))
-                return false;
-            out.v = std::move(s);
-            return true;
-        }
-        if (c == '{') {
-            ++p;
-            JsonVal::Obj obj;
-            ws();
-            if (p < end && *p == '}') {
-                ++p;
-                out.v = std::move(obj);
-                return true;
-            }
-            while (p < end) {
-                ws();
-                std::string k;
-                if (!parseStr(k))
-                    return false;
-                ws();
-                if (p >= end || *p != ':')
-                    return err = "expected ':'", false;
-                ++p;
-                JsonVal val;
-                if (!parseVal(val, depth + 1))
-                    return false;
-                obj[std::move(k)] = std::move(val);
-                ws();
-                if (p < end && *p == ',') {
-                    ++p;
-                    continue;
-                }
-                if (p < end && *p == '}') {
-                    ++p;
-                    out.v = std::move(obj);
-                    return true;
-                }
-                return err = "expected ',' or '}'", false;
-            }
-            return err = "unterminated object", false;
-        }
-        if (c == '[') {
-            ++p;
-            JsonVal::Arr arr;
-            ws();
-            if (p < end && *p == ']') {
-                ++p;
-                out.v = std::move(arr);
-                return true;
-            }
-            while (p < end) {
-                JsonVal val;
-                if (!parseVal(val, depth + 1))
-                    return false;
-                arr.push_back(std::move(val));
-                ws();
-                if (p < end && *p == ',') {
-                    ++p;
-                    continue;
-                }
-                if (p < end && *p == ']') {
-                    ++p;
-                    out.v = std::move(arr);
-                    return true;
-                }
-                return err = "expected ',' or ']'", false;
-            }
-            return err = "unterminated array", false;
-        }
-        if (c == 't' && end - p >= 4 && std::string_view(p, 4) == "true") {
-            p += 4;
-            out.v = true;
-            return true;
-        }
-        if (c == 'f' && end - p >= 5 && std::string_view(p, 5) == "false") {
-            p += 5;
-            out.v = false;
-            return true;
-        }
-        if (c == 'n' && end - p >= 4 && std::string_view(p, 4) == "null") {
-            p += 4;
-            out.v = nullptr;
-            return true;
-        }
-        if (c == '-' || (c >= '0' && c <= '9')) {
-            const char *start = p;
-            if (*p == '-')
-                ++p;
-            while (p < end && std::isdigit(static_cast<unsigned char>(*p)))
-                ++p;
-            if (p < end && *p == '.') {
-                ++p;
-                while (p < end && std::isdigit(static_cast<unsigned char>(*p)))
-                    ++p;
-            }
-            if (p < end && (*p == 'e' || *p == 'E')) {
-                ++p;
-                if (p < end && (*p == '+' || *p == '-'))
-                    ++p;
-                while (p < end && std::isdigit(static_cast<unsigned char>(*p)))
-                    ++p;
-            }
-            std::string num(start, p);
-            char *ep = nullptr;
-            double d = std::strtod(num.c_str(), &ep);
-            if (!ep || ep != num.c_str() + num.size() || !std::isfinite(d))
-                return err = "invalid number", false;
-            out.v = d;
-            return true;
-        }
-        return err = "unexpected character", false;
-    }
-};
 
 bool isSafeRelativeAssetPath(std::string_view raw) {
     if (raw.empty())
@@ -381,11 +156,11 @@ const char *anchorName(UiAnchor a) {
     return "topLeft";
 }
 
-std::optional<Vec3> parseVec3(const JsonVal *j) {
-    if (!j || !j->isArr() || j->asArr().size() < 3)
+std::optional<Vec3> parseVec3(const nlohmann::json *j) {
+    if (!j || !j->is_array() || j->size() < 3)
         return std::nullopt;
-    const auto &a = j->asArr();
-    return Vec3{a[0].asNum(1.0), a[1].asNum(1.0), a[2].asNum(1.0)};
+    auto num = [](const nlohmann::json &v) { return v.is_number() ? v.get<float>() : 1.f; };
+    return Vec3{num((*j)[0]), num((*j)[1]), num((*j)[2])};
 }
 
 UiTheme resolveThemePreset(std::string_view name) {
@@ -396,32 +171,51 @@ UiTheme resolveThemePreset(std::string_view name) {
     return UiTheme::darkGlass();
 }
 
-bool parseNode(const JsonVal &j, UiNode &out, std::size_t &totalNodes, int depth, std::string &err) {
-    if (!j.isObj())
+const nlohmann::json *jGet(const nlohmann::json &obj, const char *key) {
+    auto it = obj.find(key);
+    return it == obj.end() ? nullptr : &(*it);
+}
+
+bool parseNode(const nlohmann::json &j, UiNode &out, std::size_t &totalNodes, int depth,
+               std::string &err) {
+    if (!j.is_object())
         return err = "node must be an object", false;
     if (depth > kMaxUiDepth)
         return err = "UI node tree exceeds max depth (64)", false;
     if (++totalNodes > kMaxUiNodes)
         return err = "UI document exceeds max node budget (8192)", false;
 
-    const JsonVal *typeJ = j.get("type");
-    if (!typeJ || !typeJ->isStr() || !parseNodeType(typeJ->asStr(), out.type))
+    const auto *typeJ = jGet(j, "type");
+    if (!typeJ || !typeJ->is_string() || !parseNodeType(typeJ->get<std::string>(), out.type))
         return err = "invalid or missing UI node type", false;
 
-    if (const auto *v = j.get("id"); v && v->isStr()) out.id = v->asStr();
-    if (const auto *v = j.get("title"); v && v->isStr()) out.title = v->asStr();
-    if (const auto *v = j.get("label"); v && v->isStr()) out.label = v->asStr();
-    if (const auto *v = j.get("text"); v && v->isStr()) out.text = v->asStr();
-    if (const auto *v = j.get("placeholder"); v && v->isStr()) out.placeholder = v->asStr();
-    if (const auto *v = j.get("tooltip"); v && v->isStr()) out.tooltip = v->asStr();
-    if (const auto *v = j.get("font"); v && v->isStr()) out.fontRef = v->asStr();
-    if (const auto *v = j.get("texture"); v && v->isStr()) out.textureRef = v->asStr();
-    if (const auto *v = j.get("format"); v && v->isStr()) out.format = v->asStr();
+    auto readStr = [&](const char *k, std::string &dst) {
+        if (const auto *v = jGet(j, k); v && v->is_string())
+            dst = v->get<std::string>();
+    };
+    auto readNum = [&](const char *k, float &dst) {
+        if (const auto *v = jGet(j, k); v && v->is_number())
+            dst = v->get<float>();
+    };
+    auto readBool = [&](const char *k, bool &dst) {
+        if (const auto *v = jGet(j, k); v && v->is_boolean())
+            dst = v->get<bool>();
+    };
 
-    if (const auto *v = j.get("anchor"); v && v->isStr())
-        out.anchor = parseAnchor(v->asStr());
-    if (const auto *v = j.get("mode"); v && v->isStr()) {
-        std::string low = toLowerCopy(v->asStr());
+    readStr("id", out.id);
+    readStr("title", out.title);
+    readStr("label", out.label);
+    readStr("text", out.text);
+    readStr("placeholder", out.placeholder);
+    readStr("tooltip", out.tooltip);
+    readStr("font", out.fontRef);
+    readStr("texture", out.textureRef);
+    readStr("format", out.format);
+
+    if (const auto *v = jGet(j, "anchor"); v && v->is_string())
+        out.anchor = parseAnchor(v->get<std::string>());
+    if (const auto *v = jGet(j, "mode"); v && v->is_string()) {
+        std::string low = toLowerCopy(v->get<std::string>());
         if (low == "passive") out.panelMode = UiPanelMode::Passive;
         else if (low == "frameless" || low == "framelesspassive")
             out.panelMode = UiPanelMode::FramelessPassive;
@@ -430,63 +224,66 @@ bool parseNode(const JsonVal &j, UiNode &out, std::size_t &totalNodes, int depth
         out.panelMode = UiPanelMode::FramelessPassive;
     }
 
-    if (const auto *v = j.get("x")) out.x = float(v->asNum(0.0));
-    if (const auto *v = j.get("y")) out.y = float(v->asNum(0.0));
-    if (const auto *v = j.get("w")) out.w = float(v->asNum(0.0));
-    if (const auto *v = j.get("h")) out.h = float(v->asNum(0.0));
-    if (const auto *v = j.get("offsetX")) out.offsetX = float(v->asNum(0.0));
-    if (const auto *v = j.get("offsetY")) out.offsetY = float(v->asNum(0.0));
-    if (const auto *v = j.get("gap")) out.gap = float(v->asNum(-1.0));
-    if (const auto *v = j.get("padding")) out.padding = float(v->asNum(0.0));
-    if (const auto *v = j.get("columns")) out.columns = std::max(1, int(v->asNum(2.0)));
-    if (const auto *v = j.get("equalWidth")) out.equalWidth = v->asBool(false);
-    if (const auto *v = j.get("dimBackdrop")) out.dimBackdrop = v->asBool(true);
-    if (const auto *v = j.get("scrollable")) out.scrollable = v->asBool(false);
+    readNum("x", out.x);
+    readNum("y", out.y);
+    readNum("w", out.w);
+    readNum("h", out.h);
+    readNum("offsetX", out.offsetX);
+    readNum("offsetY", out.offsetY);
+    readNum("gap", out.gap);
+    readNum("padding", out.padding);
+    if (const auto *v = jGet(j, "columns"); v && v->is_number())
+        out.columns = std::max(1, v->get<int>());
+    readBool("equalWidth", out.equalWidth);
+    readBool("dimBackdrop", out.dimBackdrop);
+    readBool("scrollable", out.scrollable);
 
-    out.color = parseVec3(j.get("color"));
-    out.textColor = parseVec3(j.get("textColor"));
-    out.accent = parseVec3(j.get("accent"));
-    if (const auto *v = j.get("panelAlpha"); v && v->isNum()) out.panelAlpha = float(v->asNum(0.88));
-    if (const auto *v = j.get("cornerRadius"); v && v->isNum()) out.cornerRadius = float(v->asNum(6.0));
-    if (const auto *v = j.get("radius")) out.radius = float(v->asNum(0.0));
-    if (const auto *v = j.get("scale")) out.scale = float(v->asNum(0.0));
-    if (const auto *v = j.get("muted")) out.muted = v->asBool(false);
-    if (const auto *v = j.get("highlighted")) out.highlighted = v->asBool(false);
-    if (const auto *v = j.get("visible")) out.visible = v->asBool(true);
+    out.color = parseVec3(jGet(j, "color"));
+    out.textColor = parseVec3(jGet(j, "textColor"));
+    out.accent = parseVec3(jGet(j, "accent"));
+    if (const auto *v = jGet(j, "panelAlpha"); v && v->is_number())
+        out.panelAlpha = v->get<float>();
+    if (const auto *v = jGet(j, "cornerRadius"); v && v->is_number())
+        out.cornerRadius = v->get<float>();
+    readNum("radius", out.radius);
+    readNum("scale", out.scale);
+    readBool("muted", out.muted);
+    readBool("highlighted", out.highlighted);
+    readBool("visible", out.visible);
 
-    if (const auto *v = j.get("value")) {
-        if (v->isNum()) {
-            out.floatValue = float(v->asNum(0.0));
-            out.intValue = int(v->asNum(0.0));
-        } else if (v->isBool()) {
-            out.boolValue = v->asBool(false);
-        } else if (v->isStr()) {
-            out.text = v->asStr();
+    if (const auto *v = jGet(j, "value")) {
+        if (v->is_number()) {
+            out.floatValue = v->get<float>();
+            out.intValue = v->get<int>();
+        } else if (v->is_boolean()) {
+            out.boolValue = v->get<bool>();
+        } else if (v->is_string()) {
+            out.text = v->get<std::string>();
         }
     }
-    if (const auto *v = j.get("min")) out.minValue = float(v->asNum(0.0));
-    if (const auto *v = j.get("max")) out.maxValue = float(v->asNum(1.0));
-    if (const auto *v = j.get("step")) out.step = float(v->asNum(0.0));
-    if (const auto *v = j.get("maxLength"))
-        out.maxLength = std::clamp<std::size_t>(std::size_t(v->asNum(64.0)), 1u, 1024u);
+    readNum("min", out.minValue);
+    readNum("max", out.maxValue);
+    readNum("step", out.step);
+    if (const auto *v = jGet(j, "maxLength"); v && v->is_number())
+        out.maxLength = std::clamp<std::size_t>(std::size_t(std::max(1, v->get<int>())), 1u, 1024u);
 
-    if (const auto *v = j.get("options"); v && v->isArr()) {
-        for (const auto &el : v->asArr()) {
-            if (el.isStr())
-                out.options.push_back(el.asStr());
+    if (const auto *v = jGet(j, "options"); v && v->is_array()) {
+        for (const auto &el : *v) {
+            if (el.is_string())
+                out.options.push_back(el.get<std::string>());
         }
     }
 
-    if (const auto *v = j.get("bindVisible"); v && v->isStr()) out.bindVisible = v->asStr();
-    if (const auto *v = j.get("bindText"); v && v->isStr()) out.bindText = v->asStr();
-    if (const auto *v = j.get("bindFloat"); v && v->isStr()) out.bindFloat = v->asStr();
-    if (const auto *v = j.get("bindBool"); v && v->isStr()) out.bindBool = v->asStr();
-    if (const auto *v = j.get("bindInt"); v && v->isStr()) out.bindInt = v->asStr();
-    if (const auto *v = j.get("bindString"); v && v->isStr()) out.bindString = v->asStr();
+    readStr("bindVisible", out.bindVisible);
+    readStr("bindText", out.bindText);
+    readStr("bindFloat", out.bindFloat);
+    readStr("bindBool", out.bindBool);
+    readStr("bindInt", out.bindInt);
+    readStr("bindString", out.bindString);
 
-    if (const auto *ch = j.get("children"); ch && ch->isArr()) {
-        out.children.reserve(ch->asArr().size());
-        for (const auto &cj : ch->asArr()) {
+    if (const auto *ch = jGet(j, "children"); ch && ch->is_array()) {
+        out.children.reserve(ch->size());
+        for (const auto &cj : *ch) {
             UiNode child;
             if (!parseNode(cj, child, totalNodes, depth + 1, err))
                 return false;
@@ -646,60 +443,57 @@ UiDocumentLoadResult UiDocument::parse(std::string_view json, const std::filesys
         return res;
     }
 
-    JsonParser parser{json.data(), json.data() + json.size(), {}};
-    JsonVal root;
-    if (!parser.parseVal(root)) {
-        res.error = "JSON parse error: " + parser.err;
+    nlohmann::json root;
+    try {
+        root = nlohmann::json::parse(json);
+    } catch (const std::exception &e) {
+        res.error = std::string("JSON parse error: ") + e.what();
         return res;
     }
-    parser.ws();
-    if (parser.p != parser.end) {
-        res.error = "Trailing characters after JSON root";
-        return res;
-    }
-    if (!root.isObj()) {
+    if (!root.is_object()) {
         res.error = "UI JSON root must be an object";
         return res;
     }
 
     auto doc = std::make_unique<UiDocument>();
-    if (const auto *v = root.get("version"))
-        doc->version = int(v->asNum(1.0));
-    if (const auto *v = root.get("theme"); v && v->isStr())
-        doc->themeName = v->asStr();
+    if (const auto *v = jGet(root, "version"); v && v->is_number())
+        doc->version = v->get<int>();
+    if (const auto *v = jGet(root, "theme"); v && v->is_string())
+        doc->themeName = v->get<std::string>();
 
-    if (const auto *fontsJ = root.get("fonts"); fontsJ && fontsJ->isObj()) {
-        for (const auto &[name, fv] : fontsJ->asObj()) {
+    if (const auto *fontsJ = jGet(root, "fonts"); fontsJ && fontsJ->is_object()) {
+        for (auto it = fontsJ->begin(); it != fontsJ->end(); ++it) {
             UiFontDecl decl;
-            if (fv.isStr()) {
-                decl.path = fv.asStr();
-            } else if (fv.isObj()) {
-                if (const auto *pv = fv.get("path"); pv && pv->isStr())
-                    decl.path = pv->asStr();
-                if (const auto *sv = fv.get("size"))
-                    decl.size = float(sv->asNum(20.0));
+            if (it.value().is_string()) {
+                decl.path = it.value().get<std::string>();
+            } else if (it.value().is_object()) {
+                if (const auto *pv = jGet(it.value(), "path"); pv && pv->is_string())
+                    decl.path = pv->get<std::string>();
+                if (const auto *sv = jGet(it.value(), "size"); sv && sv->is_number())
+                    decl.size = sv->get<float>();
             }
             if (!isSafeRelativeAssetPath(decl.path)) {
                 res.error = "Unsafe or invalid font asset path: " + decl.path;
                 return res;
             }
-            doc->fontDecls[name] = std::move(decl);
+            doc->fontDecls[it.key()] = std::move(decl);
         }
     }
 
-    if (const auto *texJ = root.get("textures"); texJ && texJ->isObj()) {
-        for (const auto &[name, tv] : texJ->asObj()) {
-            if (!tv.isStr() || !isSafeRelativeAssetPath(tv.asStr())) {
-                res.error = "Unsafe or invalid texture asset path for key: " + name;
+    if (const auto *texJ = jGet(root, "textures"); texJ && texJ->is_object()) {
+        for (auto it = texJ->begin(); it != texJ->end(); ++it) {
+            if (!it.value().is_string() ||
+                !isSafeRelativeAssetPath(it.value().get<std::string>())) {
+                res.error = "Unsafe or invalid texture asset path for key: " + it.key();
                 return res;
             }
-            doc->textureDecls[name] = tv.asStr();
+            doc->textureDecls[it.key()] = it.value().get<std::string>();
         }
     }
 
     std::size_t totalNodes = 0;
-    if (const auto *nodesJ = root.get("nodes"); nodesJ && nodesJ->isArr()) {
-        for (const auto &nj : nodesJ->asArr()) {
+    if (const auto *nodesJ = jGet(root, "nodes"); nodesJ && nodesJ->is_array()) {
+        for (const auto &nj : *nodesJ) {
             UiNode node;
             if (!parseNode(nj, node, totalNodes, 0, res.error))
                 return res;
@@ -894,7 +688,7 @@ void UiDocument::drawNode(UiContext &ui, const UiNode &node, const UiBindings &b
         }
         if (node.accent) {
             themed.accent = *node.accent;
-            themed.accentDark = *node.accent * 0.65;
+            themed.accentDark = *node.accent * 0.65f;
         }
         if (node.panelAlpha)
             themed.panelAlpha = *node.panelAlpha;

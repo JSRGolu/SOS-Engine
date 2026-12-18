@@ -3,19 +3,22 @@ namespace sos {
 namespace {
 /// Entry/exit intersections of analytic solids (including rotated OBBs).
 /// Rays starting inside report the exit.
-std::optional<RayHit> intersect(Entity *e, RigidBody b, Ray ray, double limit) {
+std::optional<RayHit> intersect(std::uint64_t entityId, RigidBody b, Ray ray, double limit) {
     Vec3 o = ray.origin - b.position, d = ray.direction;
     std::optional<RayHit> result;
     auto accept = [&](double t, Vec3 n) {
         if (t >= 0 && t <= limit && (!result || t < result->distance))
-            result = RayHit{e, ray.origin + d * t, unit(n), t};
+            result = RayHit{entityId, ray.origin + d * float(t), unit(n), t};
     };
     if (b.shape == Shape::Box) {
         bool aligned = b.isAxisAligned();
         Vec3 u0{1, 0, 0}, u1{0, 1, 0}, u2{0, 0, 1};
         Vec3 loO = o, loD = d;
         if (!aligned) {
-            b.orientation.toBasis(u0, u1, u2);
+            const glm::mat3 m = glm::mat3_cast(glm::normalize(b.orientation));
+            u0 = m[0];
+            u1 = m[1];
+            u2 = m[2];
             loO = {dot(o, u0), dot(o, u1), dot(o, u2)};
             loD = {dot(d, u0), dot(d, u1), dot(d, u2)};
         }
@@ -25,7 +28,7 @@ std::optional<RayHit> intersect(Entity *e, RigidBody b, Ray ray, double limit) {
             if (std::abs(dir) < 1e-12)
                 return std::abs(pos) <= extent;
             double a = (-extent - pos) / dir, c = (extent - pos) / dir;
-            Vec3 n = axis * (-1), m = axis;
+            Vec3 n = axis * (-1.0f), m = axis;
             if (a > c) {
                 std::swap(a, c);
                 std::swap(n, m);
@@ -62,14 +65,14 @@ std::optional<RayHit> intersect(Entity *e, RigidBody b, Ray ray, double limit) {
         if (seg > 0)
             roots(d.x * d.x + d.z * d.z, o.x * d.x + o.z * d.z,
                   o.x * o.x + o.z * o.z - b.radius * b.radius, [&](double t) {
-                      auto p = o + d * t;
+                      auto p = o + d * float(t);
                       if (std::abs(p.y) <= seg)
                           accept(t, {p.x, 0, p.z});
                   });
         for (int side : {-1, 1}) {
-            Vec3 local = o - Vec3{0, side * seg, 0};
+            Vec3 local = o - Vec3{0, float(side * seg), 0};
             roots(1, dot(local, d), dot(local, local) - b.radius * b.radius, [&](double t) {
-                auto p = local + d * t;
+                auto p = local + d * float(t);
                 if (seg == 0 || side * p.y >= 0)
                     accept(t, p);
             });
@@ -89,26 +92,26 @@ std::optional<RayHit> PhysicsEngine::raycast(const Scene &s, Ray ray, double ran
         return {};
     ray.direction = unit(ray.direction);
     std::optional<RayHit> best;
-    auto consider = [&](Entity *e, RigidBody b) {
-        if (auto hit = intersect(e, b, ray, range)) {
+    auto consider = [&](std::uint64_t eid, RigidBody b) {
+        if (auto hit = intersect(eid, b, ray, range)) {
             best = hit;
             range = hit->distance;
         }
     };
     for (auto &e : s.entities()) {
-        if (!e->active() || e.get() == ignore)
+        if (!e.active() || (ignore && e == *ignore))
             continue;
-        if (e->collider && (e->collider->layer & layerMask) != 0u &&
-            (triggers || !e->collider->isTrigger))
-            consider(e.get(), e->shape());
-        if (e->terrain && e->terrain->asset && e->terrain->asset->valid() &&
-            (e->terrain->layer & layerMask) != 0u) {
-            Vec3 tOrigin = s.worldTransform(*e, false).position;
+        if (const auto *col = e.tryGet<ColliderComponent>();
+            col && (col->layer & layerMask) != 0u && (triggers || !col->isTrigger))
+            consider(e.uuid(), e.shape());
+        if (const auto *tc = e.tryGet<TerrainComponent>();
+            tc && tc->asset && tc->asset->valid() && (tc->layer & layerMask) != 0u) {
+            Vec3 tOrigin = s.worldTransform(e, false).position;
             Ray localRay{ray.origin - tOrigin, ray.direction};
-            if (auto hit = e->terrain->asset->raycastLocal(localRay, range)) {
+            if (auto hit = tc->asset->raycastLocal(localRay, range)) {
                 if (hit->distance < range) {
                     range = hit->distance;
-                    best = RayHit{e.get(), hit->localPoint + tOrigin, hit->localNormal,
+                    best = RayHit{e.uuid(), hit->localPoint + tOrigin, hit->localNormal,
                                   hit->distance};
                 }
             }
@@ -124,7 +127,7 @@ std::optional<RayHit> PhysicsEngine::raycast(const Scene &s, Ray ray, double ran
             auto local = ray.origin - bounds.position;
             bool inside = std::abs(local.x) <= bounds.half.x &&
                           std::abs(local.y) <= bounds.half.y && std::abs(local.z) <= bounds.half.z;
-            if (!inside && !intersect(nullptr, bounds, ray, range))
+            if (!inside && !intersect(0, bounds, ray, range))
                 continue;
             const auto &mesh = s.procedural->mesh(c);
             for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
@@ -149,8 +152,8 @@ std::optional<RayHit> PhysicsEngine::raycast(const Scene &s, Ray ray, double ran
                 if (t < 0 || t >= range)
                     continue;
                 range = t;
-                best = RayHit{nullptr, ray.origin + ray.direction * t,
-                              unit(cross(ab, ac)) * (det > 0 ? 1 : -1), t};
+                best = RayHit{0, ray.origin + ray.direction * float(t),
+                              unit(cross(ab, ac)) * (det > 0 ? 1.f : -1.f), t};
             }
         }
     }

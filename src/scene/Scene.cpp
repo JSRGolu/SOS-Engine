@@ -1,21 +1,20 @@
 #include "scene/Scene.hpp"
+#include "core/Profile.hpp"
 #include "scene/BehaviorRegistry.hpp"
 #include <algorithm>
 #include <stdexcept>
+
 namespace sos {
+
 Scene::~Scene() {
-    objects.clear();
-    deferredRelease.clear();
-    idIndex.clear();
+    registry_.clear();
+    uuidMap_.clear();
 }
+
 void Scene::clear() {
     ++sceneGeneration;
-    if (dispatchDepth > 0) {
-        for (auto &obj : objects)
-            deferredRelease.push_back(std::move(obj));
-    }
-    objects.clear();
-    idIndex.clear();
+    registry_.clear();
+    uuidMap_.clear();
     previous.clear();
     next = 1;
     cameraTarget = 0;
@@ -23,236 +22,283 @@ void Scene::clear() {
     requestedQuit_ = false;
     clock.reset();
 }
-Entity &Scene::spawn(std::string name, Vec3 position) {
-    auto id = next++;
-    auto e = std::unique_ptr<Entity>(new Entity(*this, id, std::move(name)));
-    e->transform.position = position;
-    idIndex.emplace(id, objects.size());
-    objects.push_back(std::move(e));
-    return *objects.back();
-}
-Entity &Scene::spawnWithId(std::uint64_t id, std::string name, Vec3 position) {
+
+Entity Scene::spawn(std::string name, Vec3 position) { return spawnWithId(next++, std::move(name), position); }
+
+Entity Scene::spawnWithId(std::uint64_t id, std::string name, Vec3 position) {
     if (id == 0)
         throw std::invalid_argument("Entity ID must be non-zero");
-    if (idIndex.find(id) != idIndex.end())
+    if (uuidMap_.find(id) != uuidMap_.end())
         throw std::invalid_argument("Duplicate entity ID");
-    auto e = std::unique_ptr<Entity>(new Entity(*this, id, std::move(name)));
-    e->transform.position = position;
-    idIndex.emplace(id, objects.size());
-    objects.push_back(std::move(e));
+
+    const entt::entity h = registry_.create();
+    registry_.emplace<IdComponent>(h, id);
+    registry_.emplace<TagComponent>(h, std::move(name), true);
+    registry_.emplace<RelationshipComponent>(h);
+    auto &tr = registry_.emplace<TransformComponent>(h);
+    tr.position = position;
+    tr.dirty = true;
+
+    uuidMap_.emplace(id, h);
     if (next <= id)
         next = id + 1;
-    return *objects.back();
+    return Entity{h, this};
 }
+
 void Scene::setNextEntityId(std::uint64_t nextId) {
     std::uint64_t minAllowed = 1;
-    for (const auto &obj : objects)
-        if (obj->id >= minAllowed)
-            minAllowed = obj->id + 1;
+    for (auto &&[h, idComp] : registry_.view<IdComponent>().each()) {
+        (void)h;
+        if (idComp.id >= minAllowed)
+            minAllowed = idComp.id + 1;
+    }
     next = std::max(nextId, minAllowed);
 }
+
 void Scene::flushDestroyed() {
     if (dispatchDepth == 0)
         compactDead();
 }
-Entity *Scene::find(std::uint64_t id) const {
-    auto it = idIndex.find(id);
-    if (it == idIndex.end())
-        return nullptr;
-    auto *e = objects[it->second].get();
-    return e->active() ? e : nullptr;
+
+Entity Scene::find(std::uint64_t id) const {
+    auto it = uuidMap_.find(id);
+    if (it == uuidMap_.end())
+        return {};
+    Entity e{it->second, const_cast<Scene *>(this)};
+    return e.active() ? e : Entity{};
 }
-Entity *Scene::findByName(std::string_view name) const {
-    for (const auto &obj : objects)
-        if (obj->active() && obj->name == name)
-            return obj.get();
-    return nullptr;
+
+Entity Scene::findByName(std::string_view name) const {
+    for (auto &&[h, tag] : registry_.view<TagComponent>(entt::exclude<PendingDestroyComponent>).each()) {
+        if (tag.active && tag.name == name)
+            return Entity{h, const_cast<Scene *>(this)};
+    }
+    return {};
 }
-void Scene::reparent(Entity &child, std::uint64_t newParentId) {
-    if (!child.alive)
+
+std::vector<Entity> Scene::entities() const {
+    std::vector<Entity> out;
+    auto view = registry_.view<IdComponent>(entt::exclude<PendingDestroyComponent>);
+    out.reserve(view.size_hint());
+    for (auto h : view)
+        out.emplace_back(h, const_cast<Scene *>(this));
+    // Preserve ascending creation / UUID order for deterministic iteration & hierarchy panels.
+    std::sort(out.begin(), out.end(), [](const Entity &a, const Entity &b) {
+        return a.uuid() < b.uuid();
+    });
+    return out;
+}
+
+void Scene::reparent(Entity child, std::uint64_t newParentId) {
+    if (!child.active())
         return;
-    if (child.parentEntity == newParentId)
+    auto &rel = child.get<RelationshipComponent>();
+    if (rel.parent == newParentId)
         return;
-    if (newParentId == child.id)
+    if (newParentId == child.uuid())
         throw std::invalid_argument("Entity cannot be its own parent");
-    Entity *newParent = nullptr;
+
+    Entity newParent;
     if (newParentId != 0) {
         newParent = find(newParentId);
         if (!newParent)
             throw std::invalid_argument("Parent entity does not exist");
-        // Walk ancestors to prevent cycles.
-        for (const Entity *cur = newParent; cur != nullptr; cur = find(cur->parentEntity)) {
-            if (cur->id == child.id)
+        for (Entity cur = newParent; cur.valid(); cur = cur.parentId() ? find(cur.parentId()) : Entity{}) {
+            if (cur.uuid() == child.uuid())
                 throw std::invalid_argument("Cyclic entity hierarchy");
-            if (cur->parentEntity == 0)
+            if (cur.parentId() == 0)
                 break;
         }
     }
-    if (auto *oldParent = find(child.parentEntity)) {
-        auto &kids = oldParent->childEntities;
-        kids.erase(std::remove(kids.begin(), kids.end(), child.id), kids.end());
+
+    if (Entity oldParent = rel.parent ? find(rel.parent) : Entity{}) {
+        auto &kids = oldParent.get<RelationshipComponent>().children;
+        kids.erase(std::remove(kids.begin(), kids.end(), child.uuid()), kids.end());
     }
-    child.parentEntity = newParentId;
+    rel.parent = newParentId;
     if (newParent)
-        newParent->childEntities.push_back(child.id);
-    child.worldInitialized = false;
+        newParent.get<RelationshipComponent>().children.push_back(child.uuid());
+    child.get<TransformComponent>().dirty = true;
 }
-void Scene::destroySubtree(Entity &root) {
-    if (!root.alive)
+
+void Scene::destroySubtree(Entity root) {
+    if (!root.active())
         return;
-    // Detach root from its parent (if parent is still alive).
-    if (auto *p = find(root.parentEntity)) {
-        auto &kids = p->childEntities;
-        kids.erase(std::remove(kids.begin(), kids.end(), root.id), kids.end());
+    const std::uint64_t rootId = root.uuid();
+    if (Entity p = root.parentId() ? find(root.parentId()) : Entity{}) {
+        auto &kids = p.get<RelationshipComponent>().children;
+        kids.erase(std::remove(kids.begin(), kids.end(), rootId), kids.end());
     }
-    // Iteratively cascade-destroy every descendant.
-    std::vector<Entity *> stack{&root};
+
+    std::vector<Entity> stack{root};
     while (!stack.empty()) {
-        Entity *cur = stack.back();
+        Entity cur = stack.back();
         stack.pop_back();
-        if (!cur->alive)
+        if (!cur.valid() || cur.has<PendingDestroyComponent>())
             continue;
-        cur->alive = false;
-        for (auto cid : cur->childEntities) {
-            if (auto it = idIndex.find(cid); it != idIndex.end()) {
-                auto *kid = objects[it->second].get();
-                if (kid->alive)
+        registry_.emplace<PendingDestroyComponent>(cur.handle_);
+        cur.get<TagComponent>().active = false;
+        auto &rel = cur.get<RelationshipComponent>();
+        for (auto cid : rel.children) {
+            if (auto it = uuidMap_.find(cid); it != uuidMap_.end()) {
+                Entity kid{it->second, this};
+                if (kid.valid() && !kid.has<PendingDestroyComponent>())
                     stack.push_back(kid);
             }
         }
-        cur->childEntities.clear();
-        cur->parentEntity = 0;
+        rel.children.clear();
+        rel.parent = 0;
     }
 }
-void Scene::compactDead() {
-    size_t write = 0;
-    for (size_t read = 0; read < objects.size(); ++read) {
-        if (!objects[read]->active()) {
-            idIndex.erase(objects[read]->id);
-            continue;
-        }
-        if (write != read) {
-            objects[write] = std::move(objects[read]);
-            idIndex[objects[write]->id] = write;
-        }
-        ++write;
-    }
-    objects.resize(write);
-}
-WorldTransform Scene::worldTransform(const Entity &e, bool interpolated) const {
-    const double alpha = clock.alpha();
-    const bool useInterp = interpolated && interpolateTransforms && e.body.has_value();
 
-    // Fast cached path for non-interpolated queries (static subtrees pay zero trig/matrix work).
+void Scene::compactDead() {
+    std::vector<entt::entity> dead;
+    for (auto h : registry_.view<PendingDestroyComponent>())
+        dead.push_back(h);
+    for (auto h : dead) {
+        if (const auto *idComp = registry_.try_get<IdComponent>(h))
+            uuidMap_.erase(idComp->id);
+        registry_.destroy(h);
+    }
+}
+
+WorldTransform Scene::worldTransform(const Entity &e, bool interpolated) const {
+    if (!e.valid())
+        return {};
+    auto &tr = const_cast<Entity &>(e).get<TransformComponent>();
+    const auto *rel = e.tryGet<RelationshipComponent>();
+    const std::uint64_t pid = rel ? rel->parent : 0;
+    const bool hasBody = e.has<RigidBodyComponent>();
+    const bool useInterp = interpolated && interpolateTransforms && hasBody;
+
     if (!useInterp) {
-        const Entity *parent = e.parentEntity ? find(e.parentEntity) : nullptr;
         WorldTransform parentWorld{};
         std::uint64_t parentVer = 0;
-        if (parent) {
-            parentWorld = worldTransform(*parent, interpolated);
-            parentVer = parent->worldVer;
-            // If an ancestor is a moving interpolated physics body, compose directly without
-            // overwriting the non-interpolated static cache.
-            if (interpolated && interpolateTransforms) {
-                bool ancestorInterp = false;
-                for (const Entity *cur = parent; cur; cur = cur->parentEntity ? find(cur->parentEntity) : nullptr) {
-                    if (cur->body.has_value() && cur->transform.hasPrevious) {
-                        ancestorInterp = true;
-                        break;
-                    }
-                }
-                if (ancestorInterp)
-                    return WorldTransform::compose(parentWorld, e.transform.toWorld());
+        if (pid != 0) {
+            if (Entity p = find(pid)) {
+                parentWorld = worldTransform(p, false);
+                parentVer = p.worldVersion();
             }
         }
-        const auto &tr = e.transform;
-        bool dirty = !e.worldInitialized || e.cachedPos != tr.position ||
-                     e.cachedRot != tr.rotation || e.cachedScale != tr.scale ||
-                     e.cachedOrient != tr.orientation || e.cachedParentVersion != parentVer;
-        if (dirty) {
+        if (tr.dirty || tr.worldVersion == 0 ||
+            (pid != 0 && tr.cachedParentVersion != parentVer)) {
             WorldTransform local = tr.toWorld();
-            e.cachedWorld = parent ? WorldTransform::compose(parentWorld, local) : local;
-            e.cachedPos = tr.position;
-            e.cachedRot = tr.rotation;
-            e.cachedScale = tr.scale;
-            e.cachedOrient = tr.orientation;
-            e.cachedParentVersion = parentVer;
-            e.worldInitialized = true;
-            ++e.worldVer;
+            WorldTransform wt = pid != 0 ? WorldTransform::compose(parentWorld, local) : local;
+            tr.worldMatrix = wt.toMat4();
+            tr.cachedParentVersion = parentVer;
+            ++tr.worldVersion;
+            tr.dirty = false;
+            return wt;
         }
-        return e.cachedWorld;
+        return WorldTransform{Vec3(tr.worldMatrix[3]), Vec3(tr.worldMatrix[0]),
+                              Vec3(tr.worldMatrix[1]), Vec3(tr.worldMatrix[2])};
     }
 
-    // Interpolated physics entity path.
-    WorldTransform local = e.transform.interpolated(alpha).toWorld();
-    if (const Entity *parent = e.parentEntity ? find(e.parentEntity) : nullptr)
-        return WorldTransform::compose(worldTransform(*parent, true), local);
+    WorldTransform local = tr.interpolated(clock.alpha()).toWorld();
+    if (pid != 0) {
+        if (Entity p = find(pid))
+            return WorldTransform::compose(worldTransform(p, true), local);
+    }
     return local;
 }
+
+void Scene::updateWorldTransforms() {
+    SOS_PROFILE_SCOPE_N("Scene::updateWorldTransforms");
+    for (auto &&[h, tr] : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>).each()) {
+        Entity e{h, this};
+        WorldTransform wt = worldTransform(e, false);
+        tr.worldMatrix = wt.toMat4();
+        ++tr.worldVersion;
+        tr.dirty = false;
+    }
+}
+
 void Scene::enableWorld(Seeds seeds, int radius, int budget) {
     if (procedural)
         throw std::logic_error("World already attached");
     procedural = std::make_unique<ProceduralWorld>(terrain, seeds, radius, budget);
 }
+
 void Scene::startScripts() {
     DispatchScope scope(*this);
     const std::uint64_t gen = sceneGeneration;
-    auto count = objects.size();
-    for (size_t i = 0; i < count; ++i) {
-        if (sceneGeneration != gen || i >= objects.size())
+    std::vector<entt::entity> snapshot;
+    for (auto h : registry_.view<IdComponent>(entt::exclude<PendingDestroyComponent>))
+        snapshot.push_back(h);
+
+    for (auto h : snapshot) {
+        if (sceneGeneration != gen || !registry_.valid(h))
             return;
-        auto &e = *objects[i];
+        Entity e{h, this};
         if (!e.active())
             continue;
-        if (e.script && e.script->enabled && !e.script->runtimeAttached) {
-            e.script->runtimeAttached = true;
-            BehaviorRegistry::global().attachToEntity(e, *e.script);
+        if (auto *sc = e.tryGet<ScriptComponent>()) {
+            if (sc->enabled && !sc->runtimeAttached) {
+                sc->runtimeAttached = true;
+                BehaviorRegistry::global().attachToEntity(e, *sc);
+            }
         }
-        auto sc = e.scripts.size();
-        for (size_t k = 0; k < sc; ++k) {
-            if (sceneGeneration != gen || !e.active())
-                break;
-            auto &s = *e.scripts[k];
-            if (!s.started) {
-                s.started = true;
-                s.onStart();
-                if (sceneGeneration != gen)
-                    return;
+        if (auto *bc = e.tryGet<BehaviorComponent>()) {
+            const auto count = bc->instances.size();
+            for (std::size_t k = 0; k < count; ++k) {
+                if (sceneGeneration != gen || !e.active())
+                    break;
+                auto *b = bc->instances[k].get();
+                if (!b->started) {
+                    b->started = true;
+                    b->onStart();
+                    if (sceneGeneration != gen)
+                        return;
+                }
             }
         }
     }
 }
+
 void Scene::fixed(double dt) {
+    SOS_PROFILE_SCOPE_N("Scene::fixed");
     DispatchScope scope(*this);
     const std::uint64_t gen = sceneGeneration;
     startScripts();
     if (sceneGeneration != gen)
         return;
-    for (auto &e : objects)
-        if (e->active() && e->body)
-            e->transform.snapshot();
-    auto count = objects.size();
-    for (size_t i = 0; i < count; ++i) {
-        if (sceneGeneration != gen || i >= objects.size())
+
+    for (auto &&[h, tr, rb] : registry_.view<TransformComponent, RigidBodyComponent>(
+             entt::exclude<PendingDestroyComponent>).each()) {
+        (void)h;
+        (void)rb;
+        tr.snapshot();
+    }
+
+    std::vector<entt::entity> snapshot;
+    for (auto h : registry_.view<BehaviorComponent>(entt::exclude<PendingDestroyComponent>))
+        snapshot.push_back(h);
+
+    for (auto h : snapshot) {
+        if (sceneGeneration != gen || !registry_.valid(h))
             return;
-        auto &e = *objects[i];
+        Entity e{h, this};
         if (!e.active())
             continue;
-        auto sc = e.scripts.size();
-        for (size_t k = 0; k < sc; ++k) {
-            if (sceneGeneration != gen || !e.active())
-                break;
-            auto &s = *e.scripts[k];
-            if (s.started) {
-                s.onFixedUpdate(dt);
-                if (sceneGeneration != gen)
-                    return;
+        if (auto *bc = e.tryGet<BehaviorComponent>()) {
+            const auto count = bc->instances.size();
+            for (std::size_t k = 0; k < count; ++k) {
+                if (sceneGeneration != gen || !e.active())
+                    break;
+                auto *b = bc->instances[k].get();
+                if (b->started) {
+                    b->onFixedUpdate(dt);
+                    if (sceneGeneration != gen)
+                        return;
+                }
             }
         }
     }
     simulate(dt);
 }
+
 void Scene::tick(double dt, const GameInput &frame) {
+    SOS_PROFILE_SCOPE_N("Scene::tick");
     if (!std::isfinite(dt) || dt < 0)
         throw std::invalid_argument("Invalid frame delta");
     dt = std::min(dt, .2);
@@ -268,69 +314,93 @@ void Scene::tick(double dt, const GameInput &frame) {
         onUpdate(dt);
         if (sceneGeneration != gen)
             return;
-        auto count = objects.size();
-        for (size_t i = 0; i < count; ++i) {
-            if (sceneGeneration != gen || i >= objects.size())
+
+        std::vector<entt::entity> snapshot;
+        for (auto h : registry_.view<BehaviorComponent>(entt::exclude<PendingDestroyComponent>))
+            snapshot.push_back(h);
+
+        for (auto h : snapshot) {
+            if (sceneGeneration != gen || !registry_.valid(h))
                 return;
-            auto &e = *objects[i];
+            Entity e{h, this};
             if (!e.active())
                 continue;
-            auto sc = e.scripts.size();
-            for (size_t k = 0; k < sc; ++k) {
-                if (sceneGeneration != gen || !e.active())
-                    break;
-                auto &s = *e.scripts[k];
-                if (s.started) {
-                    s.onUpdate(dt);
-                    if (sceneGeneration != gen)
-                        return;
+            if (auto *bc = e.tryGet<BehaviorComponent>()) {
+                const auto count = bc->instances.size();
+                for (std::size_t k = 0; k < count; ++k) {
+                    if (sceneGeneration != gen || !e.active())
+                        break;
+                    auto *b = bc->instances[k].get();
+                    if (b->started) {
+                        b->onUpdate(dt);
+                        if (sceneGeneration != gen)
+                            return;
+                    }
                 }
             }
         }
+
         clock.advance(dt, [&](double step) {
             if (sceneGeneration == gen)
                 fixed(step);
         });
         if (sceneGeneration != gen)
             return;
+
         // Advance deterministic particle emitters and 3D ribbon trails at latest world poses.
-        for (auto &e : objects) {
-            if (!e->active())
+        for (auto h : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>)) {
+            Entity e{h, this};
+            if (!e.active())
                 continue;
-            if (e->particles || e->trail) {
-                WorldTransform wt = worldTransform(*e, interpolateTransforms);
-                if (e->particles)
-                    e->particles->step(dt, wt.position, unit(wt.col1, {0, 1, 0}));
-                if (e->trail)
-                    e->trail->step(dt, wt.position);
+            auto *particles = e.tryGet<ParticleEmitterComponent>();
+            auto *trail = e.tryGet<TrailComponent>();
+            if (particles || trail) {
+                WorldTransform wt = worldTransform(e, interpolateTransforms);
+                if (particles) {
+                    Vec3 up = length(wt.col1) > 1e-6f ? unit(wt.col1) : Vec3{0.f, 1.f, 0.f};
+                    particles->step(dt, wt.position, up);
+                }
+                if (trail)
+                    trail->step(dt, wt.position);
             }
         }
-        if (auto target = find(cameraTarget)) {
-            auto pos = worldTransform(*target, interpolateTransforms).position;
-            rig.follow(pos, dt, this, target);
+
+        if (Entity target = find(cameraTarget)) {
+            auto pos = worldTransform(target, interpolateTransforms).position;
+            rig.follow(pos, dt, this, &target);
         }
     }
     compactDead();
 }
+
 void Scene::stepEffects(double dt) {
     dt = std::clamp(dt, 0.0, 0.2);
     if (dt <= 0.0)
         return;
-    for (auto &e : objects) {
-        if (!e->active())
+    for (auto h : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>)) {
+        Entity e{h, this};
+        if (!e.active())
             continue;
-        if (e->particles || e->trail) {
-            WorldTransform wt = worldTransform(*e, false);
-            if (e->particles)
-                e->particles->step(dt, wt.position, unit(wt.col1, {0, 1, 0}));
-            if (e->trail)
-                e->trail->step(dt, wt.position);
+        auto *particles = e.tryGet<ParticleEmitterComponent>();
+        auto *trail = e.tryGet<TrailComponent>();
+        if (particles || trail) {
+            WorldTransform wt = worldTransform(e, false);
+            if (particles) {
+                Vec3 up = length(wt.col1) > 1e-6f ? unit(wt.col1) : Vec3{0.f, 1.f, 0.f};
+                particles->step(dt, wt.position, up);
+            }
+            if (trail)
+                trail->step(dt, wt.position);
         }
     }
 }
+
 void Scene::invalidateReflectionProbes() {
-    for (auto &e : objects)
-        if (e->active() && e->reflectionProbe)
-            e->reflectionProbe->dirty = true;
+    for (auto &&[h, probe] : registry_.view<ReflectionProbeComponent>(
+             entt::exclude<PendingDestroyComponent>).each()) {
+        (void)h;
+        probe.dirty = true;
+    }
 }
+
 } // namespace sos

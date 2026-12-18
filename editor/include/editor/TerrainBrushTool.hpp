@@ -89,8 +89,7 @@ class TerrainBrushTool {
     bool isStroking() const { return stroking_; }
 
     /// Finds the active terrain entity (selected entity if it has TerrainComponent, else first terrain).
-    static Entity *resolveActiveTerrain(Scene &scene, std::uint64_t selectedId);
-    static const Entity *resolveActiveTerrain(const Scene &scene, std::uint64_t selectedId);
+    static Entity resolveActiveTerrain(const Scene &scene, std::uint64_t selectedId);
 
     /// Raycasts from viewport pixel against the active terrain (or any terrain in scene).
     static TerrainBrushHit hitTest(const Scene &scene, const EditorCamera &cam, double vpX,

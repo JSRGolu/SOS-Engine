@@ -219,7 +219,7 @@ void caveContacts() {
                 Vec3 center{};
                 for (int j = 0; j < 3; ++j) {
                     auto a = mesh[i + j];
-                    center += Vec3{a.x, a.y, a.z} * (1. / 3);
+                    center += Vec3{a.x, a.y, a.z} * (1.0f / 3.0f);
                 }
                 if (center.x < 1 || center.x > Side - 1 || center.z < 1 || center.z > Side - 1 ||
                     center.y > chunk.height(center.x, center.z) - 2) {
@@ -230,7 +230,7 @@ void caveContacts() {
                         "mesh and collision field disagree");
                 RigidBody probe;
                 probe.radius = .25;
-                probe.position = center + Vec3{v.nx, v.ny, v.nz} * .08;
+                probe.position = center + Vec3{v.nx, v.ny, v.nz} * .08f;
                 auto hit = collision.deepest(probe);
                 if (hit && hit->normal.y < -.6) {
                     ceiling = true;
@@ -248,8 +248,8 @@ void cameraBasis() {
             "upper pitch or yaw wrap");
     c.look(-60000, 100000);
     require(std::abs(c.pitch + 89 * pi / 180) < 1e-10, "lower pitch");
-    require(std::abs(length(c.forward()) - 1) < 1e-10 &&
-                std::abs(dot(c.right(), c.forward())) < 1e-10,
+    require(std::abs(length(c.forward()) - 1) < 1e-5 &&
+                std::abs(dot(c.right(), c.forward())) < 1e-5,
             "camera basis");
 }
 void epochs() {

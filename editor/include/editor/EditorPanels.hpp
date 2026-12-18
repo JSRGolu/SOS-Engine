@@ -125,7 +125,7 @@ class EditorPanels {
     void drawInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                        const EditorCamera &edCam, UiRect bounds, EditorPanelActions &act,
                        const ProjectWorkspace *ws, AssetCache *assets);
-    void drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, EditorState &state,
+    void drawEntityInspector(UiContext &ui, Scene &scene, Entity e, EditorState &state,
                              UndoStack &undo, EditorPanelActions &act, const ProjectWorkspace *ws,
                              AssetCache *assets);
     void drawSceneInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,

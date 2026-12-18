@@ -57,8 +57,8 @@ class SpawnDuringTick final : public Behavior {
         if (spawned)
             return;
         spawned = true;
-        auto &child = scene().spawn("CHILD");
-        child.collider.emplace();
+        auto child = scene().spawn("CHILD");
+        child.emplace<ColliderComponent>();
         child.attach<Probe>(counts);
     }
 };
@@ -68,24 +68,23 @@ void lifecycle() {
     manager.add("LAB", [] { return std::make_unique<Blank>(); });
     manager.load(0);
     auto &s = manager.scene();
-    auto &sensor = s.spawn("SENSOR");
-    sensor.collider.emplace();
-    sensor.collider->isTrigger = true;
-    auto &body = s.spawn("ACTOR");
-    body.collider.emplace();
+    auto sensor = s.spawn("SENSOR");
+    sensor.emplace<ColliderComponent>().isTrigger = true;
+    auto body = s.spawn("ACTOR");
+    body.emplace<ColliderComponent>();
     body.attach<Probe>(c);
-    auto &wall = s.spawn("WALL");
-    wall.collider.emplace();
+    auto wall = s.spawn("WALL");
+    wall.emplace<ColliderComponent>();
     for (int i = 0; i < 8; ++i)
         s.tick(1. / 60, {});
     check(c.start == 1 && c.fixed == 8 && c.update == 8 && c.collision == 1 && c.trigger == 1,
           "Lifecycle counts");
-    body.transform.position.x = 5;
+    body.transform().position.x = 5;
     s.tick(1. / 60, {});
-    body.transform.position.x = 0;
+    body.transform().position.x = 0;
     s.tick(1. / 60, {});
     check(c.trigger == 2 && c.collision == 2, "Contact re-entry");
-    auto id = body.id;
+    auto id = body.uuid();
     body.destroy();
     s.tick(1. / 60, {});
     check(!s.find(id) && c.alive == 0, "Deferred destruction");
@@ -94,7 +93,7 @@ void lifecycle() {
     check(!c.alive && manager.scene().entities().empty(), "Reset ownership");
     Counts nested;
     auto &next = manager.scene();
-    next.spawn("VOLUME").collider.emplace().isTrigger = true;
+    next.spawn("VOLUME").emplace<ColliderComponent>().isTrigger = true;
     next.spawn("SPAWNER").attach<SpawnDuringTick>(nested);
     next.tick(1. / 60, {});
     next.tick(1. / 60, {});
@@ -104,19 +103,19 @@ void lifecycle() {
 void rayTests() {
     Blank s;
     for (auto shape : {Shape::Sphere, Shape::Box, Shape::Capsule}) {
-        auto &target = s.spawn("TARGET", {0, 0, -4});
-        target.collider = ColliderComponent{shape, {1, 1, 1}, 1, 1};
+        auto target = s.spawn("TARGET", {0, 0, -4});
+        target.emplace<ColliderComponent>(ColliderComponent{shape, {1, 1, 1}, 1, 1});
         auto hit = s.physics.raycast(s, {{}, {0, 0, -4}}, 6);
-        check(hit && hit->entity == &target && std::abs(hit->distance - 3) < 1e-8 &&
-                  hit->normal.z > .99,
+        check(hit && hit->entity == target.uuid() && std::abs(hit->distance - 3) < 1e-6 &&
+                  hit->normal.z > .99f,
               "Ray surface");
         check(!s.physics.raycast(s, {{}, {0, 0, -1}}, 2), "Ray range");
         check(!s.physics.raycast(s, {{}, {0, 0, -1}}, 10, &target), "Ray ignored entity");
-        target.collider->isTrigger = true;
+        target.get<ColliderComponent>().isTrigger = true;
         check(!s.physics.raycast(s, {{}, {0, 0, -1}}, 8, nullptr, false), "Trigger mask");
         if (shape == Shape::Capsule) {
             hit = s.physics.raycast(s, {{0, 3, -4}, {0, -1, 0}}, 8);
-            check(hit && std::abs(hit->distance - 1) < 1e-8 && hit->normal.y > .99, "Capsule cap");
+            check(hit && std::abs(hit->distance - 1) < 1e-6 && hit->normal.y > .99f, "Capsule cap");
         }
         target.destroy();
         s.tick(0, {});
@@ -125,10 +124,10 @@ void rayTests() {
     rig.mode = CameraMode::TopDown;
     rig.follow({}, .1);
     auto ray = rig.screenToWorldRay(400, 300, 800, 600);
-    check(length(cross(ray.direction, rig.camera.position * (-1))) < 1e-8, "Top-down center ray");
+    check(length(cross(ray.direction, rig.camera.position * (-1.0f))) < 1e-5f, "Top-down center ray");
     rig.mode = CameraMode::ThirdPerson;
     rig.follow({2, 0, 0}, .1);
-    check(dot(rig.camera.forward(), unit(Vec3{2, 0, 0} - rig.camera.position)) > .9999,
+    check(dot(rig.camera.forward(), unit(Vec3{2, 0, 0} - rig.camera.position)) > .9999f,
           "Follow target");
     check(PrimitiveFactory::createCube() == PrimitiveFactory::createCube() &&
               !PrimitiveFactory::createSphere()->empty() &&
@@ -149,11 +148,11 @@ void rayTests() {
             check(projected.has_value(), "Point in front projects");
             auto back = proj.ray(cam, projected->x, projected->y, aspect);
             Vec3 delta = target - back.origin;
-            double along = dot(delta, back.direction);
-            check(along > 0 && length(delta - back.direction * along) < 1e-9,
+            float along = dot(delta, back.direction);
+            check(along > 0.f && length(delta - back.direction * along) < 1e-5f,
                   "Projection round-trip");
         }
-        check(!proj.project(cam, cam.position - cam.forward() * 2, aspect).has_value(),
+        check(!proj.project(cam, cam.position - cam.forward() * 2.0f, aspect).has_value(),
               "Point behind camera rejected");
     }
     // FrameSize and GraphicsSettings scaling.
@@ -173,7 +172,7 @@ void rayTests() {
     // Picking with FrameSize stays invariant under render scale and content scale.
     auto r1 = rig.screenToWorldRay(320, 200, FrameSize::make({640, 400}, {640, 400}, 1.f));
     auto r2 = rig.screenToWorldRay(320, 200, FrameSize::make({640, 400}, {1280, 800}, .75f));
-    check(length(r1.direction - r2.direction) < 1e-12, "Picking invariant to scale");
+    check(length(r1.direction - r2.direction) < 1e-6f, "Picking invariant to scale");
 
     // Milestone B: FixedClock alpha and physics transform interpolation.
     FixedClock clk;
@@ -181,15 +180,15 @@ void rayTests() {
     clk.advance(FixedClock::step * 1.5, [&](double) { ++ticks; });
     check(ticks == 1 && std::abs(clk.alpha() - .5) < 1e-9, "FixedClock alpha");
     Blank interpScene;
-    auto &mover = interpScene.spawn("Mover", {0, 10, 0});
-    mover.body = RigidBodyComponent{{6, 0, 0}, 1.f, 0.f}; // Constant +X velocity, zero gravity.
-    auto &nonPhys = interpScene.spawn("StaticAnim", {0, 0, 0});
+    auto mover = interpScene.spawn("Mover", {0, 10, 0});
+    mover.emplace<RigidBodyComponent>(RigidBodyComponent{{6, 0, 0}, 1.f, 0.f}); // Constant +X velocity, zero gravity.
+    auto nonPhys = interpScene.spawn("StaticAnim", {0, 0, 0});
     interpScene.tick(FixedClock::step * 1.5, {});
-    check(mover.transform.hasPrevious && !nonPhys.transform.hasPrevious,
+    const auto &mTr = mover.transform();
+    check(mTr.hasPrevious && !nonPhys.transform().hasPrevious,
           "Only physics bodies snapshot previous transform");
-    auto mid = mover.transform.interpolated(interpScene.interpolationAlpha());
-    check(mid.position.x > mover.transform.previousPosition.x &&
-              mid.position.x < mover.transform.position.x,
+    auto mid = mTr.interpolated(interpScene.interpolationAlpha());
+    check(mid.position.x > mTr.previousPosition.x && mid.position.x < mTr.position.x,
           "Interpolated position between ticks");
 
     // Milestone C & D: Material presets and spotlight cone cosines.
@@ -235,58 +234,58 @@ void rayTests() {
     std::vector<std::uint64_t> ids;
     ids.reserve(2000);
     for (int i = 0; i < 2000; ++i)
-        ids.push_back(bulk.spawn("E" + std::to_string(i), {double(i), 0, 0}).id);
+        ids.push_back(bulk.spawn("E" + std::to_string(i), {float(i), 0, 0}).uuid());
     for (size_t i = 0; i < ids.size(); i += 2)
-        bulk.find(ids[i])->destroy();
+        bulk.find(ids[i]).destroy();
     bulk.tick(0, {});
     check(bulk.entities().size() == 1000, "Compacted 1000 surviving entities");
     for (size_t i = 0; i < ids.size(); ++i)
-        check((bulk.find(ids[i]) != nullptr) == ((i % 2) == 1), "O(1) find after compaction");
+        check(bulk.find(ids[i]).valid() == ((i % 2) == 1), "O(1) find after compaction");
 
     // Parent-child hierarchy, dirty-flag caching, cycle rejection, and cascade destroy.
     Blank hier;
-    auto &root = hier.spawn("Root", {10, 0, 0});
-    root.transform.rotation.y = -pi / 2; // +X local maps to -Z world (right() = (0, 0, -1)).
-    auto &arm = hier.spawn("Arm", {2, 0, 0});
-    arm.setParent(root.id);
-    auto &hand = hier.spawn("Hand", {3, 1, 0});
-    hand.setParent(arm.id);
-    auto &detached = hier.spawn("Survivor", {0, 0, 0});
-    detached.setParent(root.id);
+    auto root = hier.spawn("Root", {10, 0, 0});
+    root.transform().rotation.y = float(-pi / 2.0); // +X local maps to -Z world (right() = (0, 0, -1)).
+    auto arm = hier.spawn("Arm", {2, 0, 0});
+    arm.setParent(root.uuid());
+    auto hand = hier.spawn("Hand", {3, 1, 0});
+    hand.setParent(arm.uuid());
+    auto detached = hier.spawn("Survivor", {0, 0, 0});
+    detached.setParent(root.uuid());
     detached.clearParent();
 
     auto handW1 = hier.worldTransform(hand);
-    check(length(handW1.position - Vec3{10, 1, -5}) < 1e-9, "3-level hierarchy world position");
+    check(length(handW1.position - Vec3{10, 1, -5}) < 1e-5f, "3-level hierarchy world position");
     auto verBefore = hand.worldVersion();
     auto handW2 = hier.worldTransform(hand);
     check(hand.worldVersion() == verBefore && handW2.position == handW1.position,
           "Static hierarchy does not recompute");
-    root.transform.position.y = 4;
+    root.transform().position.y = 4;
     auto handW3 = hier.worldTransform(hand);
-    check(hand.worldVersion() > verBefore && std::abs(handW3.position.y - 5.) < 1e-9,
+    check(hand.worldVersion() > verBefore && std::abs(handW3.position.y - 5.f) < 1e-5f,
           "Parent movement propagates to descendants");
 
     bool rejectedCycle = false;
     try {
-        root.setParent(hand.id);
+        root.setParent(hand.uuid());
     } catch (const std::invalid_argument &) {
         rejectedCycle = true;
     }
     check(rejectedCycle, "Cyclic parenting rejected");
 
     // Cascade destroy destroys children, while detached child survives.
-    auto armId = arm.id, handId = hand.id, survId = detached.id;
+    auto armId = arm.uuid(), handId = hand.uuid(), survId = detached.uuid();
     root.destroy();
-    check(!hier.find(armId) && !hier.find(handId) && hier.find(survId) != nullptr,
+    check(!hier.find(armId) && !hier.find(handId) && hier.find(survId).valid(),
           "Cascade destroy marks descendants inactive");
     hier.tick(0, {});
-    check(hier.entities().size() == 1 && hier.find(survId) != nullptr,
+    check(hier.entities().size() == 1 && hier.find(survId).valid(),
           "Cascade destroy compacts subtree");
 
     // Multi-behavior entity + Animator keyframe & procedural sway/spin.
     Counts multiCounts;
     Blank animScene;
-    auto &bot = animScene.spawn("Bot", {0, 0, 0});
+    auto bot = animScene.spawn("Bot", {0, 0, 0});
     bot.attach<Probe>(multiCounts);
     auto &anim = bot.attach<Animator>();
     anim.spin({0, 2.0, 0}).bob({0, 1.0, 0}, pi);
@@ -295,8 +294,8 @@ void rayTests() {
     for (int i = 0; i < 5; ++i)
         animScene.tick(.1, {});
     check(multiCounts.start == 1 && multiCounts.update == 5 &&
-              std::abs(bot.transform.rotation.y - 1.0) < 1e-9 &&
-              std::abs(bot.transform.position.y - 1.0) < 1e-9,
+              std::abs(bot.transform().rotation.y - 1.0f) < 1e-5f &&
+              std::abs(bot.transform().position.y - 1.0f) < 1e-5f,
           "Animator procedural spin and bob");
     KeyframeTrack track;
     track.ease = Ease::Linear;
@@ -469,20 +468,21 @@ std::vector<std::uint8_t> buildTestSkinnedGlb() {
 
 void milestone2AssetsAndAnimation() {
     // 1. Quat & Mat4 round-trip math checks
-    Quat qz = Quat::fromAxisAngle({0, 0, 1}, pi / 2);
-    Vec3 rotX = qz.rotate({1, 0, 0});
-    check(std::abs(rotX.x) < 1e-6 && std::abs(rotX.y - 1.) < 1e-6 && std::abs(rotX.z) < 1e-6,
+    Quat qz = quatFromAxisAngle({0, 0, 1}, float(pi / 2.0));
+    Vec3 rotX = rotateVec(qz, {1, 0, 0});
+    check(std::abs(rotX.x) < 1e-5 && std::abs(rotX.y - 1.f) < 1e-5 && std::abs(rotX.z) < 1e-5,
           "Quat 90-deg Z rotation");
-    Vec3 c0, c1, c2;
-    qz.toBasis(c0, c1, c2);
-    Quat qBack = Quat::fromBasis(c0, c1, c2);
-    Vec3 rotX2 = qBack.rotate({1, 0, 0});
-    check(length(rotX - rotX2) < 1e-6, "Quat toBasis/fromBasis round-trip");
-    Mat4 aff = Mat4::fromColumns(c0 * 2., c1 * 3., c2 * .5, {4, -2, 7});
-    Mat4 inv = aff.inverseAffine();
+    const glm::mat3 bm = glm::mat3_cast(glm::normalize(qz));
+    const Vec3 &c0 = bm[0], &c1 = bm[1], &c2 = bm[2];
+    Quat qBack = glm::quat_cast(glm::mat3(c0, c1, c2));
+    Vec3 rotX2 = rotateVec(qBack, {1, 0, 0});
+    check(length(rotX - rotX2) < 1e-5f, "Quat toBasis/fromBasis round-trip");
+    Mat4 aff = mat4FromColumns(c0 * 2.f, c1 * 3.f, c2 * 0.5f, {4, -2, 7});
+    Mat4 inv = inverseAffine(aff);
     Mat4 id = aff * inv;
-    for (int i = 0; i < 16; ++i)
-        check(std::abs(id.m[i] - (i % 5 == 0 ? 1. : 0.)) < 1e-6, "Mat4 inverseAffine");
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            check(std::abs(id[col][row] - (col == row ? 1.f : 0.f)) < 1e-5f, "Mat4 inverseAffine");
 
     // 2. TextureLoader memory decode, flipY, sRGB/linear contract, glTF MR swizzle & bad input
     auto tga = makeTestTga2x2({{{{255, 0, 0, 255}}, {{0, 255, 0, 255}},
@@ -559,31 +559,32 @@ Ke 0.4 0.2 0.0
           "GltfLoader parsed embedded PBR textures and packed MR");
 
     Blank animStage;
-    auto &hero = m.spawnInto(animStage, "Hero", {2, 0, 0});
+    auto hero = m.spawnInto(animStage, "Hero", {2, 0, 0});
     auto *player = hero.getBehavior<AnimationPlayer>();
     check(player != nullptr && player->clipNames().size() == 2,
           "ModelAsset::spawnInto attached AnimationPlayer");
     animStage.tick(1. / 60, {}); // Triggers onStart -> plays clip 0 ("Idle")
-    auto *tipBone = player->findNode("TipBone");
-    check(tipBone != nullptr, "AnimationPlayer::findNode locates named glTF bone");
+    auto tipBone = player->findNode("TipBone");
+    check(tipBone.valid(), "AnimationPlayer::findNode locates named glTF bone");
 
     // Cross-fade from Idle (0 deg) to Bend90 (90 deg around +Z) over 0.2s
     check(player->play("Bend90", false, .2), "AnimationPlayer::play by name");
     animStage.tick(.1, {}); // Halfway blend -> ~45 deg around Z
-    Quat midRot = *tipBone->transform.orientation;
-    Vec3 midDir = midRot.rotate({0, 1, 0});
+    Quat midRot = *tipBone.transform().orientation;
+    Vec3 midDir = rotateVec(midRot, {0, 1, 0});
     check(std::abs(midDir.x - (-std::sin(pi / 4.))) < .05 &&
               std::abs(midDir.y - std::cos(pi / 4.)) < .05,
           "AnimationPlayer smooth SLERP cross-fade at 50%");
 
     animStage.tick(.15, {}); // Blend finished -> full 90 deg around Z
     // Find the skinned mesh child and verify palette[1] maps tip (0,2,0) -> (-1,1,0)
-    Entity *skinnedEnt = player->findNode("BarMesh");
-    check(skinnedEnt && skinnedEnt->skinnedMesh && skinnedEnt->skinnedMesh->palette.size() == 2,
+    Entity skinnedEnt = player->findNode("BarMesh");
+    const auto *skinComp = skinnedEnt.tryGet<SkinnedMeshComponent>();
+    check(skinnedEnt.valid() && skinComp && skinComp->palette.size() == 2,
           "SkinnedMeshComponent palette populated");
-    Vec3 bentTip = skinnedEnt->skinnedMesh->palette[1].transformPoint({0, 2, 0});
-    check(std::abs(bentTip.x - (-1.)) < 1e-4 && std::abs(bentTip.y - 1.) < 1e-4 &&
-              std::abs(bentTip.z) < 1e-4,
+    Vec3 bentTip = transformPoint(skinComp->palette[1], {0, 2, 0});
+    check(std::abs(bentTip.x - (-1.f)) < 1e-4f && std::abs(bentTip.y - 1.f) < 1e-4f &&
+              std::abs(bentTip.z) < 1e-4f,
           "Bone skinning palette transforms tip vertex 90 degrees around pivot");
 
     // 5. AssetCache deduplication + weak-pointer prune()
@@ -617,50 +618,52 @@ void milestone3TransparencyParticlesAtmosphere() {
 
     // 2. Deterministic ParticleEmitterComponent (burst, floor bounce, expiration, repeatability)
     Blank sA, sB;
-    auto makeEmitter = [](Scene &sc) -> Entity & {
-        auto &e = sc.spawn("Sparks", {0, 1.5, 0});
+    auto makeEmitter = [](Scene &sc) -> Entity {
+        auto e = sc.spawn("Sparks", {0, 1.5f, 0});
         auto em = ParticleEmitterComponent::sparks(64);
         em.rate = 0.f;
         em.seed = 777;
         em.bounceFloor = true;
         em.floorY = 0.0;
         em.emitBurst(32);
-        e.particles = em;
+        e.emplace<ParticleEmitterComponent>(std::move(em));
         return e;
     };
-    auto &eA = makeEmitter(sA);
-    auto &eB = makeEmitter(sB);
+    auto eA = makeEmitter(sA);
+    auto eB = makeEmitter(sB);
     for (int i = 0; i < 35; ++i) {
         sA.tick(1. / 60., {});
         sB.tick(1. / 60., {});
     }
-    check(!eA.particles->live.empty() && eA.particles->live.size() == eB.particles->live.size(),
+    const auto &pA = eA.get<ParticleEmitterComponent>();
+    const auto &pB = eB.get<ParticleEmitterComponent>();
+    check(!pA.live.empty() && pA.live.size() == pB.live.size(),
           "ParticleEmitterComponent bursts and simulates deterministically");
-    for (size_t i = 0; i < eA.particles->live.size(); ++i) {
-        check(length(eA.particles->live[i].position - eB.particles->live[i].position) < 1e-9,
+    for (size_t i = 0; i < pA.live.size(); ++i) {
+        check(length(pA.live[i].position - pB.live[i].position) < 1e-6f,
               "Particle simulation bit-exact across identical seeds");
-        check(eA.particles->live[i].position.y >= -1e-6,
+        check(pA.live[i].position.y >= -1e-5f,
               "Particle floor bounce prevents falling below floorY");
     }
     for (int i = 0; i < 120; ++i)
         sA.tick(1. / 60., {});
-    check(eA.particles->live.empty(), "Burst particles expire cleanly after lifetimeMax");
+    check(eA.get<ParticleEmitterComponent>().live.empty(), "Burst particles expire cleanly after lifetimeMax");
 
     // 3. TrailComponent sampling and age expiration
     Blank trailStage;
-    auto &comet = trailStage.spawn("Comet", {0, 1, 0});
-    comet.trail.emplace();
-    comet.trail->lifetime = 0.4f;
-    comet.trail->minVertexDistance = 0.2f;
+    auto comet = trailStage.spawn("Comet", {0, 1, 0});
+    auto &cometTrail = comet.emplace<TrailComponent>();
+    cometTrail.lifetime = 0.4f;
+    cometTrail.minVertexDistance = 0.2f;
     for (int i = 0; i < 12; ++i) {
-        comet.transform.position.x = i * 0.25;
+        comet.transform().position.x = float(i) * 0.25f;
         trailStage.tick(0.02, {});
     }
-    check(comet.trail->points.size() >= 8, "TrailComponent records ribbon points as entity moves");
-    comet.trail->emitting = false;
+    check(comet.get<TrailComponent>().points.size() >= 8, "TrailComponent records ribbon points as entity moves");
+    comet.get<TrailComponent>().emitting = false;
     for (int i = 0; i < 30; ++i)
         trailStage.tick(0.02, {});
-    check(comet.trail->points.empty(), "TrailComponent expires points cleanly when stopped");
+    check(comet.get<TrailComponent>().points.empty(), "TrailComponent expires points cleanly when stopped");
 
     // 4. TimeOfDay 24-hour atmosphere curve
     SceneLighting noon{}, sunset{}, midnight{};
@@ -860,7 +863,7 @@ void milestone5PhysicsAiAndSerialization() {
     struct ContactLog {
         int colEnter = 0, colStay = 0, colExit = 0;
         int trigEnter = 0, trigStay = 0, trigExit = 0;
-        Entity *lastExitOther = reinterpret_cast<Entity *>(1);
+        std::uint64_t lastExitOther = 999999;
     };
     class Logger final : public Behavior {
         ContactLog &log;
@@ -869,28 +872,34 @@ void milestone5PhysicsAiAndSerialization() {
         explicit Logger(ContactLog &l) : log(l) {}
         void onCollisionEnter(Entity *) override { ++log.colEnter; }
         void onCollisionStay(Entity *) override { ++log.colStay; }
-        void onCollisionExit(Entity *o) override { ++log.colExit; log.lastExitOther = o; }
+        void onCollisionExit(Entity *o) override {
+            ++log.colExit;
+            log.lastExitOther = o ? o->uuid() : 0;
+        }
         void onTriggerEnter(Entity *) override { ++log.trigEnter; }
         void onTriggerStay(Entity *) override { ++log.trigStay; }
-        void onTriggerExit(Entity *o) override { ++log.trigExit; log.lastExitOther = o; }
+        void onTriggerExit(Entity *o) override {
+            ++log.trigExit;
+            log.lastExitOther = o ? o->uuid() : 0;
+        }
     };
 
     Blank s1;
     ContactLog zoneLog, shieldLog;
-    auto &zone = s1.spawn("Zone", {0, 0, 0});
-    zone.collider = ColliderComponent{Shape::Sphere, {}, 1.5, 0, true,
-                                      PhysicsLayer::Trigger, PhysicsLayer::Player};
+    auto zone = s1.spawn("Zone", {0, 0, 0});
+    zone.emplace<ColliderComponent>(ColliderComponent{Shape::Sphere, {}, 1.5, 0, true,
+                                                    PhysicsLayer::Trigger, PhysicsLayer::Player});
     zone.attach<Logger>(zoneLog);
 
-    auto &shield = s1.spawn("Shield", {0, 0, 0});
-    shield.collider = ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0, false,
-                                        PhysicsLayer::World, PhysicsLayer::Enemy}; // Ignores Player
+    auto shield = s1.spawn("Shield", {0, 0, 0});
+    shield.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0, false,
+                                                      PhysicsLayer::World, PhysicsLayer::Enemy}); // Ignores Player
     shield.attach<Logger>(shieldLog);
 
-    auto &player = s1.spawn("Player", {0, 0, 0});
-    player.collider = ColliderComponent{Shape::Sphere, {}, 0.5, 0, false,
-                                        PhysicsLayer::Player, PhysicsLayer::All};
-    player.body = RigidBodyComponent{{}, 1.0, 0.0};
+    auto player = s1.spawn("Player", {0, 0, 0});
+    player.emplace<ColliderComponent>(ColliderComponent{Shape::Sphere, {}, 0.5, 0, false,
+                                                      PhysicsLayer::Player, PhysicsLayer::All});
+    player.emplace<RigidBodyComponent>(RigidBodyComponent{{}, 1.0, 0.0});
 
     s1.tick(1. / 60., {});
     check(zoneLog.trigEnter == 1 && zoneLog.trigStay == 0 && zoneLog.trigExit == 0,
@@ -902,30 +911,30 @@ void milestone5PhysicsAiAndSerialization() {
           "M5 TriggerStay fires while remaining inside trigger");
 
     // Move player out of trigger -> TriggerExit
-    player.transform.position = {5, 0, 0};
+    player.transform().position = {5, 0, 0};
     s1.tick(1. / 60., {});
-    check(zoneLog.trigExit == 1 && zoneLog.lastExitOther == &player,
+    check(zoneLog.trigExit == 1 && zoneLog.lastExitOther == player.uuid(),
           "M5 TriggerExit fires with other entity when separating");
 
     // Re-enter and destroy player inside trigger -> surviving zone receives TriggerExit(nullptr)
-    player.transform.position = {0, 0, 0};
+    player.transform().position = {0, 0, 0};
     s1.tick(1. / 60., {});
     check(zoneLog.trigEnter == 2, "M5 TriggerEnter fires again on re-entry");
     player.destroy();
     s1.tick(1. / 60., {});
-    check(zoneLog.trigExit == 2 && zoneLog.lastExitOther == nullptr,
+    check(zoneLog.trigExit == 2 && zoneLog.lastExitOther == 0,
           "M5 Destroying entity inside trigger fires TriggerExit(nullptr) cleanly");
 
     // 2. 3D OBB Colliders (45-deg wall raycast, 25-deg ramp grounding, OBB-OBB SAT, parented static OBB)
     Blank s2;
-    auto &wall = s2.spawn("AngledWall", {0, 1, 0});
-    wall.transform.rotation = {0, pi / 4.0, 0};
-    wall.collider = ColliderComponent{Shape::Box, {3.0, 1.0, 0.2}, 0.5, 0, false,
-                                      PhysicsLayer::World, PhysicsLayer::All};
+    auto wall = s2.spawn("AngledWall", {0, 1, 0});
+    wall.transform().rotation = {0, float(pi / 4.0), 0};
+    wall.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {3.0, 1.0, 0.2}, 0.5, 0, false,
+                                                    PhysicsLayer::World, PhysicsLayer::All});
     // Ray straight through origin hits the angled wall; ray at empty AABB corner misses!
     auto hitWall = s2.physics.raycast(s2, {{0, 1, 5}, {0, 0, -1}}, 12.0, nullptr, false,
                                       PhysicsLayer::World);
-    check(hitWall && hitWall->entity == &wall && std::abs(hitWall->normal.x) > 0.5,
+    check(hitWall && hitWall->entity == wall.uuid() && std::abs(hitWall->normal.x) > 0.5,
           "M5 Raycast hits 45-deg rotated OBB with rotated surface normal");
     auto hitWallEdge = s2.physics.raycast(s2, {{2.0, 1, 5}, {0, 0, -1}}, 12.0, nullptr, false,
                                           PhysicsLayer::World);
@@ -939,55 +948,55 @@ void milestone5PhysicsAiAndSerialization() {
     obbA.shape = obbB.shape = Shape::Box;
     obbA.half = obbB.half = {2.0, 0.5, 0.25};
     obbA.position = {0, 0, 0};
-    obbA.orientation = Quat::fromAxisAngle({0, 1, 0}, pi / 4.0);
-    obbB.position = {1.3, 0, 1.3}; // Inside combined AABB, outside actual OBB!
+    obbA.orientation = quatFromAxisAngle({0, 1, 0}, float(pi / 4.0));
+    obbB.position = {1.3f, 0, 1.3f}; // Inside combined AABB, outside actual OBB!
     obbB.orientation = obbA.orientation;
     check(!CollisionWorld::pair(obbA, obbB).has_value(),
           "M5 OBB-OBB SAT separates non-overlapping rotated boxes");
-    obbB.position = {0.25, 0, -0.25};
+    obbB.position = {0.25f, 0, -0.25f};
     auto obbHit = CollisionWorld::pair(obbA, obbB);
     check(obbHit.has_value() && obbHit->depth > 0.1,
           "M5 OBB-OBB SAT detects overlapping rotated boxes with positive penetration");
 
     // Capsule landing on pitched OBB ramp -> grounded with tilted normal
     Blank sRamp;
-    auto &ramp = sRamp.spawn("Ramp", {0, 0, 0});
-    ramp.transform.rotation = {0.40, 0, 0}; // ~23 deg slope
-    ramp.collider = ColliderComponent{Shape::Box, {3.0, 0.25, 4.0}};
-    auto &walker = sRamp.spawn("Walker", {0, 1.3, 0});
-    walker.collider = ColliderComponent{Shape::Capsule, {}, 0.35, 0.45};
-    walker.body = RigidBodyComponent{{}, 1.0, 1.0, 0.8, 0.0};
+    auto ramp = sRamp.spawn("Ramp", {0, 0, 0});
+    ramp.transform().rotation = {0.40f, 0, 0}; // ~23 deg slope
+    ramp.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {3.0, 0.25, 4.0}});
+    auto walker = sRamp.spawn("Walker", {0, 1.3f, 0});
+    walker.emplace<ColliderComponent>(ColliderComponent{Shape::Capsule, {}, 0.35, 0.45});
+    walker.emplace<RigidBodyComponent>(RigidBodyComponent{{}, 1.0, 1.0, 0.8, 0.0});
     for (int i = 0; i < 40; ++i)
         sRamp.tick(1. / 60., {});
-    check(walker.body->grounded && walker.transform.position.y > 0.4,
+    check(walker.get<RigidBodyComponent>().grounded && walker.transform().position.y > 0.4f,
           "M5 Capsule stands grounded cleanly on pitched OBB ramp");
 
     // Parented static OBB collider must keep its local offset after physics ticks
     Blank sParent;
-    auto &hinge = sParent.spawn("Hinge", {5, 1, -2});
-    auto &door = sParent.spawn("Door", {1.5, 0, 0});
-    door.setParent(hinge.id);
-    door.collider = ColliderComponent{Shape::Box, {1.5, 1.0, 0.15}};
+    auto hinge = sParent.spawn("Hinge", {5, 1, -2});
+    auto door = sParent.spawn("Door", {1.5f, 0, 0});
+    door.setParent(hinge.uuid());
+    door.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1.5, 1.0, 0.15}});
     sParent.tick(1. / 60., {});
-    check(length(door.transform.position - Vec3{1.5, 0, 0}) < 1e-9,
+    check(length(door.transform().position - Vec3{1.5f, 0, 0}) < 1e-6f,
           "M5 Parented static OBB retains local transform across physics ticks");
 
     // 3. Volumetric Sweeps (sphereCast rounded corner, razor-thin capsuleCast, CameraRig avoidance)
     Blank sSweep;
-    auto &thinWall = sSweep.spawn("ThinWall", {0, 1, 0});
-    thinWall.transform.rotation = {0, 0.3, 0};
-    thinWall.collider = ColliderComponent{Shape::Box, {2.0, 1.5, 0.02}, 0.5, 0, false,
-                                          PhysicsLayer::World, PhysicsLayer::All};
+    auto thinWall = sSweep.spawn("ThinWall", {0, 1, 0});
+    thinWall.transform().rotation = {0, 0.3f, 0};
+    thinWall.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {2.0, 1.5, 0.02}, 0.5, 0, false,
+                                                        PhysicsLayer::World, PhysicsLayer::All});
     auto capHit = sSweep.physics.capsuleCast(sSweep, {0, 1, 4}, 0.3, 0.5, {0, 0, -1}, 10.0,
                                              nullptr, false, PhysicsLayer::World);
-    check(capHit && capHit->entity == &thinWall && capHit->distance > 3.2 && capHit->distance < 4.0,
+    check(capHit && capHit->entity == thinWall.uuid() && capHit->distance > 3.2 && capHit->distance < 4.0,
           "M5 capsuleCast catches 0.04m thin rotated wall with zero tunneling");
 
     // Rounded Minkowski corner check: sphere of radius 0.5 passing at (1.35, 0, 1.35) misses a
     // 1x1x1 box at origin (distance to corner (1,0,1) is sqrt(0.35^2+0.35^2)=0.495 vs 0.40 -> miss)
     Blank sCorner;
-    auto &cube = sCorner.spawn("Cube", {0, 0, 0});
-    cube.collider = ColliderComponent{Shape::Box, {1, 1, 1}};
+    auto cube = sCorner.spawn("Cube", {0, 0, 0});
+    cube.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1, 1, 1}});
     auto cornerMiss = sCorner.physics.sphereCast(sCorner, {{1.4, 0, 5}, {0, 0, -1}}, 0.5, 10.0);
     check(cornerMiss.has_value(), "M5 sphereCast hits box edge within 0.5 radius");
     auto trueMiss = sCorner.physics.sphereCast(sCorner, {{1.42, 1.42, 5}, {0, 0, -1}}, 0.5, 10.0);
@@ -996,13 +1005,13 @@ void milestone5PhysicsAiAndSerialization() {
 
     // CameraRig automatic wall avoidance
     Blank sCam;
-    auto &hero = sCam.spawn("Hero", {0, 0, 0});
-    hero.collider = ColliderComponent{Shape::Capsule, {}, 0.35, 0.45, false,
-                                      PhysicsLayer::Player, PhysicsLayer::All};
-    auto &blocker = sCam.spawn("Blocker", {0, 1.5, 3.0});
-    blocker.collider = ColliderComponent{Shape::Box, {4.0, 2.5, 0.25}, 0.5, 0, false,
-                                         PhysicsLayer::World, PhysicsLayer::All};
-    sCam.cameraTarget = hero.id;
+    auto hero = sCam.spawn("Hero", {0, 0, 0});
+    hero.emplace<ColliderComponent>(ColliderComponent{Shape::Capsule, {}, 0.35, 0.45, false,
+                                                    PhysicsLayer::Player, PhysicsLayer::All});
+    auto blocker = sCam.spawn("Blocker", {0, 1.5f, 3.0});
+    blocker.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {4.0, 2.5, 0.25}, 0.5, 0, false,
+                                                       PhysicsLayer::World, PhysicsLayer::All});
+    sCam.cameraTarget = hero.uuid();
     sCam.rig.mode = CameraMode::ThirdPerson;
     sCam.rig.followOffset = {0, 2.0, 7.0};
     sCam.rig.avoidCollisions = true;
@@ -1012,10 +1021,10 @@ void milestone5PhysicsAiAndSerialization() {
 
     // 4. Deterministic NavGrid baking, weighted A*, corner guard, LOS smoothing, NavAgentBehavior
     Blank sNav;
-    auto &navWall = sNav.spawn("NavWall", {0, 1.0, 0});
-    navWall.transform.rotation = {0, 0.35, 0};
-    navWall.collider = ColliderComponent{Shape::Box, {0.4, 1.5, 3.5}, 0.5, 0, false,
-                                         PhysicsLayer::World, PhysicsLayer::All};
+    auto navWall = sNav.spawn("NavWall", {0, 1.0, 0});
+    navWall.transform().rotation = {0, 0.35f, 0};
+    navWall.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {0.4, 1.5, 3.5}, 0.5, 0, false,
+                                                       PhysicsLayer::World, PhysicsLayer::All});
     NavGrid grid = NavGrid::bakeFromScene(sNav, {-8, 0, -8}, {8, 0, 8}, 0.5, 0.4,
                                           PhysicsLayer::World);
     NavPath p1 = grid.findPath({-5, 0, 0}, {5, 0, 0}, {true, true});
@@ -1029,7 +1038,7 @@ void milestone5PhysicsAiAndSerialization() {
 
     // Weighted terrain avoidance: mud cost=10 across direct line causes path to detour
     NavGrid wGrid(-5, -5, 20, 20, 0.5, 1);
-    wGrid.markCostZone({0, 0, 0}, {1.5, 1.0, 1.5}, Quat::identity(), 12);
+    wGrid.markCostZone({0, 0, 0}, {1.5, 1.0, 1.5}, Quat{1, 0, 0, 0}, 12);
     NavPath wPath = wGrid.findPath({-4, 0, 0}, {4, 0, 0}, {true, false});
     check(wPath.found, "M5 Weighted NavGrid finds path around high-cost mud");
     bool detoured = false;
@@ -1040,19 +1049,19 @@ void milestone5PhysicsAiAndSerialization() {
 
     // Dynamic obstacle gate blocking and reopening + NavAgentBehavior reaching goal
     NavGrid gateGrid(-4, -4, 16, 16, 0.5, 1);
-    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 4.0}, Quat::identity(), 0.25, true);
+    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 4.0}, Quat{1, 0, 0, 0}, 0.25, true);
     check(!gateGrid.findPath({-3, 0, 0}, {3, 0, 0}).found, "M5 Closed dynamic gate blocks A* path");
-    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 1.0}, Quat::identity(), 0.25, false);
+    gateGrid.markBoxObstacle({0, 0, 0}, {0.3, 1.0, 1.0}, Quat{1, 0, 0, 0}, 0.25, false);
     check(gateGrid.findPath({-3, 0, 0}, {3, 0, 0}).found, "M5 Opening dynamic gate restores path");
 
     Blank sAgent;
-    auto &bot = sAgent.spawn("Bot", {-3, 0, 0});
+    auto bot = sAgent.spawn("Bot", {-3, 0, 0});
     auto &navBeh = bot.attach<NavAgentBehavior>(&gateGrid, 6.0);
     sAgent.tick(1. / 60., {}); // triggers onStart
     check(navBeh.setDestination({3, 0, 0}), "M5 NavAgentBehavior computes path");
     for (int i = 0; i < 120; ++i)
         sAgent.tick(1. / 60., {});
-    check(navBeh.arrived() && length(bot.transform.position - Vec3{3, 0, 0}) < 0.6,
+    check(navBeh.arrived() && length(bot.transform().position - Vec3{3, 0, 0}) < 0.6,
           "M5 NavAgentBehavior steers entity cleanly to destination");
 
     // 5. JSON SceneSerializer full roundtrip & malformed input handling
@@ -1064,23 +1073,21 @@ void milestone5PhysicsAiAndSerialization() {
     sSrc.rig.mode = CameraMode::ThirdPerson;
     sSrc.rig.avoidCollisions = true;
 
-    auto &rootEnt = sSrc.spawn("Fortress", {2, 1, -3});
-    rootEnt.transform.rotation = {0.1, 0.8, 0.0};
-    rootEnt.mesh.emplace();
-    rootEnt.mesh->asset = PrimitiveFactory::createCube();
-    rootEnt.mesh->material = MaterialAsset::glass({0.3, 0.7, 1.0}, 0.4f, 0.08f);
-    rootEnt.collider = ColliderComponent{Shape::Box, {2, 1, 2}, 0.5, 0, false,
-                                         PhysicsLayer::World, PhysicsLayer::Player};
-    rootEnt.particles = ParticleEmitterComponent::fire(1.2f);
-    rootEnt.pointLight = PointLightComponent{{1.0, 0.6, 0.2}, 3.5f, 12.f};
+    auto rootEnt = sSrc.spawn("Fortress", {2, 1, -3});
+    rootEnt.transform().rotation = {0.1f, 0.8f, 0.0f};
+    auto &rMesh = rootEnt.emplace<MeshComponent>();
+    rMesh.asset = PrimitiveFactory::createCube();
+    rMesh.material = MaterialAsset::glass({0.3, 0.7, 1.0}, 0.4f, 0.08f);
+    rootEnt.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {2, 1, 2}, 0.5, 0, false,
+                                                       PhysicsLayer::World, PhysicsLayer::Player});
+    rootEnt.emplace<ParticleEmitterComponent>(ParticleEmitterComponent::fire(1.2f));
+    rootEnt.emplace<PointLightComponent>(PointLightComponent{{1.0, 0.6, 0.2}, 3.5f, 12.f});
 
-    auto &childEnt = sSrc.spawn("Banner", {0, 2.5, 0});
-    childEnt.setParent(rootEnt.id);
-    childEnt.mesh.emplace();
-    childEnt.mesh->asset = PrimitiveFactory::createSphere();
-    childEnt.trail.emplace();
-    childEnt.trail->emission = 5.0f;
-    sSrc.cameraTarget = rootEnt.id;
+    auto childEnt = sSrc.spawn("Banner", {0, 2.5f, 0});
+    childEnt.setParent(rootEnt.uuid());
+    childEnt.emplace<MeshComponent>().asset = PrimitiveFactory::createSphere();
+    childEnt.emplace<TrailComponent>().emission = 5.0f;
+    sSrc.cameraTarget = rootEnt.uuid();
 
     std::string json = SceneSerializer::serialize(sSrc);
     Blank sDst;
@@ -1089,18 +1096,21 @@ void milestone5PhysicsAiAndSerialization() {
     check(std::abs(sDst.lighting.sunIntensity - 1.42f) < 1e-4f && sDst.lighting.post.bloom &&
               std::abs(sDst.lighting.post.exposure - 1.35f) < 1e-4f && sDst.rig.avoidCollisions,
           "M5 SceneSerializer restores lighting, PostSettings, and CameraRig");
-    Entity *dstRoot = nullptr, *dstChild = nullptr;
+    Entity dstRoot, dstChild;
     for (const auto &e : sDst.entities()) {
-        if (e->name == "Fortress") dstRoot = e.get();
-        if (e->name == "Banner") dstChild = e.get();
+        if (e.name() == "Fortress") dstRoot = e;
+        if (e.name() == "Banner") dstChild = e;
     }
-    check(dstRoot && dstChild && dstChild->parentId() == dstRoot->id &&
-              sDst.cameraTarget == dstRoot->id,
+    check(dstRoot && dstChild && dstChild.parentId() == dstRoot.uuid() &&
+              sDst.cameraTarget == dstRoot.uuid(),
           "M5 SceneSerializer preserves parent-child hierarchy and cameraTarget remap");
-    check(dstRoot->mesh && dstRoot->mesh->asset == PrimitiveFactory::createCube() &&
-              dstRoot->mesh->material && dstRoot->mesh->material->alphaMode == AlphaMode::Blend &&
-              dstRoot->collider && dstRoot->collider->layer == PhysicsLayer::World &&
-              dstRoot->particles && dstRoot->pointLight && dstChild->trail,
+    const auto *dMesh = dstRoot.tryGet<MeshComponent>();
+    check(dMesh && dMesh->asset == PrimitiveFactory::createCube() &&
+              dMesh->material && dMesh->material->alphaMode == AlphaMode::Blend &&
+              dstRoot.has<ColliderComponent>() &&
+              dstRoot.get<ColliderComponent>().layer == PhysicsLayer::World &&
+              dstRoot.has<ParticleEmitterComponent>() && dstRoot.has<PointLightComponent>() &&
+              dstChild.has<TrailComponent>(),
           "M5 SceneSerializer preserves primitives, PBR/glass materials, colliders, lights, particles & trails");
     auto bad = SceneSerializer::deserialize("{not valid json", sDst);
     check(!bad.ok && !bad.error.empty(), "M5 SceneSerializer rejects malformed JSON safely");
@@ -1238,11 +1248,11 @@ void phase1SecurityAndHardening() {
             }
         };
         int enters = 0;
-        auto &ta = sc.spawn("TA", {0, 0, 0});
-        ta.collider = ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0., true};
+        auto ta = sc.spawn("TA", {0, 0, 0});
+        ta.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0., true});
         ta.attach<ClearOnTrigger>(&enters);
-        auto &tb = sc.spawn("TB", {0.2, 0, 0});
-        tb.collider = ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0., false};
+        auto tb = sc.spawn("TB", {0.2f, 0, 0});
+        tb.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1, 1, 1}, 0.5, 0., false});
         sc.tick(1. / 60., {});
         check(enters == 1 && sc.entities().empty(),
               "Scene::clear() inside onTriggerEnter does not UAF or leave stale contacts");
@@ -1261,14 +1271,14 @@ void phase1SecurityAndHardening() {
         ch.nodeIndex = 0;
         // Deliberately unsorted timestamps to verify sampleVec3/sampleQuat bounds safety
         ch.positions = {{0.8, {1, 0, 0}}, {0.2, {2, 0, 0}}, {0.5, {3, 0, 0}}};
-        ch.rotations = {{0.9, Quat::identity()}, {0.1, Quat::identity()}};
+        ch.rotations = {{0.9, Quat{1, 0, 0, 0}}, {0.1, Quat{1, 0, 0, 0}}};
         clip.channels.push_back(ch);
         asset->clips.push_back(clip);
 
         struct Blank3 final : Scene {
             void build() override {}
         } sc;
-        Entity &root = asset->spawnInto(sc, "Rig");
+        Entity root = asset->spawnInto(sc, "Rig");
         auto *anim = root.getBehavior<AnimationPlayer>();
         check(anim != nullptr, "AnimationPlayer attached to animated ModelAsset");
         anim->setSpeed(std::numeric_limits<float>::quiet_NaN());
@@ -1284,20 +1294,20 @@ void phase1SecurityAndHardening() {
         a.shape = Shape::Box;
         a.position = {std::numeric_limits<double>::quiet_NaN(), 0, 0};
         a.half = {1, 1, 1};
-        a.orientation = Quat::fromAxisAngle({0, 1, 0}, 0.5);
+        a.orientation = quatFromAxisAngle({0, 1, 0}, 0.5f);
         b.shape = Shape::Box;
         b.position = {0, 0, 0};
         b.half = {1, 1, 1};
-        b.orientation = Quat::fromAxisAngle({0, 1, 0}, 0.2);
+        b.orientation = quatFromAxisAngle({0, 1, 0}, 0.2f);
         check(!CollisionWorld::pair(a, b).has_value(),
               "CollisionWorld::pair (OBB) rejects NaN position cleanly");
 
         struct Blank4 final : Scene {
             void build() override {}
         } sc;
-        auto &box = sc.spawn("Box", {0, 0, 0});
-        box.collider = ColliderComponent{Shape::Box, {1, 1, 1}};
-        auto hits = sc.physics.overlapBox(sc, {std::numeric_limits<double>::quiet_NaN(), 0, 0},
+        auto box = sc.spawn("Box", {0, 0, 0});
+        box.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {1, 1, 1}});
+        auto hits = sc.physics.overlapBox(sc, {std::numeric_limits<float>::quiet_NaN(), 0, 0},
                                           {1, 1, 1});
         check(hits.empty(), "PhysicsEngine::overlapBox rejects NaN query center");
     }
@@ -1775,6 +1785,48 @@ void uiV2AutonomyAndJsonTests() {
         std::filesystem::remove(tmpPath, ec);
     }
 }
+void phase1EnTTAndJsonTests() {
+    Blank sc;
+    auto p = sc.spawnWithId(42, "Parent", {1, 2, 3});
+    auto c = sc.spawnWithId(77, "Child", {4, 0, 0});
+    c.setParent(42);
+    c.emplace<GltfModelComponent>(GltfModelComponent{"Assets/Hero.glb", 1, true, true, 1.25f, 0.f});
+    c.emplace<CameraComponent>(CameraComponent{true, 70.f, 0.1f, 300.f});
+    p.emplace<SkyboxComponent>(SkyboxComponent{"Assets/Sky.hdr", 1.5f, 45.f});
+
+    sc.updateWorldTransforms();
+    check(c.worldVersion() > 0 && c.has<GltfModelComponent>() && c.has<CameraComponent>(),
+          "Phase 1 EnTT components & worldVersion updated");
+
+    // Cycle rejection
+    bool threw = false;
+    try {
+        p.setParent(77);
+    } catch (const std::invalid_argument &) {
+        threw = true;
+    }
+    check(threw, "Phase 1 EnTT hierarchy cycle rejected");
+
+    // nlohmann/json v2 scene serialize + BOM-safe file load
+    std::string serialized = SceneSerializer::serialize(sc);
+    check(serialized.find("\"version\": 2") != std::string::npos,
+          "Phase 1 SceneSerializer emits version 2");
+
+    auto tmpBom = std::filesystem::temp_directory_path() / "sos_v2_bom_test.sos.json";
+    {
+        std::ofstream out(tmpBom, std::ios::binary | std::ios::trunc);
+        out << "\xEF\xBB\xBF" << serialized;
+    }
+    Blank reloaded;
+    SceneSerializeOptions opt;
+    opt.preserveIds = true;
+    auto loadRes = SceneSerializer::loadFile(AssetPaths::pathToUtf8(tmpBom), reloaded, true, opt);
+    std::error_code ec;
+    std::filesystem::remove(tmpBom, ec);
+    check(loadRes.ok && reloaded.find(42).valid() && reloaded.find(77).valid() &&
+              reloaded.find(77).parentId() == 42,
+          "Phase 1 BOM-safe JSON load & UUID preservation");
+}
 } // namespace
 int main() {
     try {
@@ -1787,6 +1839,7 @@ int main() {
         milestone5PhysicsAiAndSerialization();
         phase1SecurityAndHardening();
         uiV2AutonomyAndJsonTests();
+        phase1EnTTAndJsonTests();
         std::cout << "PASS scene lifecycle, contacts, camera, raycasts, stream disposal, "
                      "v0.3 M2 asset loaders/skinning, v0.3 M3 transparency/particles/trails/ToD, "
                      "v0.3 M4 UI/InputMap/Gamepad/Settings, v0.3 M5 OBB/Sweeps/NavGrid/JSON, "

@@ -443,7 +443,7 @@ void AudioMixer::computeSpatial(const Voice &v, float &gainL, float &gainR, floa
     if (!std::isfinite(atten))
         atten = 0.;
 
-    Vec3 dir = dist > 1e-6 ? delta * (1. / dist) : listener.forward;
+    Vec3 dir = dist > 1e-6 ? delta * float(1.0 / dist) : listener.forward;
     double panScale = std::clamp(dist / minD, 0., 1.);
     double pan = std::clamp(finiteOr(dot(dir, listener.right) * panScale, 0.0), -1., 1.);
     double angle = (pan + 1.) * (pi * 0.25); // 0 = full left, pi/2 = full right
@@ -455,13 +455,13 @@ void AudioMixer::computeSpatial(const Voice &v, float &gainL, float &gainR, floa
     gainR = flushDenormal(total * panR);
 
     double distFrac = std::clamp((dist - minD) / (maxD - minD), 0., 1.);
-    double frontness = finiteOr(dot(dir, listener.forward), 1.0);
+    double frontness = finiteOr(double(dot(dir, listener.forward)), 1.0);
     double rearDip = frontness < 0. ? (-frontness) * panScale : 0.;
     double cutoff = 18500. - distFrac * 14500. - rearDip * 7500.;
     airCutoff = float(std::clamp(cutoff, 2400., 22000.));
 
     if (v.params.dopplerFactor > 1e-4f && dist > 1e-4) {
-        double vRel = finiteOr(dot(v.params.velocity - listener.velocity, dir), 0.0);
+        double vRel = finiteOr(double(dot(v.params.velocity - listener.velocity, dir)), 0.0);
         double denom = std::max(45.0, speedOfSound + vRel * double(v.params.dopplerFactor));
         doppler = float(std::clamp(speedOfSound / denom, 0.5, 2.0));
     } else {
