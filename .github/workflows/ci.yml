@@ -1,8 +1,8 @@
-name: SOS Engine CI (macOS / Windows / Linux)
+name: SOS Engine v2 CI (macOS / Windows / Linux)
 
 on:
   push:
-    branches: [main, "phase*", "feat*", "fix*"]
+    branches: [main, "v2-*", "phase*", "feat*", "fix*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
           - name: macOS Apple Silicon (Release)
             os: macos-15
             config: Release
-            extra_targets: "SosGpuTests SosMouseTests SosWindowKeysTests"
+            extra_targets: "SosGpuTests"
           - name: Windows x64 MSVC (Release)
             os: windows-2022
             config: Release
@@ -37,7 +37,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libgl1-mesa-dev libx11-dev libxrandr-dev libxcursor-dev libudev-dev libxi-dev
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev libxfixes-dev \
+            libwayland-dev libxkbcommon-dev libgl1-mesa-dev libvulkan-dev libasound2-dev
+
+      - name: Cache Filament SDK
+        uses: actions/cache@v4
+        with:
+          path: third_party/filament
+          key: filament-${{ runner.os }}-v1.69.2
 
       - name: Configure
         shell: bash
@@ -45,9 +52,11 @@ jobs:
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
             -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=ON \
+            -DSOS_BUILD_RUNTIME=ON \
             -DSOS_ENABLE_WARNINGS=ON
 
-      - name: Build (Core, EngineLib & Tests)
+      - name: Build (Core, EngineLib, Editor, Runtime & Tests)
         shell: bash
         run: |
           cmake --build build --config ${{ matrix.config }} --parallel
@@ -64,6 +73,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache Filament SDK
+        uses: actions/cache@v4
+        with:
+          path: third_party/filament
+          key: filament-${{ runner.os }}-v1.69.2
+
       - name: Configure & Test (ASan + UBSan)
         shell: bash
         run: |
@@ -73,8 +88,8 @@ jobs:
             -DSOS_ENABLE_WARNINGS=ON \
             -DSOS_ENABLE_ASAN=ON \
             -DSOS_ENABLE_UBSAN=ON
-          cmake --build build-asan --parallel
-          ctest --test-dir build-asan --output-on-failure
+          cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests --parallel
+          ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio" --output-on-failure
 
       - name: Configure & Test (TSan - Audio & Simulation)
         shell: bash

@@ -921,6 +921,12 @@ void testMilestone5ScriptingRuntimeAndExport() {
     check(dds.isLoaded() && bool(dds.findByName("ScriptedCube")),
           "DataDrivenScene boots exported scene headlessly");
 
+    std::filesystem::create_directories(AssetPaths::utf8ToPath(ws.rootDir()) / "Scripts", ec);
+    {
+        std::ofstream sf(AssetPaths::utf8ToPath(ws.rootDir()) / "Scripts" / "AutoSpin.hpp",
+                         std::ios::binary);
+        sf << "#pragma once\n";
+    }
     ExportOptions cppOpt = stOpt;
     cppOpt.mode = ExportMode::CppCMakeProject;
     cppOpt.outputDir = AssetPaths::pathToUtf8(tmpDir / "dist_cpp");
@@ -928,8 +934,9 @@ void testMilestone5ScriptingRuntimeAndExport() {
     check(cppRes.ok &&
               std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "CMakeLists.txt") &&
               std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "src" / "main.cpp") &&
-              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "src" / "CustomBehaviors.hpp"),
-          "ProjectExporter CppCMakeProject generates CMakeLists.txt, main.cpp, and CustomBehaviors.hpp");
+              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "src" / "CustomBehaviors.hpp") &&
+              std::filesystem::exists(AssetPaths::utf8ToPath(cppRes.outputPath) / "Scripts" / "AutoSpin.hpp"),
+          "ProjectExporter CppCMakeProject generates CMakeLists.txt, main.cpp, CustomBehaviors.hpp, and Scripts/");
 
     std::filesystem::remove_all(tmpDir, ec);
 }
@@ -976,6 +983,29 @@ void testPhase4StudioV2PresetsAndRoboto() {
     check(!cCanvas.items.empty(), "Phase4 Console & Shading chrome render cleanly headlessly");
 }
 
+struct Phase6AutoProbe final : public sos::Behavior {
+    float val = 0.f;
+    explicit Phase6AutoProbe(const sos::BehaviorRegistry::PropertyMap &p) {
+        val = sos::PropertyBag{&p}.getFloat("val", 1.f);
+    }
+};
+SOS_REGISTER_BEHAVIOR("Phase6AutoProbe", Phase6AutoProbe);
+
+void testPhase6PureCppScripting() {
+    BehaviorRegistry::PropertyMap p{
+        {"f", "2.5"}, {"i", "42"}, {"b", "true"}, {"s", "hello"}, {"v", "1, 2.5, -3"}};
+    PropertyBag bag{&p};
+    check(std::abs(bag.getFloat("f") - 2.5f) < 1e-5f && bag.getInt("i") == 42 &&
+              bag.getBool("b") && bag.getString("s") == "hello" &&
+              length(bag.getVec3("v") - Vec3{1.f, 2.5f, -3.f}) < 1e-5f,
+          "Phase6 PropertyBag parses float, int, bool, string, and Vec3");
+
+    check(BehaviorRegistry::global().has("CharacterMover") &&
+              BehaviorRegistry::global().has("PatrolAgent") &&
+              BehaviorRegistry::global().has("Phase6AutoProbe"),
+          "Phase6 built-in CharacterMover/PatrolAgent and SOS_REGISTER_BEHAVIOR register cleanly");
+}
+
 } // namespace
 
 int main() {
@@ -991,6 +1021,7 @@ int main() {
         testMilestone4TerrainDebugAndUiDesigner();
         testMilestone5ScriptingRuntimeAndExport();
         testPhase4StudioV2PresetsAndRoboto();
+        testPhase6PureCppScripting();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {

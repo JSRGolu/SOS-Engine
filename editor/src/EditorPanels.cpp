@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 namespace sos::editor {
 namespace {
@@ -1536,14 +1537,15 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             if (ui.checkbox("Enabled", sc.enabled))
                 commitDiscrete("Toggle Script Enabled", before);
         }
-        static constexpr std::array<std::string_view, 5> kBehPresets{
-            "ScriptRules", "Spinner", "Floater", "ThirdPersonMover", "Custom"};
-        int presetIdx = 4;
-        for (int i = 0; i < 4; ++i)
+        static constexpr std::array<std::string_view, 7> kBehPresets{
+            "ScriptRules", "Spinner", "Floater", "ThirdPersonMover", "CharacterMover", "PatrolAgent",
+            "Custom"};
+        int presetIdx = 6;
+        for (int i = 0; i < 6; ++i)
             if (sc.behaviorId == kBehPresets[std::size_t(i)])
                 presetIdx = i;
         if (ui.dropdown("sc_beh", "Behavior", presetIdx, kBehPresets)) {
-            if (presetIdx < 4) {
+            if (presetIdx < 6) {
                 std::string before = SceneSerializer::serializeEntity(e, assetRoot);
                 sc.behaviorId = std::string(kBehPresets[std::size_t(presetIdx)]);
                 commitDiscrete("Change Script Behavior", before);
@@ -1627,11 +1629,44 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             }
         }
 
+        ui.beginRow(2, 26.f);
+        if (ws && ws->isOpen() && ui.button("+ New C++ Behavior")) {
+            std::string clsName;
+            for (char ch : sc.behaviorId) {
+                if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')
+                    clsName.push_back(ch);
+            }
+            if (clsName.empty() || clsName == "ScriptRules")
+                clsName = "CustomBehavior";
+            auto scriptsDir = AssetPaths::utf8ToPath(ws->rootDir()) / "Scripts";
+            std::error_code ec;
+            std::filesystem::create_directories(scriptsDir, ec);
+            auto hdr = scriptsDir / (clsName + ".hpp");
+            if (!std::filesystem::exists(hdr, ec)) {
+                std::ofstream out(hdr, std::ios::binary);
+                out << "#pragma once\n"
+                    << "#include \"scene/BehaviorRegistry.hpp\"\n"
+                    << "#include \"scene/Entity.hpp\"\n\n"
+                    << "class " << clsName << " final : public sos::Behavior {\n"
+                    << "    float speed_ = 1.0f;\n"
+                    << "  public:\n"
+                    << "    explicit " << clsName << "(const sos::BehaviorRegistry::PropertyMap &p) {\n"
+                    << "        speed_ = sos::PropertyBag{&p}.getFloat(\"speed\", 1.0f);\n"
+                    << "    }\n"
+                    << "    void onUpdate(double dt) override {\n"
+                    << "        entity().transform().rotation.y += speed_ * float(dt);\n"
+                    << "    }\n"
+                    << "};\n"
+                    << "SOS_REGISTER_BEHAVIOR(\"" << clsName << "\", " << clsName << ");\n";
+            }
+            state.toasts.push("Created Scripts/" + clsName + ".hpp", 2.5f, {0.22, 0.86, 0.62});
+        }
         if (ui.button("Remove Script")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
             e.remove<ScriptComponent>();
             commitDiscrete("Remove Script", before);
         }
+        ui.endRow();
     }
 
     ui.separator();

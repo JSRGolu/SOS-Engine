@@ -1,8 +1,12 @@
-# SOS Engine Core
+# SOS Engine Core v2.0
 
-**SOS Engine Core** is a self-contained, reusable **C++20** 3D game and application engine for desktop platforms (**macOS**, **Windows**, and **Linux**). Embed it into any project via CMake, link a single static library target, and author your scenes, behaviors, assets, and executable cleanly outside the engine tree.
+**SOS Engine Core v2.0** is a **C++20** 3D game engine and **SOS Studio** IDE for desktop platforms (**Windows**, **macOS**, and **Linux**). Built on an industry-grade open-source foundation:
 
-SOS provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (OpenGL 3.3 Core), transparency pipeline, GPU-instanced HDR particle system, 3D ribbon trails, dynamic 24-hour atmosphere & height fog, a hybrid **UI v2** system (TrueType `.ttf` fonts, textured images & 9-slice panels, SDF circles/radial gauges/gradients/shadows, responsive anchors, composable immediate-mode `UiContext` + optional data-driven JSON `UiDocument`, custom-widget `interact()` primitives, and a built-in live 4-tab Settings menu), rebindable keyboard/mouse/gamepad input (`InputMap`), `.obj`/`.mtl` and glTF 2.0 (`.glb`/`.gltf`) model & skeletal animation importing, a 100% in-house 3D spatial audio & DSP engine (CoreAudio / WASAPI / ALSA), physics & raycasting, and streamed procedural terrain.
+- **3D Rendering & Materials:** **Google Filament** (`Vulkan` / `Metal` / `OpenGL`), **`gltfio`** (glTF 2.0 `.glb`/`.gltf` + skeletal skinning & animation), **`iblprefilter`**, **`matc`** compiled `.filamat` shaders (PBR + Clearcoat + Stylized Toon + 4-layer Terrain + SDF UI), AgX / ACES tone mapping, GTAO/SSAO, SSR, DoF, TAA, and Bloom.
+- **Physics:** **Jolt Physics** (`JPH::PhysicsSystem`, `CharacterVirtual`, `HeightFieldShape` aligned 1:1 with `TerrainAsset` `64/128/256/512` + `FLT_MAX` holes, layer-filtered raycasts/sweeps/overlaps).
+- **ECS, Math & Serialization:** **EnTT**, **GLM**, **`nlohmann/json`**, **`spdlog`**, and optional **Tracy** profiling (`SOS_ENABLE_TRACY=ON`).
+- **Audio & 3D AI:** **`miniaudio`** (WAV/MP3/FLAC/OGG, 3D spatialization, Doppler, 5 mix bus groups, `noDevice` headless mode) and **Recast & Detour** (`dtNavMesh` + `dtCrowd` multi-level 3D pathfinding).
+- **Windowing, Input & Native Studio UI:** **SDL3** (`SdlWindow`, `SdlInput`, native file dialogs, gamepads) and **100% native SOS UI v2** with crisp **`Roboto-Regular.ttf`** TrueType kerning, Blender-style `Wire | Solid | LookDev | Render` viewport shading, 1-click Filament Look Presets (`Neutral Studio`, `Fall Guys (Stylized)`, `Realistic (Cinema)`), pure C++20 `BehaviorRegistry` (`SOS_REGISTER_BEHAVIOR`, `PropertyBag`, `CharacterMover`, `PatrolAgent`), and standalone/CMake game export (`SosRuntime`).
 
 > **Note:** This engine is developed using generative AI.
 
@@ -34,10 +38,10 @@ SOS provides a fixed-timestep scene runtime, 6-stage linear HDR PBR renderer (Op
 
 | Target | Purpose | Includes |
 | --- | --- | --- |
-| **`SosEngineLib`** | Full desktop application target | `SosCore`, SFML 2.6 window/input, OpenGL 3.3 Core renderer, native OS audio output (CoreAudio / WASAPI / ALSA), and native-resolution HUD |
-| **`SosCore`** | Headless simulation, tooling, or server target | Scene graph, behaviors, `BehaviorRegistry`/`ScriptBehavior`, `TerrainAsset`, `DataDrivenScene`, physics, raycasting, asset loaders, skeletal animation, particle simulation, audio mixer/DSP/WAV loader, UI v2 core, and procedural world generation (no OpenGL or window required) |
-| **`SosEditor` / `SosEditorLib`** | Standalone desktop **SOS Studio** IDE (`SOS_BUILD_EDITOR=ON`) | 100% native SOS UI v2 docked studio: HDR 3D Viewport + Gizmos, Hierarchy, Inspector, Assets Window, 4-tab Effects & Atmosphere Window, Blank-Canvas Sculptable Terrain Editor, 3D Debug Wireframes, Visual `.ui.json` Designer, Script Inspector, Play-in-Editor (PIE), and Standalone Game Exporter |
-| **`SosRuntime`** | Thin standalone game player (`SOS_BUILD_RUNTIME=ON`) | Links `SosEngineLib` only (zero editor code); boots `game.sos.json` packages exported from SOS Studio |
+| **`SosEngineLib`** | Full desktop application target | `SosCore`, **SDL3** window/input/dialogs, **Google Filament** + `gltfio` + `iblprefilter` renderer, `FilamentHudRenderer`, and **`miniaudio`** 3D audio engine |
+| **`SosCore`** | Headless simulation, tooling, or server target | **EnTT** scene graph, **GLM** math, **`nlohmann/json`**, **`spdlog`**, **Jolt Physics**, **Recast & Detour** 3D NavMesh, `BehaviorRegistry`/`PropertyBag`/`SOS_REGISTER_BEHAVIOR`, `TerrainAsset`, `DataDrivenScene`, UI v2 core, and procedural world generation (no GPU/window required) |
+| **`SosEditor` / `SosEditorLib`** | Standalone desktop **SOS Studio v2** IDE (`SOS_BUILD_EDITOR=ON`) | 100% native SOS UI v2 docked studio (`Roboto` font): Filament 3D Viewport (`Wire/Solid/LookDev/Render`) + Gizmos, Hierarchy, Inspector, Assets Window, Effects & Look Presets, Sculptable `64..512` Terrain Editor, 3D NavMesh/Jolt Debug Wireframes, Visual `.ui.json` Designer, `+ New C++ Behavior` stub generator, PIE, and Standalone/CMake Exporter |
+| **`SosRuntime`** | Thin standalone game player (`SOS_BUILD_RUNTIME=ON`) | Links `SosEngineLib` only (zero editor code); boots `game.sos.json` packages exported from SOS Studio (`--manifest`, `--smoke-test`) |
 
 ---
 

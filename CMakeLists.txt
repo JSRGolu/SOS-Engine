@@ -257,13 +257,6 @@ if(SOS_BUILD_TESTS)
     target_link_libraries(SosGpuTests PRIVATE SosEngineLib)
     sos_apply_build_options(SosGpuTests)
     sos_deploy_runtime_assets(SosGpuTests "${SOS_ALL_FILAMAT}")
-
-    add_executable(SosBootstrap
-        tests/V2BootstrapSmoke.cpp)
-    target_link_libraries(SosBootstrap PRIVATE SosEngineLib Jolt)
-    target_compile_definitions(SosBootstrap PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    sos_apply_build_options(SosBootstrap)
-    sos_deploy_runtime_assets(SosBootstrap "${SOS_ALL_FILAMAT}")
     if(APPLE)
         target_compile_definitions(SosGpuTests PRIVATE GL_SILENCE_DEPRECATION)
         add_executable(SosMouseTests EXCLUDE_FROM_ALL tests/RelativeMouseMacTests.mm)

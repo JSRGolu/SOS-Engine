@@ -151,10 +151,10 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
         return res;
     }
 
-    // 1. Copy workspace folders (Assets, Scenes, Prefabs, UI)
+    // 1. Copy workspace folders (Assets, Scenes, Prefabs, UI, Scripts)
     if (workspace.isOpen()) {
         fs::path wsRoot = AssetPaths::utf8ToPath(workspace.rootDir());
-        static constexpr const char *kDirs[4] = {"Assets", "Scenes", "Prefabs", "UI"};
+        static constexpr const char *kDirs[5] = {"Assets", "Scenes", "Prefabs", "UI", "Scripts"};
         for (const char *d : kDirs) {
             copyDirectoryTree(wsRoot / d, pkgRoot / d, res.filesCopied);
         }
@@ -216,6 +216,28 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
             }
             ++res.filesCopied;
             res.executablePath = AssetPaths::pathToUtf8(dstExe);
+
+            // Copy Filament .filamat shaders, Roboto font, and THIRD_PARTY_NOTICES.md
+            fs::path rtDir = AssetPaths::utf8ToPath(rtBin).parent_path();
+            fs::path resRoot = AssetPaths::resourceRoot();
+            if (fs::exists(rtDir / "materials", ec))
+                copyDirectoryTree(rtDir / "materials", pkgRoot / "materials", res.filesCopied);
+            else if (fs::exists(resRoot / "materials", ec))
+                copyDirectoryTree(resRoot / "materials", pkgRoot / "materials", res.filesCopied);
+
+            if (fs::exists(rtDir / "assets" / "fonts", ec))
+                copyDirectoryTree(rtDir / "assets" / "fonts", pkgRoot / "assets" / "fonts",
+                                  res.filesCopied);
+            else if (fs::exists(resRoot / "assets" / "fonts", ec))
+                copyDirectoryTree(resRoot / "assets" / "fonts", pkgRoot / "assets" / "fonts",
+                                  res.filesCopied);
+
+            if (fs::exists(resRoot / "THIRD_PARTY_NOTICES.md", ec)) {
+                fs::copy_file(resRoot / "THIRD_PARTY_NOTICES.md",
+                              pkgRoot / "THIRD_PARTY_NOTICES.md",
+                              fs::copy_options::overwrite_existing, ec);
+                ++res.filesCopied;
+            }
         } else if (options.requireRuntimeBinary) {
             res.error = "SosRuntime binary not found (build SosRuntime target first)";
             return res;
@@ -244,23 +266,35 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "\" CACHE PATH \"Path to Starta-Engine-Core\")\n"
                << "add_subdirectory(${SOS_ENGINE_CORE_DIR} sos_engine_build)\n\n"
                << "add_executable(" << safeName << " src/main.cpp)\n"
-               << "target_link_libraries(" << safeName << " PRIVATE SosEngineLib)\n";
+               << "target_include_directories(" << safeName
+               << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})\n"
+               << "target_link_libraries(" << safeName << " PRIVATE SosEngineLib)\n"
+               << "sos_deploy_runtime_assets(" << safeName << " \"${SOS_ALL_FILAMAT}\")\n";
             ++res.filesCopied;
         }
 
-        // src/CustomBehaviors.hpp
+        // src/CustomBehaviors.hpp (auto-includes Scripts/*.hpp from workspace)
         {
             std::ofstream bh(srcDir / "CustomBehaviors.hpp", std::ios::binary | std::ios::trunc);
             bh << "#pragma once\n"
                << "#include \"scene/BehaviorRegistry.hpp\"\n"
                << "#include \"scene/Entity.hpp\"\n"
-               << "#include \"scene/Scene.hpp\"\n\n"
-               << "inline void registerCustomBehaviors() {\n"
+               << "#include \"scene/Scene.hpp\"\n";
+            fs::path scriptsDir = pkgRoot / "Scripts";
+            if (fs::exists(scriptsDir, ec) && fs::is_directory(scriptsDir, ec)) {
+                std::vector<std::string> scriptHeaders;
+                for (auto it = fs::directory_iterator(scriptsDir, ec);
+                     !ec && it != fs::directory_iterator(); it.increment(ec)) {
+                    if (it->is_regular_file(ec) && it->path().extension() == ".hpp")
+                        scriptHeaders.push_back(it->path().filename().string());
+                }
+                std::sort(scriptHeaders.begin(), scriptHeaders.end());
+                for (const auto &h : scriptHeaders)
+                    bh << "#include \"Scripts/" << h << "\"\n";
+            }
+            bh << "\ninline void registerCustomBehaviors() {\n"
                << "    auto &reg = sos::BehaviorRegistry::global();\n"
-               << "    // Register your custom C++ behaviors here:\n"
-               << "    // reg.registerBehavior(\"MyBehavior\", [](const sos::BehaviorRegistry::PropertyMap &props) {\n"
-               << "    //     return std::make_unique<MyBehavior>(props);\n"
-               << "    // });\n"
+               << "    // Behaviors using SOS_REGISTER_BEHAVIOR(...) self-register automatically.\n"
                << "    (void)reg;\n"
                << "}\n";
             ++res.filesCopied;
@@ -276,8 +310,9 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "#include <filesystem>\n"
                << "#include <iostream>\n\n"
                << "int main(int argc, char **argv) {\n"
+               << "    (void)argc; (void)argv;\n"
                << "    registerCustomBehaviors();\n"
-               << "    auto root = sos::AssetPaths::resourceRoot(argc > 0 ? argv[0] : nullptr);\n"
+               << "    auto root = sos::AssetPaths::resourceRoot();\n"
                << "    auto manifestPath = root / \"game.sos.json\";\n"
                << "    if (!std::filesystem::exists(manifestPath))\n"
                << "        manifestPath = std::filesystem::current_path() / \"game.sos.json\";\n"
