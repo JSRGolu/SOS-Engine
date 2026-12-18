@@ -73,7 +73,9 @@ filament::Material *loadMat(filament::Engine &engine, const std::filesystem::pat
 struct GpuMeshEntry {
     filament::VertexBuffer *vb = nullptr;
     filament::IndexBuffer *ib = nullptr;
+    filament::IndexBuffer *wireIb = nullptr;
     std::uint32_t indexCount = 0;
+    std::uint32_t wireIndexCount = 0;
     filament::Box aabb{};
     std::shared_ptr<const Mesh> meshRef;
     UvAsset uvRef;
@@ -119,8 +121,10 @@ struct FilamentRenderer::Impl {
     filament::Material *matPbrFade = nullptr;
     filament::Material *matToon = nullptr;
     filament::Material *matSolid = nullptr;
+    filament::Material *matWire = nullptr;
     filament::Material *matTerrain = nullptr;
     filament::Material *matDebug = nullptr;
+    filament::Material *matDebugXray = nullptr;
 
     // Sun light
     utils::Entity sunEnt{};
@@ -142,6 +146,7 @@ struct FilamentRenderer::Impl {
     std::unordered_map<std::uint32_t, std::uint64_t> filIdToUuid;
 
     std::uint64_t lastPickedUuid = 0;
+    RenderStats stats{};
     std::uint32_t swapW = 1280;
     std::uint32_t swapH = 720;
     bool headlessOffscreen = false;
@@ -202,44 +207,63 @@ struct FilamentRenderer::Impl {
         if (it != procTexCache.end())
             return it->second;
 
-        // Generate crisp 64x64 procedural tileable RGBA8 texture
+        // Generate smooth tileable 64x64 procedural RGBA8 texture (bilinear value noise, no harsh static)
         constexpr unsigned kSz = 64;
+        auto hash2 = [&](unsigned gx, unsigned gy, unsigned period, std::uint32_t seed) -> float {
+            gx %= period;
+            gy %= period;
+            std::uint32_t h = (gx * 73856093u) ^ (gy * 19349663u) ^ (seed * 83492791u);
+            h ^= h >> 13;
+            h *= 1274126177u;
+            h ^= h >> 15;
+            return float(h & 0xFFFFu) / 65535.0f;
+        };
+        auto tileNoise = [&](unsigned x, unsigned y, unsigned period, std::uint32_t seed) -> float {
+            float fx = (float(x) / float(kSz)) * float(period);
+            float fy = (float(y) / float(kSz)) * float(period);
+            unsigned x0 = unsigned(fx), y0 = unsigned(fy);
+            float tx = fx - float(x0), ty = fy - float(y0);
+            tx = tx * tx * (3.f - 2.f * tx);
+            ty = ty * ty * (3.f - 2.f * ty);
+            float a = hash2(x0, y0, period, seed);
+            float b = hash2(x0 + 1, y0, period, seed);
+            float c = hash2(x0, y0 + 1, period, seed);
+            float d = hash2(x0 + 1, y0 + 1, period, seed);
+            return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+        };
         std::vector<std::uint8_t> px(kSz * kSz * 4);
         for (unsigned y = 0; y < kSz; ++y) {
             for (unsigned x = 0; x < kSz; ++x) {
-                std::uint32_t h = (x * 73856093u) ^ (y * 19349663u) ^ (key * 83492791u);
-                h ^= h >> 13;
-                h *= 1274126177u;
-                float n = float(h & 0xFFu) / 255.0f;
+                float n = tileNoise(x, y, 8, key) * 0.65f + tileNoise(x, y, 16, key + 17u) * 0.35f;
                 float r = 0.8f, g = 0.8f, b = 0.8f;
                 switch (pt) {
                 case ProceduralTexture::Stone:
                 case ProceduralTexture::CliffRock:
-                    r = g = b = 0.65f + n * 0.25f;
+                    r = g = b = 0.78f + (n - 0.5f) * 0.16f;
                     break;
                 case ProceduralTexture::DirtRoad:
-                    r = 0.62f + n * 0.18f;
-                    g = 0.50f + n * 0.15f;
-                    b = 0.36f + n * 0.12f;
+                    r = 0.66f + (n - 0.5f) * 0.14f;
+                    g = 0.54f + (n - 0.5f) * 0.12f;
+                    b = 0.40f + (n - 0.5f) * 0.10f;
                     break;
                 case ProceduralTexture::Grass:
-                    r = 0.38f + n * 0.14f;
-                    g = 0.62f + n * 0.20f;
-                    b = 0.28f + n * 0.10f;
+                    r = 0.42f + (n - 0.5f) * 0.12f;
+                    g = 0.66f + (n - 0.5f) * 0.16f;
+                    b = 0.32f + (n - 0.5f) * 0.08f;
                     break;
                 case ProceduralTexture::Brick: {
                     bool mortar = (y % 16 == 0) || (((x + ((y / 16) % 2) * 16) % 32) == 0);
-                    r = mortar ? 0.72f : (0.68f + n * 0.15f);
-                    g = mortar ? 0.70f : (0.34f + n * 0.10f);
-                    b = mortar ? 0.66f : (0.26f + n * 0.08f);
+                    r = mortar ? 0.74f : (0.72f + (n - 0.5f) * 0.12f);
+                    g = mortar ? 0.72f : (0.38f + (n - 0.5f) * 0.08f);
+                    b = mortar ? 0.68f : (0.30f + (n - 0.5f) * 0.06f);
                     break;
                 }
                 case ProceduralTexture::Metal:
-                    r = g = b = 0.78f + n * 0.12f;
+                    r = g = b = 0.88f + (tileNoise(x, y / 4, 8, key + 3u) - 0.5f) * 0.08f;
                     break;
                 case ProceduralTexture::Checker: {
                     bool chk = (((x / 8) + (y / 8)) & 1) != 0;
-                    r = g = b = chk ? 0.85f : 0.32f;
+                    r = g = b = chk ? 0.86f : 0.38f;
                     break;
                 }
                 default: break;
@@ -308,8 +332,23 @@ struct FilamentRenderer::Impl {
             verts[i].px = src[i].x;
             verts[i].py = src[i].y;
             verts[i].pz = src[i].z;
-            verts[i].u = hasUvs ? (*uvPtr)[i * 2 + 0] : (src[i].x + src[i].z) * 0.5f;
-            verts[i].v = hasUvs ? (*uvPtr)[i * 2 + 1] : (src[i].y + src[i].z) * 0.5f;
+            if (hasUvs) {
+                verts[i].u = (*uvPtr)[i * 2 + 0];
+                verts[i].v = (*uvPtr)[i * 2 + 1];
+            } else {
+                // Box-projection fallback UVs from dominant normal axis (avoids diagonal streaks).
+                float ax = std::abs(src[i].nx), ay = std::abs(src[i].ny), az = std::abs(src[i].nz);
+                if (ay >= ax && ay >= az) {
+                    verts[i].u = src[i].x + 0.5f;
+                    verts[i].v = src[i].z + 0.5f;
+                } else if (ax >= ay && ax >= az) {
+                    verts[i].u = src[i].z + 0.5f;
+                    verts[i].v = src[i].y + 0.5f;
+                } else {
+                    verts[i].u = src[i].x + 0.5f;
+                    verts[i].v = src[i].y + 0.5f;
+                }
+            }
             verts[i].tangent = quats[i];
         }
 
@@ -353,6 +392,30 @@ struct FilamentRenderer::Impl {
             filament::IndexBuffer::BufferDescriptor(
                 iCopy, vCount * sizeof(std::uint32_t),
                 [](void *p, std::size_t, void *) { delete[] static_cast<std::uint32_t *>(p); }));
+
+        const std::size_t triCount = vCount / 3;
+        if (triCount > 0) {
+            entry.wireIndexCount = std::uint32_t(triCount * 6);
+            entry.wireIb = filament::IndexBuffer::Builder()
+                               .indexCount(entry.wireIndexCount)
+                               .bufferType(filament::IndexBuffer::IndexType::UINT)
+                               .build(*engine);
+            auto *wCopy = new std::uint32_t[entry.wireIndexCount];
+            for (std::size_t t = 0; t < triCount; ++t) {
+                std::uint32_t a = std::uint32_t(t * 3 + 0);
+                std::uint32_t b = std::uint32_t(t * 3 + 1);
+                std::uint32_t c = std::uint32_t(t * 3 + 2);
+                wCopy[t * 6 + 0] = a; wCopy[t * 6 + 1] = b;
+                wCopy[t * 6 + 2] = b; wCopy[t * 6 + 3] = c;
+                wCopy[t * 6 + 4] = c; wCopy[t * 6 + 5] = a;
+            }
+            entry.wireIb->setBuffer(
+                *engine, filament::IndexBuffer::BufferDescriptor(
+                             wCopy, entry.wireIndexCount * sizeof(std::uint32_t),
+                             [](void *p, std::size_t, void *) {
+                                 delete[] static_cast<std::uint32_t *>(p);
+                             }));
+        }
 
         auto [ins, ok] = meshCache.emplace(meshPtr.get(), std::move(entry));
         return &ins->second;
@@ -504,7 +567,8 @@ struct FilamentRenderer::Impl {
                 continue;
             const auto *mc = e.tryGet<MeshComponent>();
             const auto *pl = e.tryGet<PointLightComponent>();
-            if (!mc && !pl)
+            const bool hasVisibleMesh = (mc && mc->visible && mc->asset && !mc->asset->empty());
+            if (!hasVisibleMesh && !pl)
                 continue;
 
             const std::uint64_t uuid = e.id();
@@ -518,13 +582,17 @@ struct FilamentRenderer::Impl {
             WorldTransform wt = sosScene.worldTransform(e, sosScene.interpolateTransforms);
             filament::math::mat4f modelMat = toFilMat4(wt);
 
-            if (mc && mc->asset && !mc->asset->empty()) {
+            if (hasVisibleMesh) {
                 GpuMeshEntry *gpu = getOrBuildMesh(mc->asset, mc->uvs);
                 if (gpu) {
                     const MaterialAsset *mat = mc->material.get();
                     const filament::Material *proto = matPbr;
-                    if (shading == ViewportShadingMode::Solid ||
-                        shading == ViewportShadingMode::Wireframe) {
+                    const bool isWire =
+                        (shading == ViewportShadingMode::Wireframe && matWire && gpu->wireIb);
+                    if (isWire) {
+                        proto = matWire;
+                    } else if (shading == ViewportShadingMode::Solid ||
+                               shading == ViewportShadingMode::Wireframe) {
                         proto = matSolid ? matSolid : matPbr;
                     } else if (mat && mat->shadingModel == ShadingModel::StylizedToon && matToon) {
                         proto = matToon;
@@ -544,7 +612,13 @@ struct FilamentRenderer::Impl {
                     if (se.matInst) {
                         Vec3 baseCol = mat ? (mat->baseColor * mc->tint) : mc->tint;
                         float opacity = mat ? mat->opacity : 1.0f;
-                        if (proto == matSolid) {
+                        if (proto == matWire) {
+                            se.matInst->setParameter(
+                                "baseColor",
+                                filament::math::float4{0.55f + baseCol.x * 0.45f,
+                                                       0.60f + baseCol.y * 0.40f,
+                                                       0.66f + baseCol.z * 0.34f, 1.0f});
+                        } else if (proto == matSolid) {
                             se.matInst->setParameter(
                                 "baseColor",
                                 filament::math::float4{0.72f, 0.73f, 0.76f, 1.0f});
@@ -633,12 +707,17 @@ struct FilamentRenderer::Impl {
                         filament::RenderableManager::Builder(1)
                             .boundingBox(gpu->aabb)
                             .material(0, se.matInst)
-                            .geometry(0, filament::RenderableManager::PrimitiveType::TRIANGLES,
-                                      gpu->vb, gpu->ib, 0, gpu->indexCount)
-                            .culling(!(mat && mat->doubleSided))
-                            .castShadows(mc->castsShadow)
-                            .receiveShadows(true)
+                            .geometry(0,
+                                      isWire ? filament::RenderableManager::PrimitiveType::LINES
+                                             : filament::RenderableManager::PrimitiveType::TRIANGLES,
+                                      gpu->vb, isWire ? gpu->wireIb : gpu->ib, 0,
+                                      isWire ? gpu->wireIndexCount : gpu->indexCount)
+                            .culling(!(isWire || (mat && mat->doubleSided)))
+                            .castShadows(!isWire && mc->castsShadow)
+                            .receiveShadows(!isWire)
                             .build(*engine, se.filEntity);
+                        ++stats.drawCalls;
+                        stats.triangles += gpu->indexCount / 3u;
                     }
                     if (oldMatInst)
                         engine->destroy(oldMatInst);
@@ -784,6 +863,7 @@ struct FilamentRenderer::Impl {
         for (auto &[ptr, gm] : meshCache) {
             if (gm.vb) engine->destroy(gm.vb);
             if (gm.ib) engine->destroy(gm.ib);
+            if (gm.wireIb) engine->destroy(gm.wireIb);
         }
         meshCache.clear();
 
@@ -798,11 +878,12 @@ struct FilamentRenderer::Impl {
             whiteTex = nullptr;
         }
 
-        for (filament::Material *m : {matPbr, matPbrMask, matPbrFade, matToon, matSolid,
-                                      matTerrain, matDebug}) {
+        for (filament::Material *m : {matPbr, matPbrMask, matPbrFade, matToon, matSolid, matWire,
+                                      matTerrain, matDebug, matDebugXray}) {
             if (m) engine->destroy(m);
         }
-        matPbr = matPbrMask = matPbrFade = matToon = matSolid = matTerrain = matDebug = nullptr;
+        matPbr = matPbrMask = matPbrFade = matToon = matSolid = matWire = matTerrain = matDebug =
+            matDebugXray = nullptr;
 
         if (renderTarget) {
             engine->destroy(renderTarget);
@@ -875,10 +956,15 @@ FilamentRenderer::FilamentRenderer(const FilamentRendererConfig &cfg) : impl_(st
                                : filament::Engine::Backend::VULKAN;
 #endif
 
-    impl_->engine = filament::Engine::create(primary);
+    filament::Engine::Config engineCfg;
+    engineCfg.driverHandleArenaSizeMB = 16;
+    impl_->engine = filament::Engine::Builder().backend(primary).config(&engineCfg).build();
     if (!impl_->engine && primary != filament::Engine::Backend::OPENGL) {
         Log::warn("FilamentRenderer: primary backend failed, falling back to OpenGL.");
-        impl_->engine = filament::Engine::create(filament::Engine::Backend::OPENGL);
+        impl_->engine = filament::Engine::Builder()
+                            .backend(filament::Engine::Backend::OPENGL)
+                            .config(&engineCfg)
+                            .build();
     }
     if (!impl_->engine) {
         Log::error("FilamentRenderer: failed to create filament::Engine.");
@@ -887,6 +973,7 @@ FilamentRenderer::FilamentRenderer(const FilamentRendererConfig &cfg) : impl_(st
 
     auto *eng = impl_->engine;
     impl_->renderer = eng->createRenderer();
+    impl_->renderer->setClearOptions({.clearColor = {0.04f, 0.05f, 0.06f, 1.0f}, .clear = true});
     if (cfg.nativeWindow) {
         impl_->swapChain = eng->createSwapChain(cfg.nativeWindow);
     } else {
@@ -927,8 +1014,10 @@ FilamentRenderer::FilamentRenderer(const FilamentRendererConfig &cfg) : impl_(st
     impl_->matPbrFade = loadMat(*eng, matDir, "sos_standard_pbr_fade.filamat");
     impl_->matToon = loadMat(*eng, matDir, "sos_stylized_toon.filamat");
     impl_->matSolid = loadMat(*eng, matDir, "sos_solid_matcap.filamat");
+    impl_->matWire = loadMat(*eng, matDir, "sos_wireframe.filamat");
     impl_->matTerrain = loadMat(*eng, matDir, "sos_terrain_4layer.filamat");
     impl_->matDebug = loadMat(*eng, matDir, "sos_debug_line.filamat");
+    impl_->matDebugXray = loadMat(*eng, matDir, "sos_debug_line_xray.filamat");
 
     impl_->ibl = std::make_unique<IblManager>();
     impl_->ibl->init(eng);
@@ -937,10 +1026,10 @@ FilamentRenderer::FilamentRenderer(const FilamentRendererConfig &cfg) : impl_(st
     impl_->gltf->init(eng, impl_->scene);
 
     impl_->terrain = std::make_unique<TerrainRenderer>();
-    impl_->terrain->init(eng, impl_->scene, impl_->matTerrain);
+    impl_->terrain->init(eng, impl_->scene, impl_->matTerrain, impl_->matWire);
 
     impl_->debug = std::make_unique<DebugRenderer>();
-    impl_->debug->init(eng, impl_->scene, impl_->matDebug);
+    impl_->debug->init(eng, impl_->scene, impl_->matDebug, impl_->matDebugXray);
 
     const std::string uiMat = AssetPaths::pathToUtf8(matDir / "sos_ui_sdf.filamat");
     if (std::filesystem::exists(AssetPaths::utf8ToPath(uiMat))) {
@@ -1002,19 +1091,26 @@ bool FilamentRenderer::renderScene(
     impl_->view->setViewport({0, 0, w, h});
     impl_->overlayView->setViewport({0, 0, w, h});
 
+    impl_->stats = {};
+    const bool isWireframe = (shading == ViewportShadingMode::Wireframe);
     impl_->syncCamera(cam, proj, w, h);
     impl_->ibl->sync(impl_->scene, scene.lighting, studioLookDev);
     impl_->syncSun(scene.lighting, studioLookDev);
     impl_->updatePostAndColorGrading(scene.lighting);
     impl_->syncEntities(scene, shading);
     impl_->gltf->syncAndAnimate(scene, dt);
-    impl_->terrain->sync(scene, [&](const TerrainLayer &ly) {
-        if (ly.customAlbedo && ly.customAlbedo->valid())
-            return impl_->getTexture(ly.customAlbedo);
-        if (ly.texture != ProceduralTexture::None)
-            return impl_->getProceduralTexture(ly.texture);
-        return impl_->ensureWhiteTex();
-    });
+    impl_->terrain->sync(
+        scene,
+        [&](const TerrainLayer &ly) {
+            if (ly.customAlbedo && ly.customAlbedo->valid())
+                return impl_->getTexture(ly.customAlbedo);
+            if (ly.texture != ProceduralTexture::None)
+                return impl_->getProceduralTexture(ly.texture);
+            return impl_->ensureWhiteTex();
+        },
+        isWireframe);
+    impl_->terrain->accumulateStats(impl_->stats.drawCalls, impl_->stats.triangles);
+    impl_->gltf->accumulateStats(impl_->stats.drawCalls, impl_->stats.triangles);
     if (dbg)
         impl_->debug->uploadAndSync(*dbg);
 
@@ -1046,19 +1142,26 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
     impl_->view->setRenderTarget(impl_->renderTarget);
     impl_->view->setViewport({0, 0, width, height});
 
+    impl_->stats = {};
+    const bool isWireframe = (shading == ViewportShadingMode::Wireframe);
     impl_->syncCamera(cam, proj, width, height);
     impl_->ibl->sync(impl_->scene, scene.lighting, studioLookDev);
     impl_->syncSun(scene.lighting, studioLookDev);
     impl_->updatePostAndColorGrading(scene.lighting);
     impl_->syncEntities(scene, shading);
     impl_->gltf->syncAndAnimate(scene, dt);
-    impl_->terrain->sync(scene, [&](const TerrainLayer &ly) {
-        if (ly.customAlbedo && ly.customAlbedo->valid())
-            return impl_->getTexture(ly.customAlbedo);
-        if (ly.texture != ProceduralTexture::None)
-            return impl_->getProceduralTexture(ly.texture);
-        return impl_->ensureWhiteTex();
-    });
+    impl_->terrain->sync(
+        scene,
+        [&](const TerrainLayer &ly) {
+            if (ly.customAlbedo && ly.customAlbedo->valid())
+                return impl_->getTexture(ly.customAlbedo);
+            if (ly.texture != ProceduralTexture::None)
+                return impl_->getProceduralTexture(ly.texture);
+            return impl_->ensureWhiteTex();
+        },
+        isWireframe);
+    impl_->terrain->accumulateStats(impl_->stats.drawCalls, impl_->stats.triangles);
+    impl_->gltf->accumulateStats(impl_->stats.drawCalls, impl_->stats.triangles);
     if (dbg)
         impl_->debug->uploadAndSync(*dbg);
 
@@ -1068,7 +1171,8 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
 
 bool FilamentRenderer::presentOverlay(
     const FrameSize &frame,
-    const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb) {
+    const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb,
+    const std::function<void()> &afterRender) {
     if (!valid())
         return false;
     const std::uint32_t w = std::max(1u, frame.drawable.x);
@@ -1079,6 +1183,8 @@ bool FilamentRenderer::presentOverlay(
     if (!impl_->renderer->beginFrame(impl_->swapChain))
         return true;
     impl_->renderer->render(impl_->overlayView);
+    if (afterRender)
+        afterRender();
     impl_->renderer->endFrame();
     return true;
 }
@@ -1095,6 +1201,10 @@ std::uint64_t FilamentRenderer::pickEntity(std::uint32_t x, std::uint32_t y) {
 
 std::vector<std::string> FilamentRenderer::gltfAnimationNames(const std::string &path) const {
     return impl_ && impl_->gltf ? impl_->gltf->animationNames(path) : std::vector<std::string>{};
+}
+
+RenderStats FilamentRenderer::lastStats() const {
+    return impl_ ? impl_->stats : RenderStats{};
 }
 
 } // namespace sos

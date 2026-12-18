@@ -2,6 +2,7 @@ material {
     name : sos_stylized_toon,
     shadingModel : unlit,
     blending : opaque,
+    flipUV : false,
     requires : [
         uv0,
         tangents,

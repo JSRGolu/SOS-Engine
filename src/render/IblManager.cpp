@@ -58,25 +58,35 @@ void IblManager::buildFromEquirect(const float *rgb32f, unsigned width, unsigned
         return;
     destroyResources();
 
-    const std::size_t byteCount = std::size_t(width) * std::size_t(height) * 3 * sizeof(float);
-    auto *copyBuf = new float[std::size_t(width) * std::size_t(height) * 3];
-    std::memcpy(copyBuf, rgb32f, byteCount);
+    const std::size_t pxCount = std::size_t(width) * std::size_t(height);
+    const std::size_t byteCount = pxCount * 4 * sizeof(float);
+    auto *copyBuf = new float[pxCount * 4];
+    for (std::size_t i = 0; i < pxCount; ++i) {
+        copyBuf[i * 4 + 0] = rgb32f[i * 3 + 0];
+        copyBuf[i * 4 + 1] = rgb32f[i * 3 + 1];
+        copyBuf[i * 4 + 2] = rgb32f[i * 3 + 2];
+        copyBuf[i * 4 + 3] = 1.0f;
+    }
 
+    const auto fmt = filament::Texture::InternalFormat::RGBA16F;
+    const bool mipmappable = filament::Texture::isTextureFormatMipmappable(*engine_, fmt);
     equirectTex_ = filament::Texture::Builder()
                        .width(width)
                        .height(height)
-                       .levels(0xff)
-                       .usage(filament::Texture::Usage::DEFAULT |
-                              filament::Texture::Usage::GEN_MIPMAPPABLE)
-                       .format(filament::Texture::InternalFormat::RGB32F)
+                       .levels(mipmappable ? 0xff : 1)
+                       .usage(mipmappable ? (filament::Texture::Usage::DEFAULT |
+                                             filament::Texture::Usage::GEN_MIPMAPPABLE)
+                                          : filament::Texture::Usage::DEFAULT)
+                       .format(fmt)
                        .sampler(filament::Texture::Sampler::SAMPLER_2D)
                        .build(*engine_);
 
     filament::Texture::PixelBufferDescriptor pbd(
-        copyBuf, byteCount, filament::Texture::Format::RGB, filament::Texture::Type::FLOAT,
+        copyBuf, byteCount, filament::Texture::Format::RGBA, filament::Texture::Type::FLOAT,
         [](void *buf, std::size_t, void *) { delete[] static_cast<float *>(buf); });
     equirectTex_->setImage(*engine_, 0, std::move(pbd));
-    equirectTex_->generateMipmaps(*engine_);
+    if (mipmappable)
+        equirectTex_->generateMipmaps(*engine_);
 
     IBLPrefilterContext ctx(*engine_);
     IBLPrefilterContext::EquirectangularToCubemap eqToCube(ctx);

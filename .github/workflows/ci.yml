@@ -43,8 +43,8 @@ jobs:
       - name: Cache Filament SDK
         uses: actions/cache@v4
         with:
-          path: third_party/filament
-          key: filament-${{ runner.os }}-v1.69.2
+          path: build/_deps/filament
+          key: filament-${{ runner.os }}-v1.82.0
 
       - name: Configure
         shell: bash
@@ -76,8 +76,8 @@ jobs:
       - name: Cache Filament SDK
         uses: actions/cache@v4
         with:
-          path: third_party/filament
-          key: filament-${{ runner.os }}-v1.69.2
+          path: build/_deps/filament
+          key: filament-${{ runner.os }}-v1.82.0
 
       - name: Configure & Test (ASan + UBSan)
         shell: bash

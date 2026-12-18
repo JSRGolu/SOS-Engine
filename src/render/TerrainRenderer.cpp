@@ -39,10 +39,12 @@ Vec3 computeSmoothNormal(const TerrainAsset &ta, int vx, int vz) {
 } // namespace
 
 void TerrainRenderer::init(filament::Engine *engine, filament::Scene *scene,
-                           const filament::Material *terrainMat) {
+                           const filament::Material *terrainMat,
+                           const filament::Material *wireMat) {
     engine_ = engine;
     scene_ = scene;
     mat_ = terrainMat;
+    wireMat_ = wireMat;
 }
 
 void TerrainRenderer::destroyTerrain(GpuTerrain &gt) {
@@ -66,6 +68,10 @@ void TerrainRenderer::destroyTerrain(GpuTerrain &gt) {
             engine_->destroy(p.ib);
             p.ib = nullptr;
         }
+        if (p.wireIb) {
+            engine_->destroy(p.wireIb);
+            p.wireIb = nullptr;
+        }
     }
     gt.patches.clear();
     if (gt.splatTex) {
@@ -76,6 +82,10 @@ void TerrainRenderer::destroyTerrain(GpuTerrain &gt) {
         engine_->destroy(gt.matInst);
         gt.matInst = nullptr;
     }
+    if (gt.wireMatInst) {
+        engine_->destroy(gt.wireMatInst);
+        gt.wireMatInst = nullptr;
+    }
 }
 
 void TerrainRenderer::clear() {
@@ -83,11 +93,13 @@ void TerrainRenderer::clear() {
         destroyTerrain(gt);
     terrains_.clear();
     mat_ = nullptr;
+    wireMat_ = nullptr;
     scene_ = nullptr;
     engine_ = nullptr;
 }
 
-void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLayerTex) {
+void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLayerTex,
+                           bool wireframe) {
     if (!engine_ || !scene_ || !mat_)
         return;
 
@@ -112,6 +124,10 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
 
         if (!gt.matInst)
             gt.matInst = mat_->createInstance();
+        if (wireframe && wireMat_ && !gt.wireMatInst) {
+            gt.wireMatInst = wireMat_->createInstance();
+            gt.wireMatInst->setParameter("baseColor", filament::math::float4{0.68f, 0.78f, 0.88f, 1.0f});
+        }
 
         // Update RGBA8 splatmap texture if dirty
         if (!gt.splatTex || gt.splatW != ta.width || gt.splatH != ta.height) {
@@ -251,7 +267,12 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                     engine_->destroy(gp.ib);
                     gp.ib = nullptr;
                 }
+                if (gp.wireIb) {
+                    engine_->destroy(gp.wireIb);
+                    gp.wireIb = nullptr;
+                }
                 gp.indexCount = std::uint32_t(indices.size());
+                gp.wireIndexCount = 0;
                 gp.version = p.version;
 
                 if (!indices.empty()) {
@@ -292,6 +313,29 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                                 delete[] static_cast<std::uint32_t *>(ptr);
                             }));
 
+                    std::vector<std::uint32_t> wireIdx;
+                    wireIdx.reserve(indices.size() * 2);
+                    for (std::size_t k = 0; k + 2 < indices.size(); k += 3) {
+                        std::uint32_t a = indices[k], b = indices[k + 1], c = indices[k + 2];
+                        wireIdx.push_back(a); wireIdx.push_back(b);
+                        wireIdx.push_back(b); wireIdx.push_back(c);
+                        wireIdx.push_back(c); wireIdx.push_back(a);
+                    }
+                    gp.wireIndexCount = std::uint32_t(wireIdx.size());
+                    gp.wireIb = filament::IndexBuffer::Builder()
+                                    .indexCount(gp.wireIndexCount)
+                                    .bufferType(filament::IndexBuffer::IndexType::UINT)
+                                    .build(*engine_);
+                    const std::size_t wBytes = wireIdx.size() * sizeof(std::uint32_t);
+                    auto *wCopy = new std::uint32_t[wireIdx.size()];
+                    std::memcpy(wCopy, wireIdx.data(), wBytes);
+                    gp.wireIb->setBuffer(
+                        *engine_,
+                        filament::IndexBuffer::BufferDescriptor(
+                            wCopy, wBytes, [](void *ptr, std::size_t, void *) {
+                                delete[] static_cast<std::uint32_t *>(ptr);
+                            }));
+
                     if (gp.entity.isNull())
                         gp.entity = utils::EntityManager::get().create();
 
@@ -301,18 +345,39 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                         {float(p.x1) * ta.cellSize - hw, p.maxY + 0.1f,
                          float(p.z1) * ta.cellSize - hd}};
 
+                    const bool useWire = wireframe && gt.wireMatInst && gp.wireIb;
+                    gp.boundWireframe = useWire;
                     filament::RenderableManager::Builder(1)
                         .boundingBox(aabb)
-                        .material(0, gt.matInst)
-                        .geometry(0, filament::RenderableManager::PrimitiveType::TRIANGLES,
-                                  gp.vb, gp.ib, 0, gp.indexCount)
-                        .castShadows(tc->castsShadow)
-                        .receiveShadows(true)
+                        .material(0, useWire ? gt.wireMatInst : gt.matInst)
+                        .geometry(0,
+                                  useWire ? filament::RenderableManager::PrimitiveType::LINES
+                                          : filament::RenderableManager::PrimitiveType::TRIANGLES,
+                                  gp.vb, useWire ? gp.wireIb : gp.ib, 0,
+                                  useWire ? gp.wireIndexCount : gp.indexCount)
+                        .castShadows(!useWire && tc->castsShadow)
+                        .receiveShadows(!useWire)
                         .build(*engine_, gp.entity);
                 }
             }
 
             if (!gp.entity.isNull() && gp.indexCount > 0) {
+                const bool useWire = wireframe && gt.wireMatInst && gp.wireIb;
+                if (gp.boundWireframe != useWire) {
+                    auto &rm = engine_->getRenderableManager();
+                    if (auto ri = rm.getInstance(gp.entity); ri.isValid()) {
+                        rm.setMaterialInstanceAt(ri, 0, useWire ? gt.wireMatInst : gt.matInst);
+                        rm.setGeometryAt(
+                            ri, 0,
+                            useWire ? filament::RenderableManager::PrimitiveType::LINES
+                                    : filament::RenderableManager::PrimitiveType::TRIANGLES,
+                            gp.vb, useWire ? gp.wireIb : gp.ib, 0,
+                            useWire ? gp.wireIndexCount : gp.indexCount);
+                        rm.setCastShadows(ri, !useWire && tc->castsShadow);
+                        rm.setReceiveShadows(ri, !useWire);
+                    }
+                    gp.boundWireframe = useWire;
+                }
                 auto ti = tm.getInstance(gp.entity);
                 if (!ti)
                     tm.create(gp.entity, {}, modelMat);
@@ -332,6 +397,18 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
             it = terrains_.erase(it);
         } else {
             ++it;
+        }
+    }
+}
+
+void TerrainRenderer::accumulateStats(std::uint32_t &drawCalls,
+                                      std::uint32_t &triangles) const {
+    for (const auto &[id, gt] : terrains_) {
+        for (const auto &gp : gt.patches) {
+            if (gp.inScene && gp.indexCount > 0) {
+                ++drawCalls;
+                triangles += gp.indexCount / 3u;
+            }
         }
     }
 }

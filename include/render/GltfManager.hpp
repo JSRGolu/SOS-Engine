@@ -31,6 +31,8 @@ class GltfManager {
     /// Returns animation clip names for a loaded glTF path (empty if not loaded).
     std::vector<std::string> animationNames(const std::string &path) const;
 
+    void accumulateStats(std::uint32_t &drawCalls, std::uint32_t &triangles) const;
+
   private:
     struct LoadedEntry {
         std::string path;

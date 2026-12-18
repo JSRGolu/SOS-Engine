@@ -6,6 +6,7 @@ material {
     depthCulling : false,
     culling : none,
     vertexDomain : device,
+    flipUV : false,
     requires : [
         uv0,
         color,
@@ -72,8 +73,11 @@ fragment {
             outCol = vec4(vFill.rgb, vFill.a * mask);
         } else if (mode == 2) {
             // Mode 2: textured image / 9-slice / external RenderTarget with optional SDF rounded clip
-            vec4 tex = texture(materialParams_uiTex, vUv);
-            if (vExtra.w > 0.5) {
+            // vExtra.w > 1.5 flags an offscreen Filament RenderTarget (convert top-down UI UV via
+            // uvToRenderTargetUV so Vulkan, Metal, and OpenGL all orient the viewport right-side up).
+            vec2 sampleUv = (vExtra.w > 1.5) ? uvToRenderTargetUV(vec2(vUv.x, 1.0 - vUv.y)) : vUv;
+            vec4 tex = texture(materialParams_uiTex, sampleUv);
+            if (vExtra.w > 0.5 && vExtra.w < 1.5) {
                 tex.rgb = pow(max(tex.rgb, vec3(0.0)), vec3(1.0 / 2.2));
             }
             vec4 col = tex * vFill;

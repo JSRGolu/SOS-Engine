@@ -3,6 +3,7 @@ material {
     shadingModel : unlit,
     blending : transparent,
     depthWrite : false,
+    depthCulling : true,
     culling : none,
     vertexDomain : object,
     requires : [
@@ -13,6 +14,7 @@ material {
 fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
-        material.baseColor = getColor();
+        vec4 c = getColor();
+        material.baseColor = vec4(c.rgb * c.a, c.a);
     }
 }

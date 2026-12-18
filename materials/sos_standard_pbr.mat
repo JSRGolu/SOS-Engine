@@ -3,6 +3,7 @@ material {
     shadingModel : lit,
     blending : opaque,
     doubleSided : false,
+    flipUV : false,
     specularAmbientOcclusion : simple,
     requires : [
         uv0,

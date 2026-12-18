@@ -4,6 +4,7 @@
 #include "render/FilamentMath.hpp"
 #include "scene/Components.hpp"
 #include <filament/Engine.h>
+#include <filament/RenderableManager.h>
 #include <filament/Scene.h>
 #include <filament/TransformManager.h>
 #include <gltfio/Animator.h>
@@ -224,6 +225,30 @@ std::vector<std::string> GltfManager::animationNames(const std::string &path) co
         }
     }
     return out;
+}
+
+void GltfManager::accumulateStats(std::uint32_t &drawCalls, std::uint32_t &triangles) const {
+    (void)triangles;
+    if (!engine_)
+        return;
+    const auto &rm = engine_->getRenderableManager();
+    for (const auto &[id, entry] : entries_) {
+        if (!entry.inScene || !entry.asset)
+            continue;
+        const auto *inst = entry.asset->getInstance();
+        if (!inst)
+            continue;
+        const std::size_t n = entry.asset->getEntityCount();
+        const utils::Entity *ents = inst->getEntities();
+        for (std::size_t i = 0; i < n; ++i) {
+            auto ri = rm.getInstance(ents[i]);
+            if (ri.isValid()) {
+                drawCalls += std::uint32_t(rm.getPrimitiveCount(ri));
+                // Filament's RenderableManager does not expose per-primitive index count directly;
+                // count draw calls accurately without guessing glTF triangle counts.
+            }
+        }
+    }
 }
 
 } // namespace sos

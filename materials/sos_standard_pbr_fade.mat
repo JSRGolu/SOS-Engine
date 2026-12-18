@@ -4,6 +4,7 @@ material {
     blending : fade,
     transparency : twoPassesOneSide,
     doubleSided : true,
+    flipUV : false,
     requires : [
         uv0,
         tangents,

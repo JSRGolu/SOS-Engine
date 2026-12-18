@@ -34,7 +34,9 @@ void EditorScene::buildDefault() {
     MeshComponent gm;
     gm.asset = PrimitiveFactory::createPlane();
     gm.sourceTag = "plane";
-    gm.material = MaterialAsset::stone({.68, .70, .72});
+    auto groundMat = MaterialAsset::stone({.42, .45, .49});
+    groundMat->uvScale = 12.0f;
+    gm.material = std::move(groundMat);
     ground.emplace<MeshComponent>(std::move(gm));
     ground.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {12.0, 0.1, 12.0}, 0.5, 0.0,
                                                       false, PhysicsLayer::World, PhysicsLayer::All});

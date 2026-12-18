@@ -130,17 +130,22 @@ struct FilamentHudRenderer::Impl {
         std::weak_ptr<const FontAsset> ref;
     };
 
+    struct DrawSlot {
+        filament::VertexBuffer *vb = nullptr;
+        filament::IndexBuffer *ib = nullptr;
+        std::size_t vbCapacity = 0;
+        std::size_t ibCapacity = 0;
+        utils::Entity entity;
+        filament::Scene *attachedScene = nullptr;
+        std::vector<filament::MaterialInstance *> instancePool;
+        std::uint8_t priority = 6;
+    };
+
     filament::Engine &engine;
     filament::Material *material = nullptr;
     filament::Texture *fontAtlas = nullptr;
-    filament::VertexBuffer *vb = nullptr;
-    filament::IndexBuffer *ib = nullptr;
-    std::size_t vbCapacity = 0;
-    std::size_t ibCapacity = 0;
-
-    utils::Entity renderableEntity;
-    filament::Scene *attachedScene = nullptr;
-    std::vector<filament::MaterialInstance *> instancePool;
+    DrawSlot mainSlot{};
+    DrawSlot previewSlot{};
 
     std::unordered_map<const TextureImage *, CachedImage> imageCache;
     std::unordered_map<std::uint64_t, CachedFont> fontCache;
@@ -161,34 +166,49 @@ struct FilamentHudRenderer::Impl {
         if (!material)
             throw std::runtime_error("Failed to build sos_ui_sdf Filament material");
         buildBitmapFontAtlas();
-        renderableEntity = utils::EntityManager::get().create();
+        mainSlot.entity = utils::EntityManager::get().create();
+        mainSlot.priority = 6;
+        previewSlot.entity = utils::EntityManager::get().create();
+        previewSlot.priority = 7;
     }
 
     ~Impl() { clear(); }
 
-    void clear() {
-        if (attachedScene) {
-            attachedScene->remove(renderableEntity);
-            attachedScene = nullptr;
+    void destroySlot(DrawSlot &slot) {
+        if (slot.attachedScene) {
+            slot.attachedScene->remove(slot.entity);
+            slot.attachedScene = nullptr;
         }
-        if (!renderableEntity.isNull()) {
-            engine.destroy(renderableEntity);
-            utils::EntityManager::get().destroy(renderableEntity);
-            renderableEntity = utils::Entity{};
+        if (!slot.entity.isNull()) {
+            engine.destroy(slot.entity);
+            utils::EntityManager::get().destroy(slot.entity);
+            slot.entity = utils::Entity{};
         }
-        for (auto *mi : instancePool)
+        for (auto *mi : slot.instancePool)
             engine.destroy(mi);
-        instancePool.clear();
-        if (vb) {
-            engine.destroy(vb);
-            vb = nullptr;
-            vbCapacity = 0;
+        slot.instancePool.clear();
+        if (slot.vb) {
+            engine.destroy(slot.vb);
+            slot.vb = nullptr;
+            slot.vbCapacity = 0;
         }
-        if (ib) {
-            engine.destroy(ib);
-            ib = nullptr;
-            ibCapacity = 0;
+        if (slot.ib) {
+            engine.destroy(slot.ib);
+            slot.ib = nullptr;
+            slot.ibCapacity = 0;
         }
+    }
+
+    void hideSlot(DrawSlot &slot) {
+        if (slot.entity.isNull())
+            return;
+        if (auto ri = engine.getRenderableManager().getInstance(slot.entity); ri.isValid())
+            engine.getRenderableManager().setLayerMask(ri, 0xFF, 0x00);
+    }
+
+    void clear() {
+        destroySlot(mainSlot);
+        destroySlot(previewSlot);
         for (auto &[_, ci] : imageCache)
             if (ci.tex)
                 engine.destroy(ci.tex);
@@ -390,8 +410,10 @@ struct FilamentHudRenderer::Impl {
         batches.back().indexCount += 6;
     }
 
-    void emitItems(const std::vector<HudCanvas::Item> &list) {
+    void emitItems(const std::vector<HudCanvas::Item> &list, const ClipRect *rootClip = nullptr) {
         clipStack.clear();
+        if (rootClip)
+            clipStack.push_back(*rootClip);
         for (const auto &item : list) {
             switch (item.kind) {
             case HudItemKind::Rect:
@@ -468,7 +490,7 @@ struct FilamentHudRenderer::Impl {
                 float hw = item.w * 0.5f, hh = item.h * 0.5f;
                 pushQuad(item.x, item.y, item.x + item.w, item.y + item.h, item.u0, item.v0,
                          item.u1, item.v1, -hw, -hh, hw, hh, {1, 1, 1}, 1.f, hw, hh, r, 0.f, 2.f,
-                         0.f);
+                         2.f);
                 break;
             }
             case HudItemKind::Icon: {
@@ -567,86 +589,85 @@ struct FilamentHudRenderer::Impl {
             case HudItemKind::PopClip:
                 if (!clipStack.empty())
                     clipStack.pop_back();
+                if (rootClip && clipStack.empty())
+                    clipStack.push_back(*rootClip);
                 break;
             }
         }
         clipStack.clear();
     }
 
-    void flush(filament::View &overlayView, float logicalW, float logicalH, float contentScale) {
+    void flush(DrawSlot &slot, filament::View &overlayView, float logicalW, float logicalH,
+               float contentScale) {
         auto *scene = overlayView.getScene();
         if (!scene)
             return;
-        if (attachedScene != scene) {
-            if (attachedScene)
-                attachedScene->remove(renderableEntity);
-            attachedScene = scene;
-            attachedScene->addEntity(renderableEntity);
+        if (slot.attachedScene != scene) {
+            if (slot.attachedScene)
+                slot.attachedScene->remove(slot.entity);
+            slot.attachedScene = scene;
+            slot.attachedScene->addEntity(slot.entity);
         }
 
         if (vertices.empty() || indices.empty() || batches.empty()) {
-            if (filament::RenderableManager::Instance ri =
-                    engine.getRenderableManager().getInstance(renderableEntity);
-                ri.isValid()) {
-                engine.getRenderableManager().setLayerMask(ri, 0xFF, 0x00);
-            }
+            hideSlot(slot);
             return;
         }
 
-        if (vertices.size() > vbCapacity) {
-            if (vb)
-                engine.destroy(vb);
-            vbCapacity = std::max(vertices.size(), std::size_t(4096));
-            vb = filament::VertexBuffer::Builder()
-                     .vertexCount(std::uint32_t(vbCapacity))
-                     .bufferCount(1)
-                     .attribute(filament::VertexAttribute::POSITION, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT2,
-                                offsetof(UiVertex, x), sizeof(UiVertex))
-                     .attribute(filament::VertexAttribute::UV0, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT2,
-                                offsetof(UiVertex, u), sizeof(UiVertex))
-                     .attribute(filament::VertexAttribute::COLOR, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT4,
-                                offsetof(UiVertex, r), sizeof(UiVertex))
-                     .attribute(filament::VertexAttribute::CUSTOM0, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT4,
-                                offsetof(UiVertex, p0), sizeof(UiVertex))
-                     .attribute(filament::VertexAttribute::CUSTOM1, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT4,
-                                offsetof(UiVertex, br), sizeof(UiVertex))
-                     .attribute(filament::VertexAttribute::CUSTOM2, 0,
-                                filament::VertexBuffer::AttributeType::FLOAT4,
-                                offsetof(UiVertex, lx), sizeof(UiVertex))
-                     .build(engine);
+        if (vertices.size() > slot.vbCapacity) {
+            if (slot.vb)
+                engine.destroy(slot.vb);
+            slot.vbCapacity = std::max(vertices.size(), std::size_t(4096));
+            slot.vb = filament::VertexBuffer::Builder()
+                          .vertexCount(std::uint32_t(slot.vbCapacity))
+                          .bufferCount(1)
+                          .attribute(filament::VertexAttribute::POSITION, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT2,
+                                     offsetof(UiVertex, x), sizeof(UiVertex))
+                          .attribute(filament::VertexAttribute::UV0, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT2,
+                                     offsetof(UiVertex, u), sizeof(UiVertex))
+                          .attribute(filament::VertexAttribute::COLOR, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT4,
+                                     offsetof(UiVertex, r), sizeof(UiVertex))
+                          .attribute(filament::VertexAttribute::CUSTOM0, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT4,
+                                     offsetof(UiVertex, p0), sizeof(UiVertex))
+                          .attribute(filament::VertexAttribute::CUSTOM1, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT4,
+                                     offsetof(UiVertex, br), sizeof(UiVertex))
+                          .attribute(filament::VertexAttribute::CUSTOM2, 0,
+                                     filament::VertexBuffer::AttributeType::FLOAT4,
+                                     offsetof(UiVertex, lx), sizeof(UiVertex))
+                          .build(engine);
         }
-        if (indices.size() > ibCapacity) {
-            if (ib)
-                engine.destroy(ib);
-            ibCapacity = std::max(indices.size(), std::size_t(6144));
-            ib = filament::IndexBuffer::Builder()
-                     .indexCount(std::uint32_t(ibCapacity))
-                     .bufferType(filament::IndexBuffer::IndexType::UINT)
-                     .build(engine);
+        if (indices.size() > slot.ibCapacity) {
+            if (slot.ib)
+                engine.destroy(slot.ib);
+            slot.ibCapacity = std::max(indices.size(), std::size_t(6144));
+            slot.ib = filament::IndexBuffer::Builder()
+                          .indexCount(std::uint32_t(slot.ibCapacity))
+                          .bufferType(filament::IndexBuffer::IndexType::UINT)
+                          .build(engine);
         }
 
         auto *vCopy = new std::vector<UiVertex>(vertices);
-        vb->setBufferAt(engine, 0,
-                        filament::VertexBuffer::BufferDescriptor(
-                            vCopy->data(), vCopy->size() * sizeof(UiVertex),
-                            [](void *, size_t, void *u) {
-                                delete static_cast<std::vector<UiVertex> *>(u);
-                            },
-                            vCopy));
+        slot.vb->setBufferAt(engine, 0,
+                             filament::VertexBuffer::BufferDescriptor(
+                                 vCopy->data(), vCopy->size() * sizeof(UiVertex),
+                                 [](void *, size_t, void *u) {
+                                     delete static_cast<std::vector<UiVertex> *>(u);
+                                 },
+                                 vCopy));
 
         auto *iCopy = new std::vector<std::uint32_t>(indices);
-        ib->setBuffer(engine,
-                      filament::IndexBuffer::BufferDescriptor(
-                          iCopy->data(), iCopy->size() * sizeof(std::uint32_t),
-                          [](void *, size_t, void *u) {
-                              delete static_cast<std::vector<std::uint32_t> *>(u);
-                          },
-                          iCopy));
+        slot.ib->setBuffer(engine,
+                           filament::IndexBuffer::BufferDescriptor(
+                               iCopy->data(), iCopy->size() * sizeof(std::uint32_t),
+                               [](void *, size_t, void *u) {
+                                   delete static_cast<std::vector<std::uint32_t> *>(u);
+                               },
+                               iCopy));
 
         // Filter non-empty batches
         std::vector<Batch> nonEmpty;
@@ -655,16 +676,16 @@ struct FilamentHudRenderer::Impl {
             if (b.indexCount > 0)
                 nonEmpty.push_back(b);
 
-        while (instancePool.size() < nonEmpty.size())
-            instancePool.push_back(material->createInstance());
+        while (slot.instancePool.size() < nonEmpty.size())
+            slot.instancePool.push_back(material->createInstance());
 
         auto &rm = engine.getRenderableManager();
-        auto ri = rm.getInstance(renderableEntity);
+        auto ri = rm.getInstance(slot.entity);
         const bool canReuse = ri.isValid() && rm.getPrimitiveCount(ri) == nonEmpty.size();
 
         for (std::size_t i = 0; i < nonEmpty.size(); ++i) {
             const auto &b = nonEmpty[i];
-            auto *mi = instancePool[i];
+            auto *mi = slot.instancePool[i];
             mi->setParameter("viewport", filament::math::float2{logicalW, logicalH});
             mi->setParameter("contentScale", contentScale);
             filament::TextureSampler sampler(
@@ -675,8 +696,8 @@ struct FilamentHudRenderer::Impl {
                 filament::TextureSampler::WrapMode::CLAMP_TO_EDGE);
             mi->setParameter("uiTex", b.texture ? b.texture : fontAtlas, sampler);
             if (canReuse) {
-                rm.setGeometryAt(ri, i, filament::RenderableManager::PrimitiveType::TRIANGLES, vb,
-                                 ib, b.firstIndex, b.indexCount);
+                rm.setGeometryAt(ri, i, filament::RenderableManager::PrimitiveType::TRIANGLES,
+                                 slot.vb, slot.ib, b.firstIndex, b.indexCount);
                 rm.setMaterialInstanceAt(ri, i, mi);
                 rm.setBlendOrderAt(ri, i, std::uint16_t(std::min<std::size_t>(i, 32767)));
             }
@@ -687,16 +708,17 @@ struct FilamentHudRenderer::Impl {
             builder.boundingBox({{-1e4f, -1e4f, -1.f}, {1e4f, 1e4f, 1.f}})
                 .culling(false)
                 .castShadows(false)
-                .receiveShadows(false);
+                .receiveShadows(false)
+                .priority(slot.priority);
             for (std::size_t i = 0; i < nonEmpty.size(); ++i) {
                 const auto &b = nonEmpty[i];
-                builder.geometry(i, filament::RenderableManager::PrimitiveType::TRIANGLES, vb, ib,
-                                 b.firstIndex, b.indexCount);
-                builder.material(i, instancePool[i]);
+                builder.geometry(i, filament::RenderableManager::PrimitiveType::TRIANGLES, slot.vb,
+                                 slot.ib, b.firstIndex, b.indexCount);
+                builder.material(i, slot.instancePool[i]);
                 builder.blendOrder(i, std::uint16_t(std::min<std::size_t>(i, 32767)));
             }
-            builder.build(engine, renderableEntity);
-            ri = rm.getInstance(renderableEntity);
+            builder.build(engine, slot.entity);
+            ri = rm.getInstance(slot.entity);
         }
         if (ri.isValid())
             rm.setLayerMask(ri, 0xFF, 0xFF);
@@ -725,6 +747,7 @@ void FilamentHudRenderer::draw(filament::View &overlayView, const HudCanvas &can
                                const FrameSize &hostFrame) {
     if (hostFrame.empty())
         return;
+    impl_->hideSlot(impl_->previewSlot);
     impl_->pruneCaches();
     impl_->vertices.clear();
     impl_->indices.clear();
@@ -739,21 +762,56 @@ void FilamentHudRenderer::draw(filament::View &overlayView, const HudCanvas &can
         if (z > 0)
             impl_->emitItems(list);
 
-    impl_->flush(overlayView, float(hostFrame.window.x), float(hostFrame.window.y),
-                 float(hostFrame.contentScale));
+    impl_->flush(impl_->mainSlot, overlayView, float(hostFrame.window.x),
+                 float(hostFrame.window.y), float(hostFrame.contentScale));
 }
 
 void FilamentHudRenderer::drawInRect(filament::View &overlayView, const HudCanvas &canvas,
                                      PixelSize virtualFrame, float dstX, float dstY, float dstW,
                                      float dstH, const FrameSize &hostFrame) {
-    (void)overlayView;
-    (void)canvas;
-    (void)virtualFrame;
-    (void)dstX;
-    (void)dstY;
-    (void)dstW;
-    (void)dstH;
-    (void)hostFrame;
+    if (hostFrame.empty() || virtualFrame.x == 0 || virtualFrame.y == 0 || dstW <= 0.f ||
+        dstH <= 0.f) {
+        impl_->hideSlot(impl_->previewSlot);
+        return;
+    }
+    impl_->vertices.clear();
+    impl_->indices.clear();
+    impl_->batches.clear();
+    impl_->activeTex = nullptr;
+
+    const ClipRect rootClip{0.f, 0.f, float(virtualFrame.x), float(virtualFrame.y)};
+    for (const auto &[z, list] : canvas.overlayLayers)
+        if (z < 0)
+            impl_->emitItems(list, &rootClip);
+    impl_->emitItems(canvas.items, &rootClip);
+    for (const auto &[z, list] : canvas.overlayLayers)
+        if (z > 0)
+            impl_->emitItems(list, &rootClip);
+
+    const float sx = dstW / float(virtualFrame.x);
+    const float sy = dstH / float(virtualFrame.y);
+    const float s = 0.5f * (sx + sy);
+    for (auto &v : impl_->vertices) {
+        v.x = dstX + v.x * sx;
+        v.y = dstY + v.y * sy;
+        int m = int(v.mode + 0.5f);
+        if (m == 2 || m == 3 || m == 4) {
+            v.lx *= sx;
+            v.ly *= sy;
+            v.p0 *= sx;
+            v.p1 *= sy;
+            v.p2 *= s;
+            v.p3 *= s;
+        } else if (m == 5) {
+            v.lx *= s;
+            v.ly *= s;
+            v.p0 *= s;
+            v.p1 *= s;
+        }
+    }
+
+    impl_->flush(impl_->previewSlot, overlayView, float(hostFrame.window.x),
+                 float(hostFrame.window.y), float(hostFrame.contentScale));
 }
 
 } // namespace sos

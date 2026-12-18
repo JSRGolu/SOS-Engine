@@ -14,10 +14,11 @@ class VertexBuffer;
 
 namespace sos {
 
-/// Converts sos::DebugDraw CPU line/triangle lists into Filament renderables.
+/// Converts sos::DebugDraw CPU line/triangle lists into depth-tested and X-ray Filament renderables.
 class DebugRenderer {
   public:
-    void init(filament::Engine *engine, filament::Scene *scene, const filament::Material *debugMat);
+    void init(filament::Engine *engine, filament::Scene *scene, const filament::Material *debugMat,
+              const filament::Material *xrayMat = nullptr);
     void clear();
 
     void uploadAndSync(const DebugDraw &dbg);
@@ -28,7 +29,9 @@ class DebugRenderer {
     filament::Engine *engine_ = nullptr;
     filament::Scene *scene_ = nullptr;
     const filament::Material *mat_ = nullptr;
+    const filament::Material *xrayMat_ = nullptr;
     filament::MaterialInstance *matInst_ = nullptr;
+    filament::MaterialInstance *xrayMatInst_ = nullptr;
 
     struct Batch {
         utils::Entity entity{};
@@ -38,8 +41,9 @@ class DebugRenderer {
         std::size_t capIndices = 0;
         bool inScene = false;
     };
-    Batch lineBatch_{};
-    Batch triBatch_{};
+    Batch depthLineBatch_{};
+    Batch xrayLineBatch_{};
+    Batch xrayTriBatch_{};
 };
 
 } // namespace sos

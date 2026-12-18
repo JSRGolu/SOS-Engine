@@ -30,6 +30,11 @@ enum class ViewportShadingMode : std::uint8_t {
     Rendered
 };
 
+struct RenderStats {
+    std::uint32_t drawCalls = 0;
+    std::uint32_t triangles = 0;
+};
+
 struct FilamentRendererConfig {
     void *nativeWindow = nullptr;
     std::uint32_t width = 1280;
@@ -75,12 +80,14 @@ class FilamentRenderer {
 
     /// Renders only the 2D HUD/UI overlayView onto the SwapChain (used after renderSceneToTexture).
     bool presentOverlay(const FrameSize &frame,
-                        const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb);
+                        const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb,
+                        const std::function<void()> &afterRender = {});
 
     /// Triggers GPU picking at (x, y) inside the scene view; returns last resolved UUID.
     std::uint64_t pickEntity(std::uint32_t x, std::uint32_t y);
 
     std::vector<std::string> gltfAnimationNames(const std::string &path) const;
+    RenderStats lastStats() const;
 
     void resizeSwapChain(std::uint32_t width, std::uint32_t height);
     void shutdown();

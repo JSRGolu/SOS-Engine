@@ -28,13 +28,15 @@ std::uint32_t packColor(const Vec3 &col, float alpha) {
 } // namespace
 
 void DebugRenderer::init(filament::Engine *engine, filament::Scene *scene,
-                         const filament::Material *debugMat) {
+                         const filament::Material *debugMat, const filament::Material *xrayMat) {
     engine_ = engine;
     scene_ = scene;
     mat_ = debugMat;
-    if (engine_ && mat_) {
+    xrayMat_ = xrayMat ? xrayMat : debugMat;
+    if (engine_ && mat_)
         matInst_ = mat_->createInstance();
-    }
+    if (engine_ && xrayMat_)
+        xrayMatInst_ = xrayMat_->createInstance();
 }
 
 void DebugRenderer::destroyBatches() {
@@ -61,8 +63,9 @@ void DebugRenderer::destroyBatches() {
         b.capVerts = 0;
         b.capIndices = 0;
     };
-    destroyBatch(lineBatch_);
-    destroyBatch(triBatch_);
+    destroyBatch(depthLineBatch_);
+    destroyBatch(xrayLineBatch_);
+    destroyBatch(xrayTriBatch_);
 }
 
 void DebugRenderer::clear() {
@@ -71,7 +74,12 @@ void DebugRenderer::clear() {
         engine_->destroy(matInst_);
         matInst_ = nullptr;
     }
+    if (engine_ && xrayMatInst_) {
+        engine_->destroy(xrayMatInst_);
+        xrayMatInst_ = nullptr;
+    }
     mat_ = nullptr;
+    xrayMat_ = nullptr;
     scene_ = nullptr;
     engine_ = nullptr;
 }
@@ -80,24 +88,22 @@ void DebugRenderer::uploadAndSync(const DebugDraw &dbg) {
     if (!engine_ || !scene_ || !matInst_)
         return;
 
-    std::vector<DebugGpuVertex> lineVerts;
-    lineVerts.reserve(dbg.depthLines.size() + dbg.xrayLines.size());
-    for (const auto &v : dbg.depthLines) {
-        lineVerts.push_back({v.x, v.y, v.z, packColor({v.r, v.g, v.b}, v.a)});
-    }
-    for (const auto &v : dbg.xrayLines) {
-        lineVerts.push_back({v.x, v.y, v.z, packColor({v.r, v.g, v.b}, v.a)});
-    }
+    auto packList = [](const std::vector<DebugVertex> &src) {
+        std::vector<DebugGpuVertex> dst;
+        dst.reserve(src.size());
+        for (const auto &v : src)
+            dst.push_back({v.x, v.y, v.z, packColor({v.r, v.g, v.b}, v.a)});
+        return dst;
+    };
 
-    std::vector<DebugGpuVertex> triVerts;
-    triVerts.reserve(dbg.xrayTris.size());
-    for (const auto &v : dbg.xrayTris) {
-        triVerts.push_back({v.x, v.y, v.z, packColor({v.r, v.g, v.b}, v.a)});
-    }
+    auto depthLineVerts = packList(dbg.depthLines);
+    auto xrayLineVerts = packList(dbg.xrayLines);
+    auto xrayTriVerts = packList(dbg.xrayTris);
 
     auto syncBatch = [&](Batch &b, const std::vector<DebugGpuVertex> &verts,
-                         filament::RenderableManager::PrimitiveType primType, int priority) {
-        if (verts.empty()) {
+                         filament::RenderableManager::PrimitiveType primType,
+                         filament::MaterialInstance *mi, int priority, std::uint16_t blendOrder) {
+        if (verts.empty() || !mi) {
             if (b.inScene && !b.entity.isNull()) {
                 scene_->remove(b.entity);
                 b.inScene = false;
@@ -155,12 +161,14 @@ void DebugRenderer::uploadAndSync(const DebugDraw &dbg) {
 
         filament::RenderableManager::Builder(1)
             .boundingBox({{-10000.0f, -10000.0f, -10000.0f}, {10000.0f, 10000.0f, 10000.0f}})
-            .material(0, matInst_)
+            .material(0, mi)
             .geometry(0, primType, b.vb, b.ib, 0, std::uint32_t(nVerts))
             .culling(false)
             .castShadows(false)
             .receiveShadows(false)
             .priority(std::uint8_t(priority))
+            .blendOrder(0, blendOrder)
+            .globalBlendOrderEnabled(0, true)
             .build(*engine_, b.entity);
 
         if (!b.inScene) {
@@ -169,8 +177,13 @@ void DebugRenderer::uploadAndSync(const DebugDraw &dbg) {
         }
     };
 
-    syncBatch(lineBatch_, lineVerts, filament::RenderableManager::PrimitiveType::LINES, 6);
-    syncBatch(triBatch_, triVerts, filament::RenderableManager::PrimitiveType::TRIANGLES, 6);
+    filament::MaterialInstance *xrayMi = xrayMatInst_ ? xrayMatInst_ : matInst_;
+    syncBatch(depthLineBatch_, depthLineVerts, filament::RenderableManager::PrimitiveType::LINES,
+              matInst_, 5, 100);
+    syncBatch(xrayLineBatch_, xrayLineVerts, filament::RenderableManager::PrimitiveType::LINES,
+              xrayMi, 7, 200);
+    syncBatch(xrayTriBatch_, xrayTriVerts, filament::RenderableManager::PrimitiveType::TRIANGLES,
+              xrayMi, 7, 201);
 }
 
 } // namespace sos

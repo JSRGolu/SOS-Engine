@@ -4,6 +4,8 @@
 
 int main(int argc, char **argv) {
     sos::editor::EditorLaunchOptions opt;
+    if (argc > 0 && argv[0])
+        opt.executablePath = argv[0];
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--smoke-test") {
@@ -12,6 +14,8 @@ int main(int argc, char **argv) {
             opt.preferOpenGl = true;
         } else if (arg == "--vulkan") {
             opt.preferOpenGl = false;
+        } else if (arg == "--dump-frame" && i + 1 < argc) {
+            opt.dumpFramePath = argv[++i];
         } else if (arg == "--project" && i + 1 < argc) {
             opt.projectPath = argv[++i];
         } else if (arg == "--open" && i + 1 < argc) {

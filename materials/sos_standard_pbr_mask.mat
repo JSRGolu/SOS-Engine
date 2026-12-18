@@ -4,6 +4,7 @@ material {
     blending : masked,
     maskThreshold : 0.5,
     doubleSided : true,
+    flipUV : false,
     specularAmbientOcclusion : simple,
     requires : [
         uv0,

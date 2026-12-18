@@ -25,19 +25,23 @@ class TerrainRenderer {
     using LayerTextureFn = std::function<filament::Texture *(const TerrainLayer &)>;
 
     void init(filament::Engine *engine, filament::Scene *scene,
-              const filament::Material *terrainMat);
+              const filament::Material *terrainMat, const filament::Material *wireMat = nullptr);
     void clear();
 
-    void sync(const Scene &scene, const LayerTextureFn &resolveLayerTex);
+    void sync(const Scene &scene, const LayerTextureFn &resolveLayerTex, bool wireframe = false);
+    void accumulateStats(std::uint32_t &drawCalls, std::uint32_t &triangles) const;
 
   private:
     struct GpuPatch {
         std::uint32_t version = 0;
         std::uint32_t indexCount = 0;
+        std::uint32_t wireIndexCount = 0;
         utils::Entity entity{};
         filament::VertexBuffer *vb = nullptr;
         filament::IndexBuffer *ib = nullptr;
+        filament::IndexBuffer *wireIb = nullptr;
         bool inScene = false;
+        bool boundWireframe = false;
     };
 
     struct GpuTerrain {
@@ -47,6 +51,7 @@ class TerrainRenderer {
         int splatH = 0;
         filament::Texture *splatTex = nullptr;
         filament::MaterialInstance *matInst = nullptr;
+        filament::MaterialInstance *wireMatInst = nullptr;
         std::vector<GpuPatch> patches;
     };
 
@@ -55,6 +60,7 @@ class TerrainRenderer {
     filament::Engine *engine_ = nullptr;
     filament::Scene *scene_ = nullptr;
     const filament::Material *mat_ = nullptr;
+    const filament::Material *wireMat_ = nullptr;
     std::unordered_map<std::uint64_t, GpuTerrain> terrains_;
 };
 

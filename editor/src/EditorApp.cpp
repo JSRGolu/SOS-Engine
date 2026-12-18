@@ -26,10 +26,14 @@
 #include "render/FilamentRenderer.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
+#include <backend/PixelBufferDescriptor.h>
+#include <filament/Engine.h>
+#include <filament/Renderer.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -117,7 +121,14 @@ int runEditorApp(const EditorLaunchOptions &options) {
         throw std::runtime_error("SDL3 window initialization failed for SOS Studio");
     SdlInput input(window);
 
-    auto resRoot = AssetPaths::resourceRoot();
+    auto resRoot = options.executablePath.empty()
+                       ? AssetPaths::resourceRoot()
+                       : AssetPaths::resourceRoot(AssetPaths::utf8ToPath(options.executablePath));
+    if (!std::filesystem::exists(resRoot / "materials" / "sos_standard_pbr.filamat")) {
+        auto cwd = std::filesystem::current_path();
+        if (std::filesystem::exists(cwd / "materials" / "sos_standard_pbr.filamat"))
+            resRoot = cwd;
+    }
     PixelSize initWin = window.windowSize();
     FilamentRendererConfig filCfg;
     filCfg.nativeWindow = window.nativeWindowHandle();
@@ -145,6 +156,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
     state.backendName = renderer.backendName();
     {
         auto robotoPath = resRoot / "assets" / "fonts" / "Roboto-Regular.ttf";
+        if (!std::filesystem::exists(robotoPath)) {
+            auto cwdFont = std::filesystem::current_path() / "assets" / "fonts" / "Roboto-Regular.ttf";
+            if (std::filesystem::exists(cwdFont))
+                robotoPath = cwdFont;
+        }
         if (auto f14 = FontLoader::load(robotoPath, 14.f))
             state.uiFont = f14.value;
         else
@@ -363,6 +379,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
     UiRect prevVpRect{265.f, 66.f, 840.f, 580.f};
     FrameSize prevVpFrame = FrameSize::make({840, 580}, {840, 580}, 1.f);
     unsigned smokeFrame = 0;
+    bool dumpIssued = false;
 
     while (running && window.isOpen()) {
         auto nowClock = std::chrono::steady_clock::now();
@@ -993,40 +1010,78 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (renderer.hud())
             renderer.hud()->bindExternalTexture(1, vpTex);
 
-        renderer.presentOverlay(hostFrame, [&](filament::View &ov, FilamentHudRenderer &hud) {
-            hud.draw(ov, canvas, hostFrame);
+        const bool wantDump = !dumpIssued && !options.dumpFramePath.empty() && options.smokeTest &&
+                              smokeFrame >= 5;
 
-            // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
-            if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
-                static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
-                PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
-                const float pad = 18.f;
-                float availW = std::max(16.f, vp.w - pad * 2.f);
-                float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
-                float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
-                float dstW = float(vRes.x) * scale;
-                float dstH = float(vRes.y) * scale;
-                float dstX = vp.x + (vp.w - dstW) * 0.5f;
-                float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
+        renderer.presentOverlay(
+            hostFrame,
+            [&](filament::View &ov, FilamentHudRenderer &hud) {
+                hud.draw(ov, canvas, hostFrame);
 
-                UiInput pIn = uiIn;
-                pIn.windowWidth = float(vRes.x);
-                pIn.windowHeight = float(vRes.y);
-                pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
-                pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
-                if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
-                    uiIn.mouseY > dstY + dstH) {
-                    pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+                // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
+                if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
+                    static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
+                    PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
+                    const float pad = 18.f;
+                    float availW = std::max(16.f, vp.w - pad * 2.f);
+                    float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
+                    float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
+                    float dstW = float(vRes.x) * scale;
+                    float dstH = float(vRes.y) * scale;
+                    float dstX = vp.x + (vp.w - dstW) * 0.5f;
+                    float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
+
+                    UiInput pIn = uiIn;
+                    pIn.windowWidth = float(vRes.x);
+                    pIn.windowHeight = float(vRes.y);
+                    pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
+                    pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
+                    if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
+                        uiIn.mouseY > dstY + dstH) {
+                        pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+                    }
+                    HudCanvas previewCanvas;
+                    previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16},
+                                       1.f);
+                    previewUi.beginFrame(previewCanvas, pIn);
+                    state.uiDoc->draw(previewUi);
+                    previewUi.endFrame();
+                    hud.drawInRect(ov, previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
                 }
-                HudCanvas previewCanvas;
-                previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16}, 1.f);
-                previewUi.beginFrame(previewCanvas, pIn);
-                state.uiDoc->draw(previewUi);
-                previewUi.endFrame();
-                hud.drawInRect(ov, previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
-            }
-        });
+            },
+            wantDump ? std::function<void()>([&]() {
+                dumpIssued = true;
+                struct DumpCtx {
+                    std::vector<std::uint8_t> buf;
+                    std::uint32_t w, h;
+                    std::string path;
+                };
+                auto *ctx = new DumpCtx{
+                    std::vector<std::uint8_t>(std::size_t(hostFrame.drawable.x) *
+                                              hostFrame.drawable.y * 4),
+                    hostFrame.drawable.x, hostFrame.drawable.y, options.dumpFramePath};
+                filament::backend::PixelBufferDescriptor pbd(
+                    ctx->buf.data(), ctx->buf.size(), filament::backend::PixelDataFormat::RGBA,
+                    filament::backend::PixelDataType::UBYTE,
+                    [](void *, size_t, void *u) {
+                        auto *c = static_cast<DumpCtx *>(u);
+                        std::ofstream out(AssetPaths::utf8ToPath(c->path), std::ios::binary);
+                        if (out) {
+                            out << "P6\n" << c->w << " " << c->h << "\n255\n";
+                            for (std::size_t i = 0; i < std::size_t(c->w) * c->h; ++i) {
+                                out.write(reinterpret_cast<const char *>(c->buf.data() + i * 4), 3);
+                            }
+                        }
+                        delete c;
+                    },
+                    ctx);
+                renderer.renderer()->readPixels(0, 0, ctx->w, ctx->h, std::move(pbd));
+            })
+                     : std::function<void()>{});
 
+        auto rStats = renderer.lastStats();
+        state.drawCalls = rStats.drawCalls;
+        state.triangles = rStats.triangles;
         state.frameMs = float(rawDt * 1000.0);
         state.fps = state.frameMs > 0.1f ? (1000.f / state.frameMs) : 60.f;
 
@@ -1042,6 +1097,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
     }
 
     setPieCapture(false);
+    if (dumpIssued && renderer.engine())
+        renderer.engine()->flushAndWait();
     if (renderer.hud())
         renderer.hud()->clearExternalTextures();
     renderer.shutdown();

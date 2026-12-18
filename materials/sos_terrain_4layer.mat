@@ -2,6 +2,7 @@ material {
     name : sos_terrain_4layer,
     shadingModel : lit,
     blending : opaque,
+    flipUV : false,
     requires : [
         uv0,
         tangents,

@@ -85,7 +85,9 @@ foreach(_mat_file
     materials/sos_stylized_toon.mat
     materials/sos_terrain_4layer.mat
     materials/sos_solid_matcap.mat
-    materials/sos_debug_line.mat)
+    materials/sos_wireframe.mat
+    materials/sos_debug_line.mat
+    materials/sos_debug_line_xray.mat)
     sos_compile_material(_mat_out "${_mat_file}" "${CMAKE_BINARY_DIR}/materials")
     list(APPEND SOS_ALL_FILAMAT "${_mat_out}")
 endforeach()
