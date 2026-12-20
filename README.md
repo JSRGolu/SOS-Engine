@@ -1,12 +1,21 @@
-# SOS Engine Core v2.0
+# SOS Engine v2.0 (`v2-filament`)
 
-**SOS Engine Core v2.0** is a **C++20** 3D game engine and **SOS Studio** IDE for desktop platforms (**Windows**, **macOS**, and **Linux**). Built on an industry-grade open-source foundation:
+**SOS Engine** is a cross-platform **C++20** 3D game engine and desktop studio IDE (**SOS Studio**) targeting **Windows**, **macOS**, and **Linux**.
 
-- **3D Rendering & Materials:** **Google Filament** (`Vulkan` / `Metal` / `OpenGL`), **`gltfio`** (glTF 2.0 `.glb`/`.gltf` + skeletal skinning & animation), **`iblprefilter`**, **`matc`** compiled `.filamat` shaders (PBR + Clearcoat + Stylized Toon + 4-layer Terrain + SDF UI), AgX / ACES tone mapping, GTAO/SSAO, SSR, DoF, TAA, and Bloom.
-- **Physics:** **Jolt Physics** (`JPH::PhysicsSystem`, `CharacterVirtual`, `HeightFieldShape` aligned 1:1 with `TerrainAsset` `64/128/256/512` + `FLT_MAX` holes, layer-filtered raycasts/sweeps/overlaps).
-- **ECS, Math & Serialization:** **EnTT**, **GLM**, **`nlohmann/json`**, **`spdlog`**, and optional **Tracy** profiling (`SOS_ENABLE_TRACY=ON`).
-- **Audio & 3D AI:** **`miniaudio`** (WAV/MP3/FLAC/OGG, 3D spatialization, Doppler, 5 mix bus groups, `noDevice` headless mode) and **Recast & Detour** (`dtNavMesh` + `dtCrowd` multi-level 3D pathfinding).
-- **Windowing, Input & Native Studio UI:** **SDL3** (`SdlWindow`, `SdlInput`, native file dialogs, gamepads) and **100% native SOS UI v2** with crisp **`Roboto-Regular.ttf`** TrueType kerning, Blender-style `Wire | Solid | LookDev | Render` viewport shading, 1-click Filament Look Presets (`Neutral Studio`, `Fall Guys (Stylized)`, `Realistic (Cinema)`), pure C++20 `BehaviorRegistry` (`SOS_REGISTER_BEHAVIOR`, `PropertyBag`, `CharacterMover`, `PatrolAgent`), and standalone/CMake game export (`SosRuntime`).
+Version 2 replaces legacy custom rendering, physics, audio, and navigation backends with an open-source, production-tested stack while keeping a clean C++20 gameplay API and a 100% native editor:
+
+| Layer | Technology | Pinned Version | Notes |
+| --- | --- | --- | --- |
+| **3D Rendering & glTF** | **Google Filament** (`filament`, `gltfio`, `iblprefilter`, `matc`) | `v1.82.0` | Vulkan (Win/Linux), Metal (macOS), OpenGL fallback; PBR, Clearcoat, Stylized Toon, 4-layer Terrain, SDF UI, AgX/ACES, Bloom, GTAO, SSR, DoF, TAA |
+| **Physics** | **Jolt Physics** | `v5.2.0` | Rigid bodies, OBB/sphere/capsule/hull/mesh colliders, `CharacterVirtual`, 1:1 `TerrainAsset` `HeightFieldShape`, spatial queries |
+| **Windowing & Input** | **SDL3** | `release-3.2.8` | Static link; HiDPI windowing, keyboard/mouse/text/clipboard, gamepads, native dialogs |
+| **ECS** | **EnTT** | `v3.14.0` | `entt::registry` owned by `sos::Scene` with lightweight `sos::Entity` handles |
+| **Math** | **GLM** | `1.0.1` | `sos::Vec2/Vec3/DVec3/Vec4/Quat/Mat4` aliases |
+| **Audio** | **miniaudio** | `v0.11.21` | Vendored single-header; WAV/MP3/FLAC/OGG, 3D spatialization, Doppler, 5 mix buses, headless `noDevice` mode |
+| **3D Navigation** | **Recast & Detour** | `v1.6.0` | True 3D multi-level `dtNavMesh` baking and `dtCrowd` steering |
+| **Serialization & Logging** | **`nlohmann/json`**, **`spdlog`** | `v3.11.3` / `v1.15.0` | `.sos.json` scenes, `.ui.json` UIs, `game.sos.json` manifests, thread-safe console ring buffer |
+| **Profiling (opt-in)** | **Tracy Profiler** | `v0.11.1` | Enable with `-DSOS_ENABLE_TRACY=ON` |
+| **Typography & Images** | `stb_image`, `stb_truetype`, **Roboto** | Vendored | `assets/fonts/Roboto-Regular.ttf` bundled for crisp TrueType UI |
 
 > **Note:** This engine is developed using generative AI.
 
@@ -14,589 +23,714 @@
 
 ## Table of Contents
 
-- [CMake Library Targets](#cmake-library-targets)
-- [Implemented Features](#implemented-features)
-- [Quick Start](#quick-start)
+- [Architecture & CMake Targets](#architecture--cmake-targets)
+- [Prerequisites & Building the Engine](#prerequisites--building-the-engine)
+- [Getting Started: Two Ways to Build a Game](#getting-started-two-ways-to-build-a-game)
+  - [Workflow A: Code-First C++20 Project (CMake)](#workflow-a-code-first-c20-project-cmake)
+  - [Workflow B: Author in SOS Studio & Export](#workflow-b-author-in-sos-studio--export)
 - [Developer Guide](#developer-guide)
-  - [1. Scenes, Entities, Hierarchies & Behaviors](#1-scenes-entities-hierarchies--behaviors)
-  - [2. Windowing, Graphics Settings & Input Controls](#2-windowing-graphics-settings--input-controls)
-  - [3. Materials, 6-Channel PBR & Transparency](#3-materials-6-channel-pbr--transparency)
-  - [4. Importing 3D Models, Textures & Skeletal Animations](#4-importing-3d-models-textures--skeletal-animations)
-  - [5. Lighting, Shadows, Reflections & Post-Processing](#5-lighting-shadows-reflections--post-processing)
-  - [6. HDR Particles, 3D Ribbon Trails & Dynamic Atmosphere](#6-hdr-particles-3d-ribbon-trails--dynamic-atmosphere)
-  - [7. Built-in 3D Audio Engine & DSP](#7-built-in-3d-audio-engine--dsp)
-  - [8. Physics, Picking, Cameras & Hybrid UI v2 (Immediate-Mode + JSON)](#8-physics-picking-cameras--hybrid-ui-v2-immediate-mode--json)
-  - [9. Streamed Procedural Worlds](#9-streamed-procedural-worlds)
-- [Render Pipeline & Performance](#render-pipeline--performance)
-- [Building & Running Engine Tests](#building--running-engine-tests)
+  - [1. Scenes, Entities (EnTT) & Hierarchies](#1-scenes-entities-entt--hierarchies)
+  - [2. Pure C++20 Scripting (`Behavior`, `PropertyBag`, `SOS_REGISTER_BEHAVIOR`)](#2-pure-c20-scripting-behavior-propertybag-sos_register_behavior)
+  - [3. Rendering, Materials, glTF 2.0 & Post-Processing](#3-rendering-materials-gltf-20--post-processing)
+  - [4. Physics & Character Controller (Jolt)](#4-physics--character-controller-jolt)
+  - [5. Heightfield Terrain (1:1 Filament + Jolt)](#5-heightfield-terrain-11-filament--jolt)
+  - [6. 3D Spatial Audio (`miniaudio`)](#6-3d-spatial-audio-miniaudio)
+  - [7. 3D AI Pathfinding & Crowd Steering (Recast & Detour)](#7-3d-ai-pathfinding--crowd-steering-recast--detour)
+  - [8. Hybrid UI v2 (Immediate-Mode + `.ui.json`)](#8-hybrid-ui-v2-immediate-mode--uijson)
+  - [9. Input, `GameHost` Controls, Logging & Profiling](#9-input-gamehost-controls-logging--profiling)
+  - [10. Serialization, `SosRuntime` & Streamed Procedural Worlds](#10-serialization-sosruntime--streamed-procedural-worlds)
+- [Using SOS Studio (`SosEditor`)](#using-sos-studio-soseditor)
+- [CMake Options, Tests & CI](#cmake-options-tests--ci)
 - [Repository Layout](#repository-layout)
-- [License](#license)
+- [Current v2 Scope & Notes](#current-v2-scope--notes)
+- [License & Third-Party Notices](#license--third-party-notices)
 
 ---
 
-## CMake Library Targets
+## Architecture & CMake Targets
 
-| Target | Purpose | Includes |
+SOS Engine separates headless simulation from GPU/OS integration so game logic, physics, AI, serialization, and tools can compile and run in CI without a display or GPU driver:
+
+| Target | Links | What it provides |
 | --- | --- | --- |
-| **`SosEngineLib`** | Full desktop application target | `SosCore`, **SDL3** window/input/dialogs, **Google Filament** + `gltfio` + `iblprefilter` renderer, `FilamentHudRenderer`, and **`miniaudio`** 3D audio engine |
-| **`SosCore`** | Headless simulation, tooling, or server target | **EnTT** scene graph, **GLM** math, **`nlohmann/json`**, **`spdlog`**, **Jolt Physics**, **Recast & Detour** 3D NavMesh, `BehaviorRegistry`/`PropertyBag`/`SOS_REGISTER_BEHAVIOR`, `TerrainAsset`, `DataDrivenScene`, UI v2 core, and procedural world generation (no GPU/window required) |
-| **`SosEditor` / `SosEditorLib`** | Standalone desktop **SOS Studio v2** IDE (`SOS_BUILD_EDITOR=ON`) | 100% native SOS UI v2 docked studio (`Roboto` font): Filament 3D Viewport (`Wire/Solid/LookDev/Render`) + Gizmos, Hierarchy, Inspector, Assets Window, Effects & Look Presets, Sculptable `64..512` Terrain Editor, 3D NavMesh/Jolt Debug Wireframes, Visual `.ui.json` Designer, `+ New C++ Behavior` stub generator, PIE, and Standalone/CMake Exporter |
-| **`SosRuntime`** | Thin standalone game player (`SOS_BUILD_RUNTIME=ON`) | Links `SosEngineLib` only (zero editor code); boots `game.sos.json` packages exported from SOS Studio (`--manifest`, `--smoke-test`) |
+| **`SosCore`** | `EnTT`, `GLM`, `nlohmann_json`, `spdlog`, `Jolt`, `Recast`/`Detour`/`DetourCrowd`, optional `Tracy` | Headless engine core: `Scene`, `Entity`, `BehaviorRegistry`, `JoltWorld`, `NavMesh`, `TerrainAsset`, `SceneSerializer`, `DataDrivenScene`, `UiContext`/`UiDocument`, `ModelLoader`/`TextureLoader`/`FontLoader`, and procedural world streaming. Zero GPU or window dependency. |
+| **`SosEngineLib`** | `SosCore`, `SDL3::SDL3-static`, `Filament::Filament`, `Filament::GltfIO`, `Filament::IblPrefilter`, `miniaudio` | Full desktop runtime library: `GameHost`, `SdlWindow`, `SdlInput`, `FilamentRenderer`, `FilamentHudRenderer`, `GltfManager`, `IblManager`, `TerrainRenderer`, `DebugRenderer`, and `AudioEngine`. Depends on `SosMaterials`. |
+| **`SosMaterials`** | *(build target)* | Compiles all 10 `.mat` shader packages in [`materials/`](materials/) via Filament `matc` into `${CMAKE_BINARY_DIR}/materials/*.filamat`. |
+| **`SosEditor` / `SosEditorLib`** | `SosEditorLib` + `SosEngineLib` | Standalone **SOS Studio v2** desktop IDE (`SOS_BUILD_EDITOR=ON`). |
+| **`SosRuntime`** | `SosEngineLib` | Thin standalone game player (`SOS_BUILD_RUNTIME=ON`) with zero editor code; boots exported `game.sos.json` packages. |
 
 ---
 
-## Implemented Features
+## Prerequisites & Building the Engine
 
-### Scene & Runtime Architecture
-- **Entity / Component Scene Model:** `Entity` with `O(1)` ID lookup (`Scene::find`), optional components (`Mesh`, `InstancedMesh`, `SkinnedMesh`, `ParticleEmitter`, `Trail`, `PointLight`, `ReflectionProbe`, `AudioSource`, `Collider`, `RigidBody`), and `SceneManager` for runtime scene switching.
-- **Transform Hierarchies:** Dirty-flagged parent-child transforms (`setParent` / `clearParent`) with cycle rejection, cascade subtree destruction, and static-subtree caching.
-- **Multi-Behavior Scripting & Keyframe Animation:** Attach multiple `Behavior` scripts per entity (`onStart`, `onUpdate`, `onFixedUpdate`, `onCollisionEnter`, `onTriggerEnter`), plus procedural/keyframe `Animator` clips.
-- **Decoupled Simulation & High-Refresh Presentation:** Deterministic **60 Hz** `FixedClock` simulation with `FixedClock::alpha()` transform interpolation, independent of VSync or frame-cap rate.
+### Requirements
 
-### Rendering, Materials & Lighting (OpenGL 3.3 Core)
-- **Linear HDR PBR Pipeline:** `RGBA16F` rendering with Cook-Torrance GGX specular/metallic shading, hardware **MSAA 2× / 4×**, post-tonemap **FXAA**, half-resolution depth **SSAO**, half-resolution **HDR bloom**, manual exposure, **Khronos PBR Neutral / ACES** tone mapping, color grading, and single-point sRGB display encoding.
-- **6-Channel PBR Materials:** Base Color (sRGB), Tangent-Space Normal Map (screen-space cotangent TBN), Parallax Height Map (8-layer Steep Parallax Occlusion Mapping), Roughness / packed Metallic-Roughness, Material AO, and HDR Emissive Map, plus seed-driven procedural materials (`Stone`, `DirtRoad`, `Grass`, `CliffRock`, `Metal`) with auto-synthesized Sobel normal/height relief and world-space triplanar mapping.
-- **Shadows, Lights & Reflections:** Up to **2 stabilized directional shadow cascades** with frustum-culled casters, up to **8 view-ranked local point lights & spotlights**, mipmapped HDR `SkyProbe` environment reflections, on-demand local `ReflectionProbeComponent` cubemaps, and half-resolution `GL_CLIP_DISTANCE0` planar water reflections.
-- **Transparency Pipeline:** `AlphaMode::Opaque`, `AlphaMode::Mask` (alpha-tested cutouts casting **perforated shadows**), and back-to-front sorted `AlphaMode::Blend` supporting `BlendStyle::Alpha` (Fresnel sky-reflecting stained glass via `MaterialAsset::glass()`) and `BlendStyle::Additive` (glowing energy fields via `MaterialAsset::hologram()`).
+- **CMake 3.24+** and **Git**
+- A **C++20** compiler:
+  - **Windows:** Visual Studio 2022 (or Build Tools) with *Desktop development with C++* and Windows SDK
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`) and `brew install cmake`
+  - **Linux (Ubuntu/Debian):** GCC 11+ or Clang 15+, plus windowing/graphics/audio headers:
+    ```sh
+    sudo apt-get update && sudo apt-get install -y \
+      build-essential cmake git \
+      libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev libxfixes-dev \
+      libwayland-dev libxkbcommon-dev libgl1-mesa-dev libvulkan-dev libasound2-dev
+    ```
+- A **Vulkan**, **Metal**, or **OpenGL** capable GPU driver for running windowed apps (`SosCore` headless targets need no GPU).
 
-### VFX, Trails & Dynamic Atmosphere
-- **GPU-Instanced HDR Particle System:** Deterministic CPU simulation (`Point`, `Sphere`, `Box`, `Cone` emitters; world/local space; continuous rates + `emitBurst`; gravity/drag; floor bouncing; color/size/opacity/HDR-emission curves), 6 one-line presets (`fire`, `smoke`, `sparks`, `fireflies`, `rain`, `magicAura`), procedural mipmapped sprites (`SoftGlow`, `SmokePuff`, `Spark`, `Ring`), and GPU-instanced camera-facing or velocity-stretched billboards feeding HDR bloom.
-- **3D Ribbon Trails:** `TrailComponent` samples moving entities (or animated skeleton bones) into camera-facing, tapered, color-graded HDR ribbon strips.
-- **Dynamic Sky, Height Fog & 24h Time of Day:** Rayleigh/Mie horizon & sunset scattering, optional scrolling FBM sky clouds, twilight/night starfield & moon (synced live into `SkyProbe`), closed-form analytic exponential height fog with sun in-scattering, and `TimeOfDay::apply` / `TimeOfDayController`.
+### First-Time Configure Note
 
-### Asset Import & Skeletal Animation
-- **3D Model Formats:** Wavefront **`.obj` + `.mtl`** (fast zero-allocation pointer parser with `s 1`/`s off` area-weighted smooth normals and `d`/`Tr` opacity) and **glTF 2.0 (`.glb` / `.gltf`)** (meshes, UVs, PBR textures, `alphaMode`/`alphaCutoff`, node hierarchies, skins, and `STEP`/`LINEAR`/`CUBICSPLINE` animations).
-- **Texture Formats:** **PNG, JPG, TGA, BMP, GIF, PSD** via `TextureLoader` (privately vendored `stb_image` v2.34 with `STBI_NEON` on ARM64, `STBI_MAX_DIMENSIONS` / pixel-budget DoS caps, and RAII cleanup — never exposed in public headers) with enforced sRGB (`loadAlbedo`) vs. linear (`loadLinear`) color spaces.
-- **Skeletal Skinning, Sandboxed Paths & Deduplication:** Up to **128 bones** per skinned mesh uploaded via `BoneBlock` UBO (skinned in both color and shadow passes), `AnimationPlayer` with smooth SLERP cross-fading and `findNode(name)` bone attachment, weak-pointer `AssetCache` deduplication (enabling automatic GPU instancing), DAG/bounds-validated glTF loading, and bundle-safe, traversal-sandboxed `AssetPaths` (`resolveWithin`).
+On first configure, [`cmake/Dependencies.cmake`](cmake/Dependencies.cmake) automatically:
+1. Downloads the prebuilt **Google Filament `v1.82.0`** SDK archive for your OS into `build/_deps/filament` (to reuse a local copy across projects or offline, pass `-DSOS_FILAMENT_DIR=/path/to/filament`).
+2. Fetches **SDL3**, **Jolt Physics**, **EnTT**, **GLM**, **`nlohmann/json`**, **`spdlog`**, and **Recast & Detour** via `FetchContent`.
 
-### Built-in 3D Audio Engine & DSP
-- **100% In-House C++20 DSP:** 64-voice **48 kHz** (scalable up to 384 kHz) float32 stereo `AudioMixer` with 128-byte cache-line-aligned lock-free SPSC queues, zero heap allocations or `free()` calls on the audio thread, hardware FTZ/DAZ + `NaN`-safe DSP, 4-point Hermite resampling, micro-ramp click suppression, smart voice stealing, 5 mixing buses (`Master`, `Sfx`, `Music`, `Ambience`, `Ui`), per-voice Biquad filters, 8-comb/4-allpass algorithmic `StereoReverb` (`Room`, `Hall`, `Cave`, `Outdoor`), and a Master soft-knee limiter.
-- **3D Spatialization & Synthesis:** Constant-power stereo panning, `InverseClamped` / `Linear` / `Exponential` attenuation, rear-hemisphere & distance air-absorption rolloff, Doppler pitch shifting, music cross-fading, zero-dependency `.wav` decoding (8/16/24/32-bit PCM & 32-bit float), procedural `SoundSynth`, and native CoreAudio / WASAPI / ALSA streaming.
+### Clone, Build & Verify
 
-### UI v2, HUD, Input & Live Settings (Hybrid Immediate-Mode + JSON)
-- **Full-Autonomy 2D Renderer (`HudOverlay` & `HudCanvas`):** Single-pass OpenGL 3.3 Core batcher supporting the built-in crisp 5×8 ASCII bitmap font + 8 UI icons, **TrueType (`.ttf`/`.otf`) font atlases** (`FontLoader`/`FontAsset` via privately vendored `stb_truetype.h` with 2× HiDPI oversampling and word wrapping), **textured images & 9-slice panels** (reusing `TextureLoader`/`AssetCache` with automatic sRGB passthrough & vertical orientation), analytical SDF **rounded/bordered panels, circles, radial arcs (cooldowns/health rings), linear gradients, soft drop shadows**, **Z-ordered overlay layers** (`pushLayer`/`popLayer`), and Retina-aware `glScissor` clipping.
-- **Composable Immediate-Mode Toolkit (`UiContext` & `Scene::drawUi`):** Responsive screen anchoring (`UiAnchor::TopLeft`..`BottomRight`/`Stretch`), `Interactive`/`Passive`/`FramelessPassive` panels, nested `VStack`/`HStack`/`Grid`/`ScrollArea` containers, scoped style stack (`pushTheme`/`pushFont`/`pushAccent`/`popTheme`) with 4 presets (`darkGlass`, `light`, `minimal`, `highContrast`), deferred `beginModal`/`beginPopup`/`UiToastQueue`/tooltips, **custom-widget escape hatch** (`ui.allocateRect` + `ui.interact` with hover/click/right-click/drag/focus/tooltip), and core widgets (`button`, `image`, `imageButton`, `toggle`, `checkbox`, `radioButton`, `slider`, `cycle`, `dropdown`, `tabs`, `textInput` with caret/clipboard, `progressBar`, `radialGauge`, `collapsingHeader`, `badge`, `wrappedText`, `keyBindButton`).
-- **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load, serialize, and live-reload (`reloadIfModified`) declarative `.ui.json` screens & HUDs that render directly through `UiContext` — bind C++ callbacks, live values, visibility predicates, and embedded `"custom"` immediate-mode slots (`bindCustom`) in one unified pipeline, with path-traversal sandboxing.
-- **Built-In Live Settings Overlay & Host Chrome Control (`SettingsMenu`, `SettingsCodec`, `GraphicsSettings::showHostBar`):** Press **`F1`** or **`Esc`** (or **`Pad Start`**) in any `GameHost` app to open the host-layered 4-tab Settings menu (**Graphics**, **Post**, **Audio**, **Controls**) with `.cfg` persistence; `Esc` cleanly arbitrates scene `textInput`/modals/popups first, and set `graphics.showHostBar = false` when a game wants 100% control over screen chrome.
-- **Expanded Input, Text Entry & Gamepad (`InputMap` & `GameInput`):** Engine-owned `KeyCode`/`MouseButton`/`GamepadButton` actions (`input.actionPressed("Dash")`), Left/Right/Middle mouse transitions, scroll wheel, `sf::Event::TextEntered` & clipboard routing (suppressing gameplay hotkeys while typing), and cross-platform SFML `sf::Joystick` sticks & triggers.
+**Windows (PowerShell, Visual Studio 2022):**
+```powershell
+git clone -b v2-filament https://github.com/JSRGolu/SOS-Engine.git
+cd SOS-Engine
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
 
-### SOS Studio (Desktop Editor — Milestones 1–5)
-- **100% Native SOS UI v2 Workspace (`SosEditor`):** Docked resizable panes (Hierarchy, Live HDR 3D Viewport + Translate/Rotate/Scale Gizmos + Orbit/Fly Camera, Inspector, Bottom Dock) with full command-pattern **Undo/Redo** (`Ctrl+Z`/`Ctrl+Y`) and **Play-in-Editor (PIE)** snapshot/restore.
-- **Projects, Assets & Prefabs:** `.sosproj` workspace management, searchable folder/grid Assets Window with native drag-and-drop into the 3D viewport and material/audio slots, `.sosmat.json` materials, `.sosprefab.json` prefabs, and Console log.
-- **Effects & Atmosphere Window:** 4-tab live editor for 24h Time-of-Day/Sky/Height Fog, Post-FX & Grading, live Edit-Mode Particles & 3D Ribbon Trails, and 5-bus Audio Mixer + Reverb deck.
-- **Blank-Canvas Sculptable Terrain, Debug Wireframes & Visual UI Designer:** Unity/Unreal-style heightfield terrain (`65×65` to `513×513`) with live GPU patch streaming, 4-layer PBR splat painting + triplanar cliffs, GPU-instanced Foliage Scatter brush, one-click planar Water Plane, `.sosterrain` binary storage, 3D collider/light/audio/probe/frustum/NavGrid wireframes, and a virtual-resolution `.ui.json` Visual UI Designer.
-- **Data-Driven Scripting & 1-Click Game Export (`SosRuntime` & `ProjectExporter`):** Attach deterministic `ScriptComponent` rules (`OnStart`, `OnUpdate`, `OnTimer`, `OnTriggerEnter`, `OnCollisionEnter`, `OnKeyPressed`) or C++ behaviors via `BehaviorRegistry`, then export via **File → Export Game...** into either a ready-to-run **Standalone App** (`<GameName>.exe` + `game.sos.json` + assets) or a clean **C++20 CMake Project**.
+# Launch SOS Studio (Vulkan default; pass --gl to force OpenGL)
+.\build\Release\SosEditor.exe
+```
 
-### Physics, AI Navigation, Serialization & Procedural Worlds (v0.3 M5)
-- **3D Physics, OBBs & Volumetric Queries:** Oriented Box (OBB) 15-axis SAT + exact Segment-OBB capsule/ramp collision, symmetrical 32-bit `PhysicsLayer` bitmask filtering (`ColliderComponent::layer`/`mask`), full `onCollisionEnter/Stay/Exit` & `onTriggerEnter/Stay/Exit` lifecycle (including destroy-inside-trigger safety), OBB-aware `raycast`, exact Minkowski `sphereCast`, conservative-advancement `capsuleCast`, `overlapSphere`/`overlapBox`, and one-line third-person camera wall avoidance (`CameraRig::avoidCollisions = true`).
-- **Deterministic AI Navigation (`NavGrid` & `NavAgent`):** Weighted 2D grid auto-baked from scene colliders/OBBs (`NavGrid::bakeFromScene`), dynamic runtime obstacle/door toggling (`markBoxObstacle`), bit-exact integer fixed-point A\* with corner-safe diagonals, line-of-sight string-pulling smoothing, and attachable `NavAgentBehavior` with crowd separation.
-- **JSON Scene Serialization (`SceneSerializer`):** Zero-dependency human-readable JSON save/load for full `SceneLighting`, `PostSettings`, `CameraRig`, parent-child entity hierarchies, transforms, primitives, PBR/glass materials, colliders, rigid bodies, lights, probes, particles, and trails.
-- **Culling, Batching & Telemetry:** Exact 6-plane frustum culling, automatic GPU instancing for shared `(mesh, material)` pairs, explicit `InstancedMeshComponent` for 10,000+ static props, UV-welded index buffers, distance/LOD culling, optional Z pre-pass, GPU-timed dynamic resolution scaling, and live `F3` CPU/GPU/audio telemetry.
-- **Procedural Worlds:** Deterministic multi-biome Marching Cubes terrain streaming with caves, structures, flora scatter, isolated seed routing, and temporal epochs (`Scene::enableWorld`).
+**macOS / Linux:**
+```sh
+git clone -b v2-filament https://github.com/JSRGolu/SOS-Engine.git
+cd SOS-Engine
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+
+# Launch SOS Studio
+./build/SosEditor
+```
 
 ---
 
-## Quick Start
+## Getting Started: Two Ways to Build a Game
 
-### 1. Prerequisites
+### Workflow A: Code-First C++20 Project (CMake)
 
-- **CMake 3.24+** and a **C++20** compiler (AppleClang / Clang / GCC / MSVC)
-- Desktop **OpenGL 3.3 Core** driver (for windowed apps; headless `SosCore` needs no GPU)
-- **SFML 2.6** (`window` and `system` components) — automatically fetched (checksum-verified `2.6.2`) if not already installed on the system. For offline builds, pass `-DFETCHCONTENT_SOURCE_DIR_SFML=/path/to/SFML-2.6.2`.
-
-Platform notes:
-- **macOS:** `xcode-select --install` and `brew install cmake` (uses native AppKit, OpenGL, and CoreAudio).
-- **Windows:** Visual Studio 2022 with *Desktop development with C++* and Windows SDK (uses native Win32, OpenGL, and WASAPI).
-- **Ubuntu / Debian:** `sudo apt install build-essential cmake libgl1-mesa-dev libx11-dev libxrandr-dev libxcursor-dev libudev-dev` (runtime-probes `libasound.so.2` for ALSA audio).
-
-### 2. Project Layout
-
-Keep your application code outside `SOS Engine Core/` so the engine can be updated cleanly:
+Keep your game in its own repository or folder outside `SOS-Engine` so engine updates stay clean:
 
 ```text
 MyGame/
 ├── CMakeLists.txt
-├── main.cpp
-├── Assets/                  # Your .glb, .obj, .png, .wav files
-└── SOS Engine Core/      # Copied or submoduled engine directory
+├── src/
+│   └── main.cpp
+├── Assets/              # .glb/.gltf, .obj/.mtl, .png, .wav/.ogg, .hdr, .ui.json
+└── SOS-Engine/          # Cloned or git-submoduled (v2-filament branch)
 ```
 
-### 3. `CMakeLists.txt`
+#### 1. `CMakeLists.txt`
+
+Link `SosEngineLib` and copy the compiled Filament `.filamat` shaders (built into `${CMAKE_BINARY_DIR}/materials` by `SosMaterials`) plus bundled fonts beside your executable:
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
-project(MyGame LANGUAGES CXX)
+project(MyGame VERSION 0.1.0 LANGUAGES CXX)
 
-add_subdirectory("SOS Engine Core" sos)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(MyGame main.cpp)
+# Point to your clone/submodule of SOS-Engine (v2-filament)
+set(SOS_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/SOS-Engine" CACHE PATH "Path to SOS-Engine")
+add_subdirectory("${SOS_ENGINE_DIR}" sos_engine_build)
+
+add_executable(MyGame src/main.cpp)
 target_link_libraries(MyGame PRIVATE SosEngineLib)
+
+# Deploy compiled .filamat materials and bundled fonts next to the game binary
+add_custom_command(TARGET MyGame POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_BINARY_DIR}/materials" "$<TARGET_FILE_DIR:MyGame>/materials"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${SOS_ENGINE_DIR}/assets/fonts" "$<TARGET_FILE_DIR:MyGame>/assets/fonts"
+    VERBATIM
+)
 ```
 
-Engine unit tests default to `OFF` when `SOS Engine Core` is included via `add_subdirectory`.
+> **Why the post-build copy matters:** `GameHost` loads compiled Filament materials from `<exe_dir>/materials/` and TrueType UI fonts from `<exe_dir>/assets/fonts/`. When included via `add_subdirectory`, `SOS_BUILD_TESTS`, `SOS_BUILD_EDITOR`, and `SOS_BUILD_RUNTIME` default to `OFF` automatically.
 
-### 4. Minimal Application (`main.cpp`)
+#### 2. Minimal Playable Game (`src/main.cpp`)
 
 ```cpp
-#include "audio/SoundSynth.hpp"
 #include "game/GameHost.hpp"
 #include "mesh/PrimitiveFactory.hpp"
-#include "scene/ParticleEmitterComponent.hpp"
+#include "scene/BehaviorRegistry.hpp"
 #include "scene/SceneManager.hpp"
-#include <array>
 #include <string_view>
 
-class Spin final : public sos::Behavior {
+class SpinBehavior final : public sos::Behavior {
+    float speed_ = 1.5f;
+
+  public:
+    SpinBehavior() = default;
+    explicit SpinBehavior(const sos::BehaviorRegistry::PropertyMap &props) {
+        sos::PropertyBag bag{&props};
+        speed_ = bag.getFloat("speed", 1.5f);
+    }
+
     void onUpdate(double dt) override {
-        entity().transform.rotation.y += dt;
+        auto &tr = entity().transform();
+        tr.rotation.y += speed_ * float(dt);
+        tr.orientation.reset();
     }
 };
+SOS_REGISTER_BEHAVIOR("Spin", SpinBehavior);
 
-class Workshop final : public sos::Scene {
+class SandboxScene final : public sos::Scene {
     void build() override {
         using namespace sos;
 
-        // Textured stone floor with procedural normal/height relief
-        auto& floor = spawn("Floor", {0, -0.5, 0});
-        floor.transform.scale = {8, 0.5, 8};
-        floor.mesh = MeshComponent{PrimitiveFactory::createCube()};
-        floor.mesh->material = MaterialAsset::stone({0.62, 0.65, 0.62});
-        floor.collider = ColliderComponent{Shape::Box, floor.transform.scale};
+        // Static stone floor backed by a Jolt box collider
+        auto floor = spawn("Floor", {0.f, -0.5f, 0.f});
+        floor.transform().scale = {16.f, 1.f, 16.f};
+        MeshComponent fm;
+        fm.asset = PrimitiveFactory::createCube();
+        auto floorMat = MaterialAsset::stone({0.42f, 0.45f, 0.49f});
+        floorMat->uvScale = 8.f;
+        fm.material = std::move(floorMat);
+        floor.emplace<MeshComponent>(std::move(fm));
+        floor.emplace<ColliderComponent>(ColliderComponent{
+            Shape::Box, {8.f, 0.5f, 8.f}, 0.5, 0.0, false, PhysicsLayer::World, PhysicsLayer::All});
 
-        // Dynamic metallic cube with a glowing HDR fire emitter attached
-        auto& cube = spawn("Cube", {0, 3.0, 0});
-        cube.mesh = MeshComponent{PrimitiveFactory::createCube()};
-        cube.mesh->material = MaterialAsset::metal({0.92, 0.68, 0.34}, 0.22f);
-        cube.collider = ColliderComponent{Shape::Box, {1, 1, 1}};
-        cube.body.emplace();
-        cube.particles = ParticleEmitterComponent::fire(0.8f);
-        cube.attach<Spin>();
+        // Dynamic copper cube with Jolt RigidBody + custom Behavior
+        auto cube = spawn("HeroCube", {0.f, 3.0f, 0.f});
+        MeshComponent cm;
+        cm.asset = PrimitiveFactory::createCube();
+        cm.material = MaterialAsset::metal({0.92f, 0.56f, 0.28f}, 0.22f);
+        cube.emplace<MeshComponent>(std::move(cm));
+        cube.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {0.5f, 0.5f, 0.5f}});
+        cube.emplace<RigidBodyComponent>();
+        cube.attach<SpinBehavior>();
 
-        // Lighting, HDR bloom & 3D chime on launch
-        lighting.sunDirection = {-0.8, 1.0, 0.4};
-        lighting.cloudCoverage = 0.35f;
-        lighting.post.bloom = true;
+        // Sun lighting, AgX post-processing & third-person camera
+        lighting.sunDirection = unit({-0.55f, 0.82f, 0.38f});
+        lighting.sunIntensity = 1.05f;
+        lighting.post = PostSettings::stylizedArcade();
 
-        const std::array<float, 3> chord{523.25f, 659.25f, 783.99f};
-        audio.setReverb(ReverbPreset::Room);
-        audio.playAt(SoundSynth::chime(chord, 0.8f, 0.45f), {0, 2, 0});
-
-        cameraTarget = cube.id;
+        cameraTarget = cube.id();
         rig.mode = CameraMode::ThirdPerson;
-        rig.follow(cube.transform.position, 0);
+        rig.follow(cube.transform().position, 0.0);
     }
 
-    void drawHud(sos::HudCanvas& hud) const override {
-        hud.text(24, 24, "MY SOS APP", 2, {1.0, 0.94, 0.82});
+    void drawHud(sos::HudCanvas &hud) const override {
+        hud.text(20.f, 20.f, "MY SOS GAME", 1.5f, {0.95f, 0.96f, 0.98f});
     }
 };
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
     sos::SceneManager scenes;
-    scenes.add("Workshop", [] { return std::make_unique<Workshop>(); });
+    scenes.add("Sandbox", [] { return std::make_unique<SandboxScene>(); });
 
-    sos::GraphicsSettings graphics;
-    graphics.width = 1280;
-    graphics.height = 720;
-    graphics.highDpi = true;
-    graphics.antialiasing = sos::Antialiasing::Msaa4;
-    graphics.debugOverlay = true;
+    sos::GraphicsSettings gfx;
+    gfx.windowTitle = "My SOS Game";
+    gfx.width = 1280;
+    gfx.height = 720;
+    gfx.highDpi = true;
+    gfx.antialiasing = sos::Antialiasing::Msaa4;
+    gfx.debugOverlay = true;
 
     bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke-test";
-    return sos::GameHost{graphics}.run(scenes, smoke);
+    return sos::GameHost{gfx}.run(scenes, smoke);
 }
 ```
 
-### 5. Build & Run
+#### 3. Build & Run
 
-**macOS / Linux:**
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target MyGame --parallel
-./build/MyGame
-```
-
-**Windows (Visual Studio 2022):**
 ```powershell
+# Windows (Visual Studio 2022)
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --target MyGame --config Release --parallel
 .\build\Release\MyGame.exe
 ```
 
-Pass `--smoke-test` to run an automated 90-frame HDR graphics check across render scales, AA modes, and scene reloads, then exit with status `0`.
+```sh
+# macOS / Linux
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target MyGame --parallel
+./build/MyGame
+```
+
+Pass `--smoke-test` to run an automated 90-frame GPU verification pass (cycling render scales and scene reloads) and exit `0`.
+
+---
+
+### Workflow B: Author in SOS Studio & Export
+
+1. Launch `SosEditor` and create or open a project (`.sosproj`, organizing `Assets/`, `Scenes/`, `Prefabs/`, `UI/`, `Scripts/`).
+2. Assemble scenes visually: spawn primitives or drag `.glb`/`.gltf`/`.obj` models, sculpt heightfield terrain, tune lighting/IBL/Look Presets, build `.ui.json` HUDs, and attach built-in behaviors (`Spinner`, `Floater`, `CharacterMover`, `PatrolAgent`, `ScriptRules`) or generate custom C++20 headers in `Scripts/`.
+3. Press **`F5`** for instant Play-in-Editor (PIE) testing with automatic scene snapshot & restore.
+4. Choose **File → Export Game...** to export either:
+   - **Standalone App:** Ready-to-run folder containing `<GameName>.exe` (copied from `SosRuntime`), `game.sos.json`, `materials/`, `assets/fonts/`, `THIRD_PARTY_NOTICES.md`, and your project folders.
+   - **C++20 CMake Project:** Generates a clean `<GameName>_Cpp/` project with `CMakeLists.txt`, `src/CustomBehaviors.hpp` (auto-including `Scripts/*.hpp`), and `src/main.cpp` booting your exported `game.sos.json` via `sos::DataDrivenScene`.
 
 ---
 
 ## Developer Guide
 
-### 1. Scenes, Entities, Hierarchies & Behaviors
+### 1. Scenes, Entities (EnTT) & Hierarchies
 
-Headers: [`Scene.hpp`](include/scene/Scene.hpp) · [`Entity.hpp`](include/scene/Entity.hpp) · [`Behavior.hpp`](include/scene/Behavior.hpp) · [`Animator.hpp`](include/scene/Animator.hpp) · [`SceneManager.hpp`](include/scene/SceneManager.hpp)
+Headers: [`Scene.hpp`](include/scene/Scene.hpp) · [`Entity.hpp`](include/scene/Entity.hpp) · [`Components.hpp`](include/scene/Components.hpp) · [`TransformComponent.hpp`](include/scene/TransformComponent.hpp) · [`SceneManager.hpp`](include/scene/SceneManager.hpp)
 
-- Override `Scene::build()` to populate entities, `Scene::onUpdate(double dt)` for per-frame scene logic, and `Scene::drawHud(HudCanvas&)` for UI overlays.
-- Persist entity IDs (`std::uint64_t`) across frames and resolve them in `O(1)` via `scene.find(id)` (never cache raw `Entity*` across destruction boundaries).
-- Build articulated rigs with `child.setParent(parent.id)`. Calling `parent.destroy()` marks the entire subtree for end-of-tick cleanup.
-- Attach any number of behaviors via `entity.attach<MyBehavior>(args...)` and retrieve them with `entity.getBehavior<MyBehavior>()`.
+- `Scene` owns an `entt::registry` (`scene.registry()`), a fixed **60 Hz** `FixedClock` with transform interpolation (`interpolateTransforms = true`), a `JoltWorld` (`scene.physics`), `SceneAudio` (`scene.audio`), `SceneLighting` (`scene.lighting`), `CameraRig` (`scene.rig`), and optional `NavMesh` (`scene.navMesh`).
+- `Entity` is a lightweight non-owning handle (`{entt::entity, Scene*}`) returned **by value** from `spawn()`, `find()`, and `findByName()`.
+  - **Lifetime rule:** Persist `std::uint64_t` UUIDs (`e.id()`) across frames and resolve them in O(1) via `scene.find(id)`. Check `if (e)` before use; never store raw pointers to components across ticks.
+- Use `e.emplace<T>(...)`, `e.get<T>()`, `e.tryGet<T>()`, `e.has<T>()`, `e.remove<T>()`, or query directly with EnTT views (`registry().view<TransformComponent, MeshComponent>()`).
+- Build parent-child hierarchies with `child.setParent(parent.id())` (cycle-checked, cached dirty world transforms via `scene.worldTransform(e)`). Calling `parent.destroy()` marks the entire subtree for end-of-tick cleanup.
+- Switch scenes or exit from gameplay code via `scene().requestScene("Level2")` and `scene().requestQuit()`.
 
 ```cpp
-auto& turret = spawn("Turret", {0, 1, 0});
-auto& barrel = spawn("Barrel", {0, 0.4, -1.2});
-barrel.setParent(turret.id); // Local offset relative to Turret
+auto turret = spawn("Turret", {0.f, 1.f, 0.f});
+auto barrel = spawn("Barrel", {0.f, 0.4f, -1.2f});
+barrel.setParent(turret.id()); // Local offset relative to Turret
 ```
 
-### 2. Windowing, Graphics Settings & Input Controls
+---
 
-Headers: [`GameHost.hpp`](include/game/GameHost.hpp) · [`GraphicsSettings.hpp`](include/render/GraphicsSettings.hpp) · [`GameInput.hpp`](include/game/GameInput.hpp) · [`FrameSize.hpp`](include/render/FrameSize.hpp)
+### 2. Pure C++20 Scripting (`Behavior`, `PropertyBag`, `SOS_REGISTER_BEHAVIOR`)
 
-`GameHost` maintains three explicit coordinate spaces via `FrameSize`:
-1. **Window units** — mouse coordinates and HUD layout.
-2. **Drawable pixels** — physical framebuffer size (including macOS Retina when `highDpi = true`).
-3. **Scene pixels** — drawable pixels × `renderScale` (`1.0`, `0.85`, `0.75`, `0.5`, or `AutomaticScale`).
+Headers: [`Behavior.hpp`](include/scene/Behavior.hpp) · [`BehaviorRegistry.hpp`](include/scene/BehaviorRegistry.hpp) · [`ScriptBehavior.hpp`](include/scene/ScriptBehavior.hpp)
 
-#### Reading `Scene::input`
-`GameInput::lookX` and `GameInput::lookY` report **raw mouse delta in pixels** when captured in `CameraMode::FirstPerson`. Convert to radians using `cam.look(in.lookX, in.lookY)` (`0.0018` rad/px) or multiply explicitly by your desired sensitivity (e.g., `0.003` rad/px):
+SOS Engine uses **pure C++20** for all gameplay scripting (no embedded scripting VM). Subclass `sos::Behavior` and override any lifecycle callbacks you need:
 
-```cpp
-constexpr double mouseSensitivity = 0.003;
-auto& cam = scene().rig.camera;
-cam.yaw = std::remainder(cam.yaw + scene().input.lookX * mouseSensitivity, 2.0 * sos::pi);
-cam.pitch = std::clamp(cam.pitch - scene().input.lookY * mouseSensitivity, -1.42, 1.42);
-```
+- `onStart()` — once before the entity's first update
+- `onUpdate(double dt)` — variable render-rate update
+- `onFixedUpdate(double fixedDt)` — deterministic 60 Hz physics/gameplay step
+- `onCollisionEnter/Stay/Exit(Entity *other)` — Jolt solid contact events
+- `onTriggerEnter/Stay/Exit(Entity *other)` — Jolt trigger overlap events (`other` may be `nullptr` on exit if the other entity was destroyed)
 
-#### Built-in `GameHost` Controls
-
-| Input | Action |
-| --- | --- |
-| **W A S D / Arrows** | `input.movement.forward` / `right` |
-| **Shift** | `input.movement.sprint` |
-| **Space** | `input.jump` |
-| **Mouse + Left-Click** | Capture look in First-Person (`lookX`/`lookY`), or `input.fire` in Third-Person / Top-Down |
-| **Esc / F1** | Release captured mouse cursor & toggle built-in Live Settings menu |
-| **E / T / V** | `input.interact` / `input.epoch` / `input.cameraToggle` |
-| **1 – 9** | Switch registered scenes in `SceneManager` |
-| **R** | Reload current scene |
-| **F3 / Shift+F3** | Toggle live CPU/GPU/Audio telemetry overlay / cycle render scale (`100 → 85 → 75 → 50%`) *(when `debugOverlay = true`)* |
-| **F4** | Cycle anti-aliasing (`OFF → MSAA 2X → MSAA 4X → FXAA`) *(when `debugOverlay = true`)* |
-
-> **macOS note:** Keep window/scene titles passed to `SceneManager::add(...)` in plain ASCII (`-` instead of UTF-8 dashes) for SFML 2.6 Cocoa window title compatibility.
-
-### 3. Materials, 6-Channel PBR & Transparency
-
-Headers: [`MaterialAsset.hpp`](include/render/MaterialAsset.hpp) · [`MeshComponent.hpp`](include/scene/MeshComponent.hpp) · [`TextureCache.hpp`](include/render/TextureCache.hpp)
-
-Every `MaterialAsset` supports **6 texture channels** (with automatic fallback to scalar values or procedural synthesis):
-
-| Channel | Field | Color Space | Notes |
-| --- | --- | --- | --- |
-| Base Color + Alpha | `customAlbedo` | sRGB (`GL_SRGB8_ALPHA8`) | Alpha drives `AlphaMode::Mask` and `AlphaMode::Blend` |
-| Normal Map | `customNormal` | Linear (`GL_RGBA8`) | Tangent-space via screen-space cotangent TBN (`normalStrength`) |
-| Height Map | `customHeight` | Linear (`GL_RGBA8`) | 8-layer Steep Parallax Occlusion Mapping (`heightScale`) |
-| Roughness / M-R | `customRoughness` | Linear (`GL_RGBA8`) | Set `metallicRoughnessPacked = true` for glTF-style packed G/B |
-| Ambient Occlusion | `customAo` | Linear (`GL_RGBA8`) | Modulates diffuse & specular IBL (`aoStrength`) |
-| Emissive Map | `customEmissive` | sRGB (`GL_SRGB8_ALPHA8`) | Multiplied by `emissiveColor`, feeds HDR bloom |
-
-#### Built-in Material Presets & Transparency Modes
+Attach directly in C++ (`entity.attach<MyBehavior>(args...)`) or self-register with `SOS_REGISTER_BEHAVIOR` so scenes loaded by `SceneSerializer` / `DataDrivenScene` / SOS Studio instantiate your class by name and pass inspector properties through `PropertyBag`:
 
 ```cpp
-// Procedural opaque PBR surfaces (with proceduralRelief normal/height synthesis)
-auto stone = MaterialAsset::stone({0.72, 0.70, 0.66});
-auto metal = MaterialAsset::metal({0.88, 0.84, 0.76}, /*roughness=*/0.18f);
-auto water = MaterialAsset::water({0.10, 0.30, 0.40}); // Enables planar reflections
+#include "scene/BehaviorRegistry.hpp"
+#include "scene/Entity.hpp"
+#include "scene/Scene.hpp"
 
-// Alpha-cutout foliage / ironwork lattice (casts perforated shadows!)
-auto foliage = std::make_shared<MaterialAsset>();
-foliage->customAlbedo = cache.texture("Assets/vine_rgba.png", /*srgb=*/true).value;
-foliage->alphaMode = AlphaMode::Mask;
-foliage->alphaCutoff = 0.45f;
+class JumpPad final : public sos::Behavior {
+    float launchSpeed_ = 12.f;
 
-// Back-to-front sorted translucent glass (with Fresnel grazing sky reflections)
-auto rubyGlass = MaterialAsset::glass({0.95, 0.16, 0.22}, /*opacity=*/0.42f, /*roughness=*/0.08f);
+  public:
+    explicit JumpPad(const sos::BehaviorRegistry::PropertyMap &props) {
+        sos::PropertyBag bag{&props};
+        launchSpeed_ = bag.getFloat("launchSpeed", 12.f);
+    }
 
-// Additive HDR hologram (never clips behind glass; glows into bloom)
-auto hologram = MaterialAsset::hologram({0.15, 0.92, 1.0}, /*emission=*/2.6f, /*opacity=*/0.45f);
-```
-
-### 4. Importing 3D Models, Textures & Skeletal Animations
-
-Headers: [`ModelLoader.hpp`](include/assets/ModelLoader.hpp) · [`TextureLoader.hpp`](include/assets/TextureLoader.hpp) · [`AssetCache.hpp`](include/assets/AssetCache.hpp) · [`AssetPaths.hpp`](include/assets/AssetPaths.hpp) · [`AnimationPlayer.hpp`](include/scene/AnimationPlayer.hpp)
-
-Use `AssetPaths::resourceRoot(argv[0])` to locate assets cleanly inside both loose directories and macOS `.app/Contents/Resources` bundles, and `AssetCache` so repeated spawns share one GPU mesh and auto-instance automatically:
-
-```cpp
-AssetCache cache;
-auto root = AssetPaths::resourceRoot(argv[0]);
-
-if (auto res = cache.model(AssetPaths::resolve(root, "Assets/hero.glb"))) {
-    Entity& hero = res.value->spawnInto(*this, "Hero", {0, 0, -4});
-
-    // Drive glTF skeletal or node animations with smooth SLERP cross-fading
-    if (auto* anim = hero.getBehavior<AnimationPlayer>()) {
-        anim->play("Run", /*loop=*/true, /*blendSeconds=*/0.2);
-
-        // Attach a weapon, lantern, or ribbon trail directly to any skeleton bone
-        if (Entity* hand = anim->findNode("Hand_R")) {
-            auto& sword = spawn("Sword", {0, 0, 0});
-            sword.setParent(hand->id);
+    void onTriggerEnter(sos::Entity *other) override {
+        if (!other || !other->valid()) return;
+        if (auto *cc = other->tryGet<sos::CharacterControllerComponent>()) {
+            cc->velocity.y = launchSpeed_;
+        } else if (auto *rb = other->tryGet<sos::RigidBodyComponent>()) {
+            rb->velocity.y = launchSpeed_;
         }
     }
-}
+};
+SOS_REGISTER_BEHAVIOR("JumpPad", JumpPad);
 ```
 
-Supported formats:
-- **Models:** Wavefront `.obj` + `.mtl` (vertices, normals, UVs, smoothing groups `s 1`/`s off`, diffuse/normal/bump/roughness/emissive maps, `d`/`Tr` transparency) and glTF 2.0 `.glb` / `.gltf` (PBR materials, `alphaMode`/`alphaCutoff`, node trees, up to 128-bone skins, animation clips).
-- **Textures:** `.png`, `.jpg`, `.tga`, `.bmp`, `.gif`, `.psd` (`TextureLoader::loadAlbedo` for sRGB, `TextureLoader::loadLinear` for normal/height/roughness/AO).
+**Built-in registered behaviors:** `ScriptRules` (data-driven trigger/action rules), `Spinner`, `Floater`, `ThirdPersonMover`, `CharacterMover` (drives `CharacterControllerComponent`), and `PatrolAgent` (drives `NavAgentComponent`).
 
-### 5. Lighting, Shadows, Reflections & Post-Processing
+---
 
-Headers: [`SceneLighting.hpp`](include/scene/SceneLighting.hpp) · [`PointLightComponent.hpp`](include/scene/PointLightComponent.hpp) · [`ReflectionProbeComponent.hpp`](include/scene/ReflectionProbeComponent.hpp) · [`PostSettings.hpp`](include/render/PostSettings.hpp)
+### 3. Rendering, Materials, glTF 2.0 & Post-Processing
 
-- `lighting.sunDirection` points **toward** the sun.
-- Set `lighting.shadowCascades = 2` (with `shadowResolution = 2048`, `shadowNearRange`, `shadowRange`) for sharp first-person shadows, or `1` for compact top-down scenes.
-- Attach `PointLightComponent{{r, g, b}, intensity, radius}` or `PointLightComponent::spot(...)` to any entity; the renderer automatically ranks local lights by screen influence and binds the top 8.
-- Attach `ReflectionProbeComponent` to capture a local `64×64` mipmapped HDR cubemap (set `dirty = true` to recapture after scene changes).
-- Configure `lighting.post` for `exposure`, `toneMap` (`Neutral`, `Aces`, `None`), `bloom` (`bloomThreshold`, `bloomIntensity`), `ambientOcclusion` (SSAO), and color grading (`saturation`, `colorGain`, `colorLift`).
+Headers: [`FilamentRenderer.hpp`](include/render/FilamentRenderer.hpp) · [`MaterialAsset.hpp`](include/render/MaterialAsset.hpp) · [`SceneLighting.hpp`](include/scene/SceneLighting.hpp) · [`PostSettings.hpp`](include/render/PostSettings.hpp) · [`PointLightComponent.hpp`](include/scene/PointLightComponent.hpp) · [`AssetCache.hpp`](include/assets/AssetCache.hpp) · [`AssetPaths.hpp`](include/assets/AssetPaths.hpp)
 
-### 6. HDR Particles, 3D Ribbon Trails & Dynamic Atmosphere
+`FilamentRenderer` selects **Vulkan** on Windows/Linux and **Metal** on macOS by default, with **OpenGL** available via `FilamentRendererConfig::preferOpenGl = true` (or `--gl` in `SosEditor`).
 
-Headers: [`ParticleEmitterComponent.hpp`](include/scene/ParticleEmitterComponent.hpp) · [`TrailComponent.hpp`](include/scene/TrailComponent.hpp) · [`TimeOfDay.hpp`](include/scene/TimeOfDay.hpp)
+#### Materials & Dual-Range Shading (`MaterialAsset`)
+
+Every `MeshComponent` accepts a `MaterialPtr` (`std::shared_ptr<const MaterialAsset>`) supporting 6 texture slots (`customAlbedo` sRGB, `customNormal` linear, `customHeight`, `customRoughness` with `metallicRoughnessPacked`, `customAo`, `customEmissive` sRGB), procedural textures, `ClearCoat`, `AlphaMode::Opaque / Mask / Blend`, and both `ShadingModel::StandardPbr` and `ShadingModel::StylizedToon`:
 
 ```cpp
-// 1. One-line HDR particle presets: fire, smoke, sparks, fireflies, rain, magicAura
-auto& torch = spawn("Torch", {3, 1.2, 0});
-torch.particles = ParticleEmitterComponent::fire(1.2f);
+auto stone   = MaterialAsset::stone({0.42f, 0.45f, 0.49f});
+auto metal   = MaterialAsset::metal({0.88f, 0.84f, 0.76f}, /*roughness=*/0.18f);
+auto paint   = MaterialAsset::carPaint({0.88f, 0.12f, 0.14f}, /*roughness=*/0.22f);
+auto plastic = MaterialAsset::stylizedPlastic({0.96f, 0.32f, 0.44f}, 0.32f, 0.45f);
+auto cel     = MaterialAsset::toon({0.28f, 0.76f, 0.96f}, {0.22f, 0.24f, 0.46f}, /*steps=*/3);
+auto glass   = MaterialAsset::glass({0.58f, 0.86f, 0.98f}, /*opacity=*/0.34f, /*roughness=*/0.06f);
+auto holo    = MaterialAsset::hologram({0.22f, 0.85f, 1.0f}, /*emission=*/3.2f, /*opacity=*/0.55f);
 
-// Instant bursts (e.g. explosions, impacts) with floor bounce & velocity stretching
-auto& burst = spawn("Sparks", {0, 2, 0});
-auto sp = ParticleEmitterComponent::sparks(500);
-sp.rate = 0.f;
-sp.bounceFloor = true;
-sp.floorY = 0.05;
-sp.stretchWithVelocity = true;
-burst.particles = sp;
-burst.particles->emitBurst(300);
-
-// 2. Camera-facing glowing 3D ribbon trail on any moving entity or animated bone
-auto& comet = spawn("Comet", {5, 3, 0});
-comet.trail.emplace();
-comet.trail->lifetime = 1.2f;
-comet.trail->colorStart = {0.35, 0.95, 1.0};
-comet.trail->colorEnd = {0.35, 0.18, 1.0};
-comet.trail->emission = 4.8f;
-
-// 3. Analytic exponential height fog + dynamic sky + 24h TimeOfDayController
-lighting.cloudCoverage = 0.45f;
-lighting.nightStars = true;
-lighting.heightFogDensity = 0.06f;
-lighting.heightFogBase = 0.0f;
-lighting.heightFogFalloff = 0.22f;
-spawn("Clock").attach<TimeOfDayController>(/*startHour=*/17.8, /*hoursPerMin=*/2.5);
+// Alpha-cutout foliage (casts perforated shadows)
+auto leaf = std::make_shared<MaterialAsset>();
+leaf->customAlbedo = cache.texture(root / "Assets/leaf.png", /*srgb=*/true).value;
+leaf->alphaMode = AlphaMode::Mask;
+leaf->alphaCutoff = 0.45f;
+leaf->doubleSided = true;
 ```
 
-### 7. Built-in 3D Audio Engine & DSP
+> **Note on `MaterialPtr`:** `MeshComponent::material` is `std::shared_ptr<const MaterialAsset>`. Configure fields (`uvScale`, `roughness`, etc.) on the mutable `std::shared_ptr<MaterialAsset>` returned by the factory before assigning it to `mc.material`.
 
-Headers: [`SceneAudio.hpp`](include/scene/SceneAudio.hpp) · [`AudioSourceComponent.hpp`](include/scene/AudioSourceComponent.hpp) · [`AudioLoader.hpp`](include/audio/AudioLoader.hpp) · [`SoundSynth.hpp`](include/audio/SoundSynth.hpp) · [`AudioMixer.hpp`](include/audio/AudioMixer.hpp)
+#### Loading 3D Models (glTF 2.0 & Wavefront OBJ)
 
-`Scene::audio` automatically tracks `Scene::rig.camera` as the 3D listener and synchronizes every `AudioSourceComponent` with its entity's `WorldTransform` (including Doppler velocity and automatic fade-out when an entity is destroyed):
+- **glTF 2.0 (`.glb` / `.gltf`) — Recommended:** Attach `GltfModelComponent` to render and animate directly through Filament's native `gltfio` pipeline (full PBR materials, Draco/KTX/Basis support, skeletal skinning, and animation clips):
+  ```cpp
+  auto hero = spawn("Hero", {0.f, 0.f, -4.f});
+  hero.emplace<GltfModelComponent>(GltfModelComponent{
+      .path = AssetPaths::pathToUtf8(root / "Assets/hero.glb"),
+      .activeClip = 0,
+      .playing = true,
+      .loop = true,
+      .speed = 1.0f
+  });
+  ```
+- **Wavefront `.obj` + `.mtl` (and entity-tree inspection):** Load through `AssetCache` (weak-pointer deduplicated) and spawn into the scene:
+  ```cpp
+  AssetCache cache;
+  auto root = AssetPaths::resourceRoot(argv[0]);
+  if (auto res = cache.model(AssetPaths::resolve(root, "Assets/prop.obj"))) {
+      Entity prop = res.value->spawnInto(*this, "Prop", {2.f, 0.f, 0.f});
+      // For glTF models spawned via ModelAsset, AnimationPlayer is attached automatically:
+      if (auto *anim = prop.getBehavior<AnimationPlayer>()) {
+          anim->play("Idle", /*loop=*/true, /*blendSeconds=*/0.2);
+          if (Entity hand = anim->findNode("Hand_R")) {
+              auto sword = spawn("Sword");
+              sword.setParent(hand.id());
+          }
+      }
+  }
+  ```
+- Use `AssetPaths::resolveWithin(baseDir, relPath)` whenever loading untrusted/external relative asset paths to block path-traversal (`..`) and symlink escapes.
+
+#### Lighting, IBL, Shadows & Post-Processing
 
 ```cpp
-// Environment reverb & music cross-fade
-audio.setReverb(ReverbPreset::Cave);
-audio.playMusic(SoundSynth::ambienceBed(5.0f, 360.f, 82.4f, 0.16f), 0.4f, /*fadeSec=*/1.0f);
+// Directional sun + cascaded shadow maps (1..4 cascades) + contact shadows
+lighting.sunDirection = unit({-0.55f, 0.82f, 0.38f});
+lighting.sunIntensity = 1.05f;
+lighting.shadowCascades = 4;
+lighting.shadowResolution = 2048;
+lighting.contactShadows = true;
 
-// Load a .wav file (8/16/24/32-bit PCM or 32-bit float, any sample rate -> resampled to 48 kHz)
-auto footstep = AudioLoader::load("Assets/step.wav").value;
-audio.playAt(footstep, {4, 0, -2}, /*volume=*/0.8f);
+// Equirectangular HDRI skybox & IBL prefiltering (.hdr / .exr), or procedural sky fallback
+lighting.hdriPath = AssetPaths::pathToUtf8(root / "Assets/studio.hdr");
+lighting.iblIntensity = 1.0f;
 
-// Attach a looping 3D spatial source with Doppler and Biquad low-pass occlusion
-auto& drone = spawn("Drone", {0, 3, -8});
+// 24-hour procedural sky & sun helper
+TimeOfDay::apply(lighting, /*hourOfDay=*/18.2);
+// Or animate continuously:
+spawn("Clock").attach<TimeOfDayController>(/*startHour=*/17.5, /*hoursPerMin=*/1.5);
+
+// Local point light or spotlight
+auto lamp = spawn("Lamp", {-2.4f, 2.5f, 1.8f});
+lamp.emplace<PointLightComponent>(PointLightComponent{{1.f, 0.78f, 0.45f}, 3.6f, 12.f});
+auto spot = spawn("Spot", {0.f, 5.f, 0.f});
+spot.emplace<PointLightComponent>(
+    PointLightComponent::spot({1.f, 0.95f, 0.85f}, 6.f, 18.f, {0.f, -1.f, 0.f}, 20.0, 35.0));
+
+// Built-in AgX post-processing presets (or configure fields individually)
+lighting.post = PostSettings::realisticCinema(); // or neutral() / stylizedArcade()
+```
+
+---
+
+### 4. Physics & Character Controller (Jolt)
+
+Headers: [`JoltWorld.hpp`](include/physics/JoltWorld.hpp) · [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`RigidBodyComponent.hpp`](include/scene/RigidBodyComponent.hpp) · [`CharacterControllerComponent.hpp`](include/scene/CharacterControllerComponent.hpp) · [`Ray.hpp`](include/physics/Ray.hpp) · [`CameraRig.hpp`](include/render/CameraRig.hpp)
+
+- **Static geometry:** Attach `ColliderComponent` (`Shape::Box`, `Sphere`, `Capsule`, `ConvexHull`, `Mesh`) with 32-bit `PhysicsLayer` filtering (`layer` / `mask`). Set `isTrigger = true` for overlap volumes.
+- **Dynamic / Kinematic bodies:** Add `RigidBodyComponent` (`MotionType::Dynamic`, `Kinematic`, or `Static`, mass, friction, restitution, damping, per-axis rotation locks).
+- **Character Controller (`JPH::CharacterVirtual`):** Add `CharacterControllerComponent` for slope-aware, step-up character movement (compatible with the built-in `CharacterMover` behavior):
+  ```cpp
+  auto player = spawn("Player", {0.f, 1.2f, 0.f});
+  CharacterControllerComponent cc;
+  cc.radius = 0.4f;
+  cc.height = 1.8f;
+  cc.walkSpeed = 6.5f;
+  cc.jumpSpeed = 7.5f;
+  player.emplace<CharacterControllerComponent>(cc);
+  ```
+- **Spatial Queries & Screen Picking:**
+  ```cpp
+  Ray ray = rig.screenToWorldRay(input.mouseX, input.mouseY, input.width, input.height);
+  if (auto hit = physics->raycast(*this, ray, 100.0, PhysicsLayer::All)) {
+      Entity target = find(hit->entity); // hit->entity == 0 when hitting streamed terrain
+      // hit->point, hit->normal, hit->distance
+  }
+
+  // Also available: physics->sphereCast(...), capsuleCast(...), overlapSphere(...), overlapBox(...)
+  // Enable third-person camera wall avoidance:
+  rig.avoidCollisions = true;
+  ```
+
+---
+
+### 5. Heightfield Terrain (1:1 Filament + Jolt)
+
+Headers: [`TerrainAsset.hpp`](include/scene/TerrainAsset.hpp) · [`TerrainRenderer.hpp`](include/render/TerrainRenderer.hpp)
+
+`TerrainAsset` uses row-major `float` grids (`64`, `128`, `256`, or `512`) and `TerrainAsset::kNoCollisionHeight` (`FLT_MAX`) for holes so it maps **1:1 to Jolt's `HeightFieldShape` without resampling** while `TerrainRenderer` streams 32×32 GPU patches with 4-layer triplanar PBR splatmaps (`sos_terrain_4layer.mat`):
+
+```cpp
+auto terrainEnt = spawn("Terrain", {0.f, 0.f, 0.f});
+auto asset = TerrainAsset::createFlat(/*gridSize=*/128, /*cellSize=*/1.0f);
+asset->setHeightAt(64, 64, 4.5f);
+asset->markDirtyRect(63, 63, 65, 65);
+// Save/load compact binary ".sosterrain" files:
+// asset->saveBinary("Assets/level1.sosterrain");
+terrainEnt.emplace<TerrainComponent>(TerrainComponent{asset});
+```
+
+---
+
+### 6. 3D Spatial Audio (`miniaudio`)
+
+Headers: [`SceneAudio.hpp`](include/scene/SceneAudio.hpp) · [`AudioSourceComponent.hpp`](include/scene/AudioSourceComponent.hpp) · [`AudioEngine.hpp`](include/audio/AudioEngine.hpp) · [`AudioTypes.hpp`](include/audio/AudioTypes.hpp)
+
+`Scene::audio` automatically tracks `Scene::rig.camera` as the 3D listener and synchronizes all `AudioSourceComponent` entities (including Doppler velocity). Commands called during `Scene::build()` are buffered until `GameHost` attaches the `AudioEngine` backend.
+
+Supported formats: **WAV, MP3, FLAC, OGG**. Mix buses: `Master`, `Sfx`, `Music`, `Ambience`, `Ui`.
+
+```cpp
+// Background music with cross-fade and reverb preset
+audio.setReverb(ReverbPreset::Room);
+audio.playMusic("Assets/audio/theme.ogg", /*volume=*/0.5f, /*fadeSeconds=*/1.0f);
+
+// Fire-and-forget 2D UI or 3D positional one-shots
+audio.playOneShot("Assets/audio/click.wav", 0.8f, 1.0f, AudioBus::Ui);
+audio.playAt("Assets/audio/explosion.wav", {4.f, 1.f, -2.f}, 0.9f);
+
+// Looping 3D entity emitter with Doppler and low-pass occlusion
+auto drone = spawn("Drone", {0.f, 3.f, -8.f});
 AudioSourceComponent src;
-src.clip = SoundSynth::tone(180.f, 2.0f, WaveShape::Saw, {}, 0.35f);
+src.clipPath = "Assets/audio/hum.wav";
 src.loop = true;
 src.playOnStart = true;
 src.dopplerFactor = 1.0f;
-src.lowPassCutoff = 1200.f; // Optional muffled/occluded low-pass filter
-drone.audioSource = src;
+src.lowPassCutoff = 1200.f;
+drone.emplace<AudioSourceComponent>(std::move(src));
 ```
-
-### 8. Physics, Picking, Cameras & Hybrid UI v2 (Immediate-Mode + JSON)
-
-Headers: [`ColliderComponent.hpp`](include/scene/ColliderComponent.hpp) · [`RigidBodyComponent.hpp`](include/scene/RigidBodyComponent.hpp) · [`CharacterMotor.hpp`](include/game/CharacterMotor.hpp) · [`CameraRig.hpp`](include/render/CameraRig.hpp) · [`HudCanvas.hpp`](include/game/HudCanvas.hpp) · [`UiContext.hpp`](include/game/UiContext.hpp) · [`UiDocument.hpp`](include/game/UiDocument.hpp) · [`FontAsset.hpp`](include/assets/FontAsset.hpp)
-
-- Attach `ColliderComponent` (`Shape::Box`, `Shape::Sphere`, `Shape::Capsule`) for static geometry, add `RigidBodyComponent` for dynamic simulation, or set `isTrigger = true` for overlap volumes.
-- Override `Behavior::onCollisionEnter` / `onTriggerEnter` (and `Stay`/`Exit`) to react to contacts.
-- Raycast from screen clicks or project 3D world markers onto the 2D HUD accurately at any render scale or Retina DPI:
-  ```cpp
-  Ray ray = rig.screenToWorldRay(input.mouseX, input.mouseY, input.width, input.height);
-  if (auto hit = physics.raycast(*this, ray, 100.0)) {
-      // hit->point, hit->normal, hit->entity (nullptr when hitting streamed terrain)
-  }
-
-  // Floating 3D health bar / nameplate over an entity
-  if (auto sp = rig.worldToScreen(enemyPos + Vec3{0, 2.2, 0}, input.width, input.height); sp.visible) {
-      hud.bar(sp.x - 32.f, sp.y - 8.f, 64.f, 8.f, enemyHpFrac, {0.92, 0.26, 0.24});
-  }
-  ```
-- **Immediate-Mode UI (`Scene::drawUi(UiContext&)`):** Build responsive anchored HUDs, nested stacks/grids, custom TrueType fonts, textured buttons, modals, dropdowns, text inputs, radial gauges, or your own custom widgets via `ui.allocateRect` + `ui.interact`:
-  ```cpp
-  void drawUi(sos::UiContext& ui) override {
-      if (ui.beginAnchoredPanel("Hud", sos::UiAnchor::TopLeft, 280, 130, 16, 16, "HERO",
-                                sos::UiPanelMode::Passive)) {
-          ui.progressBar("HP", hp / maxHp, {0.90, 0.26, 0.24}, "85 / 100");
-          if (ui.beginHStack("Bar", 30.f)) {
-              if (ui.button("INVENTORY", 0.f, true)) showBag = !showBag;
-              ui.badge("LVL 7", {0.96, 0.68, 0.30});
-              ui.endHStack();
-          }
-          ui.endPanel();
-      }
-      // Build any custom widget with built-in hit-testing, focus, drag & tooltips:
-      auto slot = ui.allocateRect(120, 40);
-      if (auto st = ui.interact("SkillWheel", slot); st.clicked) triggerSkill();
-      ui.tooltip("Press or click to cast");
-  }
-  ```
-- **Optional Data-Driven JSON UI (`UiDocument` & `UiBindings`):** Load declarative `.ui.json` screens/HUDs and bind C++ callbacks, live values, and embedded `"custom"` immediate-mode slots:
-  ```cpp
-  auto loaded = sos::UiDocument::loadFile("Assets/ui/hud.ui.json", &cache);
-  sos::UiBindings bindings;
-  bindings.bindFloat("hp_bar", &hpFraction);
-  bindings.onClick("play_btn", [&] { startMatch(); });
-  bindings.bindCustom("minimap_slot", [&](sos::UiContext& ui, sos::UiRect r) {
-      drawMinimap(ui.canvas(), r);
-  });
-  // Inside Scene::drawUi(UiContext& ui):
-  loaded.document->reloadIfModified(&cache); // Optional live hot-reload during dev
-  loaded.document->draw(ui, bindings);
-  ```
-- Set `graphics.showHostBar = false` on `GraphicsSettings` to hide `GameHost`'s bottom selector strip when your game provides its own full-screen menus and HUD.
-
-### 9. Streamed Procedural Worlds
-
-Headers: [`ProceduralWorld.hpp`](include/scene/ProceduralWorld.hpp) · [`ChunkStreamer.hpp`](include/world/ChunkStreamer.hpp) · [`SeedRouter.hpp`](include/core/SeedRouter.hpp)
-
-Call `enableWorld(seeds, radiusChunks, budgetPerTick)` inside `Scene::build()` to stream deterministic multi-biome Marching Cubes terrain around the camera, complete with caves, structures, flora scatter, and colliders. Call `procedural->nextEpoch()` to evolve the world across temporal epochs.
 
 ---
 
-## Render Pipeline & Performance
+### 7. 3D AI Pathfinding & Crowd Steering (Recast & Detour)
 
-`Renderer` executes a deterministic **6-stage scene pass** followed by linear HDR post-processing:
+Headers: [`NavMesh.hpp`](include/ai/NavMesh.hpp) · [`NavAgentComponent.hpp`](include/ai/NavAgentComponent.hpp)
 
-```text
-1. Shadow Pass            (1-2 stabilized cascades, frustum-culled casters, AlphaMode::Mask perforated shadows)
-2. Depth Pre-Pass         (optional Z-only pre-pass when GraphicsSettings::depthPrePass = true)
-3. Opaque + Cutout PBR    (front-to-back sorted, auto-instanced, 6-channel PBR + 128-bone GPU skinning)
-4. Dynamic Sky            (drawn at z = 1.0 with GL_LEQUAL for Early-Z sky rejection over opaque pixels)
-5. Translucent PBR        (back-to-front sorted glass & additive holograms, depth-read / no depth-write)
-6. HDR Particles & Trails (GPU-instanced camera-facing / velocity-stretched billboards + 3D ribbon strips)
-7. PresentPass + HUD      (MSAA resolve -> SSAO -> Bloom -> Tone Map -> sRGB -> FXAA -> Upscale -> Native HUD)
+Bake a multi-level 3D NavMesh directly from scene colliders/terrain and either query paths manually or let `dtCrowd` steer `NavAgentComponent` entities inside `Scene::tick()`:
+
+```cpp
+// Bake from current scene geometry (call after spawning level geometry in build())
+NavMeshSettings navCfg;
+navCfg.agentRadius = 0.5f;
+navCfg.agentHeight = 2.0f;
+navMesh = NavMesh::bakeFromScene(*this, navCfg);
+
+// Direct path query
+if (navMesh && navMesh->valid()) {
+    std::vector<Vec3> waypoints = navMesh->findPath({0.f, 0.f, 0.f}, {12.f, 0.f, -8.f});
+}
+
+// Autonomous crowd-steered agent (updated automatically every tick)
+auto guard = spawn("Guard", {0.f, 0.f, 0.f});
+NavAgentComponent agent;
+agent.maxSpeed = 4.0f;
+agent.setDestination({12.f, 0.f, -8.f});
+guard.emplace<NavAgentComponent>(agent);
 ```
-
-### Key Optimization Architecture
-- **Uniform Buffer Objects:** Per-frame camera, lighting, cascade, local light, height fog, and sky parameters upload once in a 688-byte `std140` `FrameBlock` (UBO binding `0`), and skeletal palettes upload in an 8 KB `BoneBlock` (UBO binding `1`).
-- **Automatic & Explicit Instancing:** Entities sharing `(mesh, material)` merge automatically into orphaned streaming instance VBO draws (`glDrawElementsInstanced`), and `InstancedMeshComponent` clusters 10,000+ static props into 64-instance frustum-culled batches.
-- **Mesh Welding:** `GpuMesh::uploadWelded` deduplicates vertices (position, normal, color, UV, skin joints/weights) into indexed triangle buffers.
-- **Benchmarks:** Documented Apple M4 performance baselines live in [`docs/perf/baseline-A.md`](docs/perf/baseline-A.md), [`docs/perf/baseline-BE.md`](docs/perf/baseline-BE.md), and [`docs/perf/baseline-v0.3-M1.md`](docs/perf/baseline-v0.3-M1.md) (e.g., 5,000 regular PBR entities in 7 draw calls at `3.13 ms`; 20,000 instanced forest props in 9 draw calls at `4.19 ms`). Visual lighting comparisons live in [`docs/lighting/before.png`](docs/lighting/before.png) and [`docs/lighting/after.png`](docs/lighting/after.png).
 
 ---
 
-## Building & Running Engine Tests
+### 8. Hybrid UI v2 (Immediate-Mode + `.ui.json`)
 
-When building `SOS Engine Core` as a top-level CMake project, headless regression suites are enabled automatically (`SOS_BUILD_TESTS=ON`):
+Headers: [`UiContext.hpp`](include/game/UiContext.hpp) · [`UiDocument.hpp`](include/game/UiDocument.hpp) · [`HudCanvas.hpp`](include/game/HudCanvas.hpp) · [`FontAsset.hpp`](include/assets/FontAsset.hpp)
 
-```sh
-cmake -S "SOS Engine Core" -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+All UI renders through Filament's single-pass SDF UI shader (`sos_ui_sdf.mat`) with TrueType `.ttf`/`.otf` atlases, rounded/bordered panels, soft drop shadows, gradients, radial arcs, images/9-slice, Z-ordered layers, and HiDPI scissor clipping.
+
+#### Immediate-Mode (`Scene::drawUi(UiContext &)`)
+
+```cpp
+void drawUi(sos::UiContext &ui) override {
+    if (ui.beginAnchoredPanel("Hud", sos::UiAnchor::TopLeft, 280.f, 130.f, 16.f, 16.f,
+                              "PLAYER", sos::UiPanelMode::Passive)) {
+        ui.progressBar("HP", hp / maxHp, {0.90f, 0.26f, 0.24f}, "85 / 100");
+        if (ui.beginHStack("Bar", 30.f)) {
+            if (ui.button("INVENTORY", 0.f, true)) showBag = !showBag;
+            ui.badge("LVL 7", {0.96f, 0.68f, 0.30f});
+            ui.endHStack();
+        }
+        ui.endPanel();
+    }
+
+    // Escape hatch for custom widgets with built-in hit-testing, drag & tooltips:
+    auto rect = ui.allocateRect(120.f, 40.f);
+    if (auto st = ui.interact("SkillSlot", rect); st.clicked) castSkill();
+    ui.tooltip("Click to cast");
+}
 ```
 
-### Headless CTest Suites (No GPU Required)
+#### Declarative JSON UI (`UiDocument` + `UiBindings`)
 
-| Suite | Coverage |
+Author `.ui.json` screens visually in SOS Studio's UI Designer (or by hand), bind live C++ state/callbacks, and optionally hot-reload on disk edits:
+
+```cpp
+auto loaded = sos::UiDocument::loadFile("Assets/ui/hud.ui.json", &cache);
+sos::UiBindings bindings;
+bindings.bindFloat("hp_bar", &hpFraction);
+bindings.onClick("play_btn", [&] { startMatch(); });
+bindings.bindCustom("minimap_slot", [&](sos::UiContext &ui, sos::UiRect r) {
+    drawMinimap(ui.canvas(), r);
+});
+
+// Inside Scene::drawUi(sos::UiContext &ui):
+loaded.document->reloadIfModified(&cache);
+loaded.document->draw(ui, bindings);
+```
+
+Set `gfx.showHostBar = false` and `gfx.enableHostHotkeys = false` on `GraphicsSettings` when shipping a game with its own menus and HUD.
+
+---
+
+### 9. Input, `GameHost` Controls, Logging & Profiling
+
+Headers: [`GameHost.hpp`](include/game/GameHost.hpp) · [`GraphicsSettings.hpp`](include/render/GraphicsSettings.hpp) · [`GameInput.hpp`](include/game/GameInput.hpp) · [`InputMap.hpp`](include/input/InputMap.hpp) · [`Log.hpp`](include/core/Log.hpp) · [`Profile.hpp`](include/core/Profile.hpp)
+
+- **Input:** Read `scene().input` for movement axes (`movement.forward/right/sprint`), mouse position/deltas (`mouseX/Y`, `lookX/Y`, `scrollX/Y`, `mouseLeft/Right/Middle`), gamepad axes/triggers (`gamepadMoveX/Y`, `gamepadLookX/Y`), and named actions configured on `host.inputMap()` (`input.actionPressed("Dash")`).
+- **Built-in `GameHost` controls:**
+
+| Input | Action |
 | --- | --- |
-| **`SosDeterminism`** | Bit-exact seed isolation, repeatable terrain/biome/cave generation, chunk seam parity, physics stability, camera basis, fixed clock, and temporal replay |
-| **`SosSimulation`** | Repeated multi-chunk movement, streaming/eviction budgets, physics impulses, and pool/queue bounds stress tests |
-| **`SosScenes`** | Entity/behavior lifecycle, `O(1)` lookup, parent-child hierarchy caching & cascade destroy, re-entrancy-safe `Scene::clear()`, `Quat`/`Mat4`, `Animator`, `TextureLoader` (sRGB/linear), `FontLoader` (TrueType `.ttf` baking & `wrapText`), `ObjLoader` (`.obj`/`.mtl` + `d`/`Tr`), `GltfLoader` (`.glb` PBR, `alphaMode`, skeletons, animations, cyclic-node & bounds rejection), `AnimationPlayer` SLERP cross-fading & bone matrices, `AssetCache`, `AssetPaths::resolveWithin` traversal sandboxing, `ParticleEmitterComponent` determinism/bursts/bounce/presets, `TrailComponent`, `TimeOfDay`, `Frustum`, raycasts, `CameraRig::worldToScreen`, `UiContext` anchors/stacks/grids/modals/dropdowns/`textInput`/`interact()`, `UiDocument` JSON parse/serialize/bindings/security/`reloadIfModified`, `Projection`/`FrameSize`/`DynamicScaler`, and streamed-scene disposal |
-| **`SosAudio`** | Offline WAV (8/16/24/32-bit float + malformed-chunk/NaN safety) decoding, `SoundSynth`, `AssetCache::sound`, 44.1→48 kHz Hermite resampling, 3D panning/attenuation/air-absorption, Doppler shifts, Cave & 96 kHz reverb tails, per-voice Biquad filtering, bus mute isolation, 64-voice stealing, Master soft limiter, SPSC RT-safety, and `SceneAudio`/`AudioSourceComponent` lifecycle |
-| **`SosEngineLink`** | Headless compile/link smoke test for `SosEngineLib` platform backends (`AudioDevice`, `GameHost`, `FrameSize`, `NOMINMAX` hygiene, and stack-footprint bounds) |
-| **`SosEditor`** | Headless Studio suite covering Undo/Redo, Gizmo math, PIE snapshot round-trip, `.sosproj`/Assets/Prefabs/Materials, M3 Effects/Audio, M4 Terrain/DebugVis/UiDesigner, and M5 `BehaviorRegistry`/`ScriptBehavior`/`DataDrivenScene`/`ProjectExporter` |
+| **W A S D / Arrows / Shift / Space** | `input.movement`, `input.jump` |
+| **Mouse + LMB** | Captured look in `CameraMode::FirstPerson`, or `input.fire` in Third-Person / Top-Down |
+| **F1 / Esc** | Release mouse & toggle built-in 4-tab Settings Menu (Graphics, Post, Audio, Controls; persists to `GraphicsSettings::settingsPath`) |
+| **1 – 9 / R** | Switch scenes in `SceneManager` / reload current scene *(when `enableHostHotkeys = true`)* |
+| **F3 / Shift+F3 / F4** | Toggle live stats overlay / cycle render scale (`100 → 85 → 75 → 50%`) / cycle AA *(when `debugOverlay = true`)* |
 
-### Launching SOS Studio & Standalone Runtime
+- **Logging (`spdlog`):** Call `SOS_LOG_INFO("...")`, `SOS_LOG_WARN("...")`, `SOS_LOG_ERROR("...")`, `SOS_LOG_DEBUG("...")` (captured in SOS Studio's Console ring buffer).
+- **Profiling (Tracy):** Configure with `-DSOS_ENABLE_TRACY=ON` and annotate code with `SOS_PROFILE_FRAME()`, `SOS_PROFILE_SCOPE()`, or `SOS_PROFILE_SCOPE_N("PassName")` (zero-overhead no-ops when `OFF`).
+
+---
+
+### 10. Serialization, `SosRuntime` & Streamed Procedural Worlds
+
+Headers: [`SceneSerializer.hpp`](include/scene/SceneSerializer.hpp) · [`DataDrivenScene.hpp`](include/game/DataDrivenScene.hpp) · [`ProceduralWorld.hpp`](include/scene/ProceduralWorld.hpp)
+
+- **JSON Scene Save/Load:** `SceneSerializer::saveFile("Scenes/Main.sos.json", scene, assetRoot)` and `SceneSerializer::loadFile(...)` round-trip lighting, post settings, camera rig, hierarchies, transforms, meshes/materials, glTF models, terrains, colliders, rigid bodies, character controllers, lights, audio sources, NavAgents, particles, trails, and `ScriptComponent`s.
+- **Standalone Data-Driven Player (`SosRuntime`):**
+  ```powershell
+  .\build\Release\SosRuntime.exe --manifest path\to\game.sos.json
+  .\build\Release\SosRuntime.exe --manifest path\to\game.sos.json --smoke-test
+  ```
+- **Procedural Worlds:** Call `enableWorld(seeds, radiusChunks, budgetPerTick)` inside `Scene::build()` to stream deterministic multi-biome Marching Cubes chunks around the camera (`procedural->nextEpoch()` advances temporal epochs).
+
+---
+
+## Using SOS Studio (`SosEditor`)
+
+### CLI Options
+
 ```powershell
-.\build\Release\SosEditor.exe                  # Launch SOS Studio desktop IDE
-.\build\Release\SosEditor.exe --smoke-test     # 60-frame GPU smoke verification
-.\build\Release\SosRuntime.exe --manifest path\to\game.sos.json --smoke-test
+.\build\Release\SosEditor.exe                                 # Default Vulkan (Metal on macOS)
+.\build\Release\SosEditor.exe --gl                            # Force OpenGL backend
+.\build\Release\SosEditor.exe --project path\to\My.sosproj    # Open project workspace
+.\build\Release\SosEditor.exe --open path\to\Main.sos.json    # Open scene on startup
+.\build\Release\SosEditor.exe --smoke-test                    # 60-frame GPU smoke test
+.\build\Release\SosEditor.exe --smoke-test --dump-frame f.ppm # Capture rendered frame to PPM
 ```
 
-### CMake Build Options & Sanitizers
+### Core Workspace & Shortcuts
+
+SOS Studio provides a docked native UI (`Roboto` typography) with Hierarchy, Filament 3D Viewport (`Wire | Solid | LookDev | Render` + draw/triangle stats + X-ray gizmos), Inspector, Assets Window (drag-and-drop), Effects & 1-Click Look Presets (`Neutral Studio`, `Stylized`, `Realistic Cinema`), Terrain Sculpt/Paint Editor, Visual `.ui.json` Designer, Jolt/NavMesh Debug Overlays, Console, and **File → Export Game...**.
+
+| Shortcut | Action |
+| --- | --- |
+| **RMB + WASD / Q E** | Fly viewport camera (Alt+LMB Orbit, MMB Pan, Scroll Zoom) |
+| **Q / W / E / R** | Select / Move / Rotate / Scale gizmo |
+| **X / G / F / Z** | Toggle World/Local space / Snap / Focus selected / Cycle viewport shading |
+| **F5 / F6** | Start or Stop Play-in-Editor (PIE) / Pause PIE |
+| **Ctrl+N / O / S / Shift+S** | New / Open / Save / Save As scene |
+| **Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z)** | Undo / Redo |
+| **Ctrl+D / Delete** | Duplicate / Delete selected entity |
+
+---
+
+## CMake Options, Tests & CI
+
+### CMake Options
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `SOS_BUILD_TESTS` | `ON` (top-level) | Build headless CTest suites and optional native GPU/input targets |
-| `SOS_ENABLE_WARNINGS` | `ON` (top-level) | Enable `-Wall -Wextra` (Clang/GCC) or `/W4 /permissive- /Zc:__cplusplus /utf-8` (MSVC) |
-| `SOS_ENABLE_IPO` | `OFF` | Enable Link-Time Optimization (IPO/LTO) for `Release`/`RelWithDebInfo` builds |
-| `SOS_ENABLE_ASAN` | `OFF` | Enable AddressSanitizer (Clang/GCC) |
-| `SOS_ENABLE_UBSAN` | `OFF` | Enable UndefinedBehaviorSanitizer (Clang/GCC) |
-| `SOS_ENABLE_TSAN` | `OFF` | Enable ThreadSanitizer (Clang/GCC; mutually exclusive with ASan/UBSan) |
-| `SOS_NATIVE_CPU` | `OFF` | Tune for local CPU (`-mcpu=native` on ARM64, `-march=native` on x86) |
+| `SOS_BUILD_TESTS` | `ON` (top-level) | Build the 7 headless CTest suites and `SosGpuTests` target |
+| `SOS_BUILD_EDITOR` | `ON` (top-level) | Build `SosEditorLib` and `SosEditor` (SOS Studio) |
+| `SOS_BUILD_RUNTIME` | `ON` (top-level) | Build standalone `SosRuntime` player |
+| `SOS_ENABLE_WARNINGS` | `ON` (top-level) | `/W4 /permissive- /Zc:__cplusplus /utf-8` (MSVC) or `-Wall -Wextra` (Clang/GCC) |
+| `SOS_ENABLE_IPO` | `OFF` | Enable LTO/IPO on `Release` / `RelWithDebInfo` |
+| `SOS_ENABLE_TRACY` | `OFF` | Fetch and link Tracy Profiler `v0.11.1` |
+| `SOS_ENABLE_ASAN` / `UBSAN` / `TSAN` | `OFF` | Enable sanitizers on Clang/GCC (`TSAN` is mutually exclusive with `ASAN`/`UBSAN`) |
+| `SOS_NATIVE_CPU` | `OFF` | Enable `-mcpu=native` / `-march=native` on non-MSVC compilers |
+| `SOS_FILAMENT_DIR` | `${CMAKE_BINARY_DIR}/_deps/filament` | Override path to a pre-extracted Filament SDK |
+| `SOS_FILAMENT_VERSION` | `v1.82.0` | Filament release tag to auto-download if `SOS_FILAMENT_DIR` is absent |
 
-Example sanitizer verification on macOS Apple Silicon:
+### Running Test Suites
 
+**Headless CTest suites (7/7, no GPU required):**
 ```sh
-cmake -S "SOS Engine Core" -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DSOS_ENABLE_ASAN=ON -DSOS_ENABLE_UBSAN=ON
-cmake --build build-asan --parallel
-ctest --test-dir build-asan --output-on-failure
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-### Continuous Integration (3-OS Matrix)
+| Suite | Coverage |
+| --- | --- |
+| **`SosDeterminism`** | Bit-exact seed routing, procedural terrain/biome/cave determinism, fixed clock, camera math |
+| **`SosSimulation`** | Multi-chunk streaming/eviction budgets, physics stability, pool/queue stress tests |
+| **`SosScenes`** | EnTT lifecycle, O(1) UUID lookup, hierarchies, OBJ/glTF/texture/font loaders, `AssetPaths` sandboxing, `NavMesh`, particles/trails, `UiContext`/`UiDocument`, `SceneSerializer` |
+| **`SosPhysics`** | Jolt rigid bodies, shapes, 32-bit layer masks, `CharacterVirtual`, 1:1 `TerrainAsset` `HeightFieldShape` + holes, raycasts/sweeps/overlaps |
+| **`SosAudio`** | `miniaudio` headless `noDevice` backend, 3D spatialization, 5 mix buses, `SceneAudio`/`AudioSourceComponent` lifecycle |
+| **`SosEngineLink`** | `SosEngineLib` link/ABI hygiene, `GameHost`/`FrameSize` sanity, `NOMINMAX` & stack bounds |
+| **`SosEditor`** | Undo/Redo, gizmos, PIE snapshot round-trip, `.sosproj`/Assets/Prefabs/Materials, Effects, Terrain brushes, Visual UI Designer, `BehaviorRegistry`, `DataDrivenScene`, `ProjectExporter` |
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) automatically builds `SosCore`, `SosEngineLib`, and all test targets and runs the headless CTest suites on **macOS Apple Silicon (`macos-15`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 GCC (`ubuntu-24.04`)**, plus dedicated macOS **ASan + UBSan** and **TSan** jobs.
-
-### Optional Native GPU & Input Suites
-
-Build and run `SosGpuTests` explicitly on a desktop with an OpenGL 3.3 Core driver:
-
-```sh
-cmake --build build --target SosGpuTests --parallel
-./build/SosGpuTests
+**GPU verification suite (optional, requires desktop GPU driver):**
+```powershell
+cmake --build build --config Release --target SosGpuTests --parallel
+.\build\Release\SosGpuTests.exe        # Vulkan (Metal on macOS)
+.\build\Release\SosGpuTests.exe --gl   # OpenGL parity check
 ```
+`SosGpuTests` runs 90 frames across PBR, Toon, Wireframe, Terrain, IBL, DebugDraw, Offscreen RenderTarget, and TrueType HUD text, validating GPU pixel readbacks on both backends.
 
-`SosGpuTests` verifies framebuffer readbacks for shadows, moving lights, picking across `100/85/75/50%` scales & 2× DPI, native HUD sharpness, 200-resize churn, HDR/sRGB ramp, MSAA/FXAA, procedural PBR, bloom, 2-cascade shadows, reflection probes, planar water, SSAO, frustum culling, auto-instancing, culling/winding, depth pre-pass, UV-mapped OBJ, Normal/Parallax/Emissive maps, GPU skeletal skinning & skinned shadows, Alpha-Cutout perforated shadows, back-to-front sorted glass, 2,000 instanced HDR particles in 1 batch, 3D ribbon trails, analytic height fog & dynamic sky, UI v2 textured images & 9-slice (sRGB passthrough & `topDown` orientation), TrueType `FontAsset` rendering, SDF circles/radial arcs/gradients/shadows, Z-layer isolation, **0 live GL objects after shutdown** (`glIs*` driver queries), native audio output lifecycle, and a 90-frame `GameHost` smoke test.
-
-On macOS, `SosMouseTests` and `SosWindowKeysTests` are also available as optional targets.
+**CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Release builds + all 7 CTest suites across **macOS Apple Silicon (`macos-15`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 GCC (`ubuntu-24.04`)**, plus dedicated macOS **ASan + UBSan** and **TSan** jobs.
 
 ---
 
 ## Repository Layout
 
 ```text
-SOS Engine Core/
-├── .github/workflows/ci.yml # 3-OS CI matrix (macOS ARM64, Windows MSVC, Linux GCC + Sanitizers)
-├── CMakeLists.txt           # SosCore, SosEngineLib, sanitizer/LTO options, and test targets
-├── include/
-│   ├── assets/              # AssetCache, AssetPaths, FontAsset/FontLoader, ModelAsset, ModelLoader, TextureLoader
-│   ├── audio/               # AudioClip, AudioDevice, AudioDsp, AudioLoader, AudioMixer, SoundSynth
-│   ├── core/                # Math (Vec3/Quat/Mat4), FixedClock, WorldState, SeedRouter, EventQueue
-│   ├── game/                # GameHost, GameInput, CharacterMotor, HudCanvas, UiContext, UiDocument, SettingsMenu, ...
-│   ├── input/               # GameWindowInput, RelativeMouse, MovementKeys, Command, InputMap
-│   ├── mesh/                # PrimitiveFactory, MarchingCubes, ChunkMesher
-│   ├── pcg/                 # Biome/Terrain/Cave/Structure/Flora generators, Noise, TemporalEngine
-│   ├── physics/             # PhysicsEngine, CollisionWorld, RigidBody, Solver, Ray
-│   ├── player/              # FirstPersonController, PlayerState
-│   ├── render/              # Renderer, MaterialAsset, GraphicsSettings, PostSettings, Frustum, SkyProbe, ...
-│   ├── scene/               # Scene, Entity, Behavior, AnimationPlayer, ParticleEmitter, Trail, TimeOfDay, ...
-│   └── world/               # ChunkStreamer
-├── src/                     # Implementations matching include/ (plus platform AudioDevice/Mouse/Surface)
-├── editor/                  # SOS Studio IDE (SosEditorLib + SosEditor)
-├── runtime/                 # Thin standalone SosRuntime executable (zero editor code)
-├── third_party/             # Privately vendored stb_image.h & stb_truetype.h (internal only, never in public headers)
-├── tests/                   # Headless CTests + SosGpuTests + macOS input suites
-└── docs/                    # Lighting comparisons (docs/lighting/) and Apple M4 benchmarks (docs/perf/)
+SOS-Engine/
+├── assets/fonts/           # Bundled Roboto-Regular.ttf
+├── cmake/
+│   ├── Dependencies.cmake  # Filament SDK, SDL3, Jolt, EnTT, GLM, JSON, spdlog, Recast, Tracy
+│   └── FilamentMaterials.cmake
+├── docs/
+│   ├── sos_v2_architecture_blueprint.pdf
+│   └── sos_v2_phase0_6_implementation_plan.pdf
+├── editor/                 # SOS Studio v2 (SosEditorLib + SosEditor)
+├── include/                # Public C++20 headers (ai, assets, audio, core, game, input, mesh, pcg, physics, platform, render, scene, world)
+├── materials/              # 10 Filament .mat sources compiled by matc
+├── runtime/                # Standalone SosRuntime entry point
+├── src/                    # SosCore & SosEngineLib implementations
+├── tests/                  # 7 headless CTest suites + SosGpuTests
+├── third_party/            # Vendored miniaudio.h, stb_image.h, stb_truetype.h
+├── CMakeLists.txt
+├── LICENSE
+└── THIRD_PARTY_NOTICES.md
 ```
 
 ---
 
-## License
+## Current v2 Scope & Notes
 
-SOS Engine Core is distributed under the [MIT License](LICENSE). Retain the copyright and license notice when redistributing the engine. SFML carries its own license.
+- **VFX GPU passes:** `ParticleEmitterComponent` and `TrailComponent` simulate deterministically on CPU (`Scene::tick()` / `Scene::stepEffects()`) and serialize in `.sos.json`, while their Filament billboard/ribbon GPU draw passes are scheduled as a follow-up upgrade.
+- **Skeletal animation:** For rigged/animated characters on `v2-filament`, attach `GltfModelComponent` (uses Filament's native `gltfio` skinning and animation system directly).
+- **Test-only legacy dependency:** `SosSimulationTests` still links `sfml-window`; `SosEngineLib`, `SosEditor`, and `SosRuntime` run exclusively on **SDL3** and **Google Filament**.
+
+---
+
+## License & Third-Party Notices
+
+SOS Engine Core is released under the **MIT License** — see [`LICENSE`](LICENSE).
+All linked open-source libraries use permissive licenses (Apache 2.0, MIT, zlib, BSD-3, MIT-0); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
