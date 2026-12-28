@@ -42,24 +42,20 @@ class RingBufferSink final : public spdlog::sinks::base_sink<std::mutex> {
     void flush_() override {}
 };
 
+std::mutex &loggerMutex() {
+    static std::mutex m;
+    return m;
+}
+
 std::shared_ptr<spdlog::logger> &activeLogger() {
     static std::shared_ptr<spdlog::logger> logger;
     return logger;
 }
 
-std::shared_ptr<spdlog::logger> ensureLogger() {
-    auto &lg = activeLogger();
-    if (!lg)
-        Log::init();
-    return lg;
-}
-
-} // namespace
-
-void Log::init(std::string_view appName) {
+std::shared_ptr<spdlog::logger> initLocked(std::string_view appName) {
     auto &lg = activeLogger();
     if (lg)
-        return;
+        return lg;
     auto consoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     consoleSink->set_pattern("[%H:%M:%S] [%^%l%$] %v");
     auto ringSink = std::make_shared<RingBufferSink>();
@@ -67,9 +63,26 @@ void Log::init(std::string_view appName) {
     lg = std::make_shared<spdlog::logger>(std::string(appName), sinks.begin(), sinks.end());
     lg->set_level(spdlog::level::debug);
     spdlog::set_default_logger(lg);
+    return lg;
+}
+
+std::shared_ptr<spdlog::logger> ensureLogger() {
+    std::lock_guard lock(loggerMutex());
+    auto &lg = activeLogger();
+    if (!lg)
+        return initLocked("SOS");
+    return lg;
+}
+
+} // namespace
+
+void Log::init(std::string_view appName) {
+    std::lock_guard lock(loggerMutex());
+    initLocked(appName);
 }
 
 void Log::shutdown() {
+    std::lock_guard lock(loggerMutex());
     activeLogger().reset();
     spdlog::shutdown();
 }

@@ -33,6 +33,8 @@ class Scene {
     std::uint64_t sceneGeneration = 0;
     std::uint32_t dispatchDepth = 0;
     FixedClock clock;
+    GameInput latchedFixedInput_;
+    bool hasLatchedEdges_ = false;
     std::optional<std::string> requestedScene_;
     bool requestedQuit_ = false;
 
@@ -87,8 +89,8 @@ class Scene {
     void flushDestroyed();
     /// O(1) lookup by entity ID. Returns invalid Entity if destroyed or unknown.
     Entity find(std::uint64_t) const;
-    /// Finds the first active entity with matching name, or invalid Entity.
-    Entity findByName(std::string_view name) const;
+    /// Finds the first entity with matching name (skipping inactive entities unless includeInactive is true).
+    Entity findByName(std::string_view name, bool includeInactive = false) const;
     /// Resolves and caches the entity's world transform across any parent-child hierarchy.
     WorldTransform worldTransform(const Entity &, bool interpolated = false) const;
     /// Updates dirty worldMatrix caches across the entity hierarchy.
@@ -123,7 +125,8 @@ class Scene {
 inline Entity Behavior::entity() const { return Entity{ownerHandle_, ownerScene_}; }
 
 inline bool Entity::valid() const {
-    return scene_ != nullptr && handle_ != entt::null && scene_->registry().valid(handle_);
+    return scene_ != nullptr && handle_ != entt::null && scene_->registry().valid(handle_) &&
+           !scene_->registry().all_of<PendingDestroyComponent>(handle_);
 }
 
 inline std::uint64_t Entity::uuid() const {
@@ -137,9 +140,7 @@ inline const std::string &Entity::name() const {
 }
 
 inline bool Entity::active() const {
-    if (!valid() || has<PendingDestroyComponent>())
-        return false;
-    return scene_->registry().get<TagComponent>(handle_).active;
+    return valid() && scene_->registry().get<TagComponent>(handle_).active;
 }
 
 inline TransformComponent &Entity::transform() {

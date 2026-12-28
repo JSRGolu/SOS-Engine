@@ -40,11 +40,15 @@ inline DVec3 unitD(DVec3 v, DVec3 fallback = {0.0, 1.0, 0.0}) {
 }
 
 inline double smooth(double lo, double hi, double v) {
+    if (std::abs(hi - lo) <= 1e-12)
+        return v < lo ? 0.0 : 1.0;
     const double t = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
 
 inline float smooth(float lo, float hi, float v) {
+    if (std::abs(hi - lo) <= 1e-7f)
+        return v < lo ? 0.0f : 1.0f;
     const float t = std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
@@ -64,9 +68,18 @@ struct Box {
     bool operator==(const Box &) const = default;
 };
 
+inline Quat safeNormalize(Quat q) {
+    if (!std::isfinite(q.w) || !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z))
+        return Quat{1.f, 0.f, 0.f, 0.f};
+    const float lenSq = glm::dot(q, q);
+    if (!std::isfinite(lenSq) || lenSq < 1e-12f)
+        return Quat{1.f, 0.f, 0.f, 0.f};
+    return glm::normalize(q);
+}
+
 inline Quat eulerToQuat(Vec3 eulerRad) { return glm::quat(eulerRad); }
 
-inline Vec3 quatToEuler(Quat q) { return glm::eulerAngles(glm::normalize(q)); }
+inline Vec3 quatToEuler(Quat q) { return glm::eulerAngles(safeNormalize(q)); }
 
 inline Quat quatFromAxisAngle(Vec3 axis, float radians) {
     const float l = glm::length(axis);
@@ -76,7 +89,8 @@ inline Quat quatFromAxisAngle(Vec3 axis, float radians) {
 }
 
 inline Quat slerp(Quat a, Quat b, float t) {
-    return glm::slerp(glm::normalize(a), glm::normalize(b), std::clamp(t, 0.f, 1.f));
+    const float clampedT = std::isfinite(t) ? std::clamp(t, 0.f, 1.f) : 0.f;
+    return glm::slerp(safeNormalize(a), safeNormalize(b), clampedT);
 }
 
 inline Vec3 rotateVec(Quat q, Vec3 v) { return q * v; }

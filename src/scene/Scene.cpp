@@ -1,6 +1,8 @@
 #include "scene/Scene.hpp"
+#include "ai/NavAgentComponent.hpp"
 #include "core/Profile.hpp"
 #include "scene/BehaviorRegistry.hpp"
+#include "scene/CharacterControllerComponent.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -21,11 +23,25 @@ void Scene::clear() {
     if (physics)
         physics->clear();
     navMesh.reset();
+    procedural.reset();
+    terrain.regenerate(Seeds{});
     registry_.clear();
     uuidMap_.clear();
     previous.clear();
     next = 1;
     cameraTarget = 0;
+    lighting = SceneLighting{};
+    rig = CameraRig{};
+    {
+        IAudioBackend *attachedAudio = audio.engine();
+        audio.stopAll(0.015f, true);
+        audio = SceneAudio{};
+        if (attachedAudio)
+            audio.attach(attachedAudio);
+    }
+    input = {};
+    latchedFixedInput_ = {};
+    hasLatchedEdges_ = false;
     requestedScene_.reset();
     requestedQuit_ = false;
     clock.reset();
@@ -72,13 +88,15 @@ Entity Scene::find(std::uint64_t id) const {
     auto it = uuidMap_.find(id);
     if (it == uuidMap_.end())
         return {};
-    Entity e{it->second, const_cast<Scene *>(this)};
-    return e.active() ? e : Entity{};
+    const entt::entity h = it->second;
+    if (!registry_.valid(h) || registry_.all_of<PendingDestroyComponent>(h))
+        return {};
+    return Entity{h, const_cast<Scene *>(this)};
 }
 
-Entity Scene::findByName(std::string_view name) const {
+Entity Scene::findByName(std::string_view name, bool includeInactive) const {
     for (auto &&[h, tag] : registry_.view<TagComponent>(entt::exclude<PendingDestroyComponent>).each()) {
-        if (tag.active && tag.name == name)
+        if ((includeInactive || tag.active) && tag.name == name)
             return Entity{h, const_cast<Scene *>(this)};
     }
     return {};
@@ -98,7 +116,7 @@ std::vector<Entity> Scene::entities() const {
 }
 
 void Scene::reparent(Entity child, std::uint64_t newParentId) {
-    if (!child.active())
+    if (!child.valid())
         return;
     auto &rel = child.get<RelationshipComponent>();
     if (rel.parent == newParentId)
@@ -130,7 +148,7 @@ void Scene::reparent(Entity child, std::uint64_t newParentId) {
 }
 
 void Scene::destroySubtree(Entity root) {
-    if (!root.active())
+    if (!root.valid())
         return;
     const std::uint64_t rootId = root.uuid();
     if (Entity p = root.parentId() ? find(root.parentId()) : Entity{}) {
@@ -142,7 +160,7 @@ void Scene::destroySubtree(Entity root) {
     while (!stack.empty()) {
         Entity cur = stack.back();
         stack.pop_back();
-        if (!cur.valid() || cur.has<PendingDestroyComponent>())
+        if (!cur.valid())
             continue;
         registry_.emplace<PendingDestroyComponent>(cur.handle_);
         cur.get<TagComponent>().active = false;
@@ -150,7 +168,7 @@ void Scene::destroySubtree(Entity root) {
         for (auto cid : rel.children) {
             if (auto it = uuidMap_.find(cid); it != uuidMap_.end()) {
                 Entity kid{it->second, this};
-                if (kid.valid() && !kid.has<PendingDestroyComponent>())
+                if (kid.valid())
                     stack.push_back(kid);
             }
         }
@@ -176,8 +194,10 @@ WorldTransform Scene::worldTransform(const Entity &e, bool interpolated) const {
     auto &tr = const_cast<Entity &>(e).get<TransformComponent>();
     const auto *rel = e.tryGet<RelationshipComponent>();
     const std::uint64_t pid = rel ? rel->parent : 0;
-    const bool hasBody = e.has<RigidBodyComponent>();
-    const bool useInterp = interpolated && interpolateTransforms && hasBody;
+    const bool hasSimBody = e.has<RigidBodyComponent>() ||
+                            e.has<CharacterControllerComponent>() ||
+                            e.has<NavAgentComponent>();
+    const bool useInterp = interpolated && interpolateTransforms;
 
     if (!useInterp) {
         WorldTransform parentWorld{};
@@ -202,7 +222,7 @@ WorldTransform Scene::worldTransform(const Entity &e, bool interpolated) const {
                               Vec3(tr.worldMatrix[1]), Vec3(tr.worldMatrix[2])};
     }
 
-    WorldTransform local = tr.interpolated(clock.alpha()).toWorld();
+    WorldTransform local = hasSimBody ? tr.interpolated(clock.alpha()).toWorld() : tr.toWorld();
     if (pid != 0) {
         if (Entity p = find(pid))
             return WorldTransform::compose(worldTransform(p, true), local);
@@ -212,13 +232,8 @@ WorldTransform Scene::worldTransform(const Entity &e, bool interpolated) const {
 
 void Scene::updateWorldTransforms() {
     SOS_PROFILE_SCOPE_N("Scene::updateWorldTransforms");
-    for (auto &&[h, tr] : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>).each()) {
-        Entity e{h, this};
-        WorldTransform wt = worldTransform(e, false);
-        tr.worldMatrix = wt.toMat4();
-        ++tr.worldVersion;
-        tr.dirty = false;
-    }
+    for (auto h : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>))
+        (void)worldTransform(Entity{h, this}, false);
 }
 
 void Scene::enableWorld(Seeds seeds, int radius, int budget) {
@@ -235,8 +250,10 @@ void Scene::startScripts() {
         snapshot.push_back(h);
 
     for (auto h : snapshot) {
-        if (sceneGeneration != gen || !registry_.valid(h))
+        if (sceneGeneration != gen)
             return;
+        if (!registry_.valid(h))
+            continue;
         Entity e{h, this};
         if (!e.active())
             continue;
@@ -246,18 +263,20 @@ void Scene::startScripts() {
                 BehaviorRegistry::global().attachToEntity(e, *sc);
             }
         }
-        if (auto *bc = e.tryGet<BehaviorComponent>()) {
-            const auto count = bc->instances.size();
-            for (std::size_t k = 0; k < count; ++k) {
-                if (sceneGeneration != gen || !e.active())
-                    break;
-                auto *b = bc->instances[k].get();
-                if (!b->started) {
-                    b->started = true;
-                    b->onStart();
-                    if (sceneGeneration != gen)
-                        return;
-                }
+        for (std::size_t k = 0;; ++k) {
+            if (sceneGeneration != gen)
+                return;
+            if (!e.active())
+                break;
+            auto *bc = e.tryGet<BehaviorComponent>();
+            if (!bc || k >= bc->instances.size())
+                break;
+            auto *b = bc->instances[k].get();
+            if (b && !b->started) {
+                b->started = true;
+                b->onStart();
+                if (sceneGeneration != gen)
+                    return;
             }
         }
     }
@@ -271,11 +290,10 @@ void Scene::fixed(double dt) {
     if (sceneGeneration != gen)
         return;
 
-    for (auto &&[h, tr, rb] : registry_.view<TransformComponent, RigidBodyComponent>(
-             entt::exclude<PendingDestroyComponent>).each()) {
-        (void)h;
-        (void)rb;
-        tr.snapshot();
+    for (auto &&[h, tr] :
+         registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>).each()) {
+        if (registry_.any_of<RigidBodyComponent, CharacterControllerComponent, NavAgentComponent>(h))
+            tr.snapshot();
     }
 
     std::vector<entt::entity> snapshot;
@@ -283,22 +301,26 @@ void Scene::fixed(double dt) {
         snapshot.push_back(h);
 
     for (auto h : snapshot) {
-        if (sceneGeneration != gen || !registry_.valid(h))
+        if (sceneGeneration != gen)
             return;
+        if (!registry_.valid(h))
+            continue;
         Entity e{h, this};
         if (!e.active())
             continue;
-        if (auto *bc = e.tryGet<BehaviorComponent>()) {
-            const auto count = bc->instances.size();
-            for (std::size_t k = 0; k < count; ++k) {
-                if (sceneGeneration != gen || !e.active())
-                    break;
-                auto *b = bc->instances[k].get();
-                if (b->started) {
-                    b->onFixedUpdate(dt);
-                    if (sceneGeneration != gen)
-                        return;
-                }
+        for (std::size_t k = 0;; ++k) {
+            if (sceneGeneration != gen)
+                return;
+            if (!e.active())
+                break;
+            auto *bc = e.tryGet<BehaviorComponent>();
+            if (!bc || k >= bc->instances.size())
+                break;
+            auto *b = bc->instances[k].get();
+            if (b && b->started) {
+                b->onFixedUpdate(dt);
+                if (sceneGeneration != gen)
+                    return;
             }
         }
     }
@@ -314,6 +336,33 @@ void Scene::tick(double dt, const GameInput &frame) {
         throw std::invalid_argument("Invalid frame delta");
     dt = std::min(dt, .2);
     input = frame;
+
+    auto latchEdge = [&](bool flag, bool &dst) {
+        if (flag) {
+            dst = true;
+            hasLatchedEdges_ = true;
+        }
+    };
+    latchEdge(frame.jump, latchedFixedInput_.jump);
+    latchEdge(frame.fire, latchedFixedInput_.fire);
+    latchEdge(frame.interact, latchedFixedInput_.interact);
+    latchEdge(frame.epoch, latchedFixedInput_.epoch);
+    latchEdge(frame.cameraToggle, latchedFixedInput_.cameraToggle);
+    latchEdge(frame.mouseLeft.pressed, latchedFixedInput_.mouseLeft.pressed);
+    latchEdge(frame.mouseLeft.released, latchedFixedInput_.mouseLeft.released);
+    latchEdge(frame.mouseRight.pressed, latchedFixedInput_.mouseRight.pressed);
+    latchEdge(frame.mouseRight.released, latchedFixedInput_.mouseRight.released);
+    latchEdge(frame.mouseMiddle.pressed, latchedFixedInput_.mouseMiddle.pressed);
+    latchEdge(frame.mouseMiddle.released, latchedFixedInput_.mouseMiddle.released);
+    for (const auto &[actionName, state] : frame.actions) {
+        if (state.pressed || state.released) {
+            auto &dst = latchedFixedInput_.actions[actionName];
+            dst.pressed |= state.pressed;
+            dst.released |= state.released;
+            hasLatchedEdges_ = true;
+        }
+    }
+
     {
         DispatchScope scope(*this);
         const std::uint64_t gen = sceneGeneration;
@@ -331,29 +380,75 @@ void Scene::tick(double dt, const GameInput &frame) {
             snapshot.push_back(h);
 
         for (auto h : snapshot) {
-            if (sceneGeneration != gen || !registry_.valid(h))
+            if (sceneGeneration != gen)
                 return;
+            if (!registry_.valid(h))
+                continue;
             Entity e{h, this};
             if (!e.active())
                 continue;
-            if (auto *bc = e.tryGet<BehaviorComponent>()) {
-                const auto count = bc->instances.size();
-                for (std::size_t k = 0; k < count; ++k) {
-                    if (sceneGeneration != gen || !e.active())
-                        break;
-                    auto *b = bc->instances[k].get();
-                    if (b->started) {
-                        b->onUpdate(dt);
-                        if (sceneGeneration != gen)
-                            return;
-                    }
+            for (std::size_t k = 0;; ++k) {
+                if (sceneGeneration != gen)
+                    return;
+                if (!e.active())
+                    break;
+                auto *bc = e.tryGet<BehaviorComponent>();
+                if (!bc || k >= bc->instances.size())
+                    break;
+                auto *b = bc->instances[k].get();
+                if (b && b->started) {
+                    b->onUpdate(dt);
+                    if (sceneGeneration != gen)
+                        return;
                 }
             }
         }
 
+        bool firstSubstep = true;
         clock.advance(dt, [&](double step) {
-            if (sceneGeneration == gen)
-                fixed(step);
+            if (sceneGeneration != gen)
+                return;
+            if (firstSubstep) {
+                firstSubstep = false;
+                if (hasLatchedEdges_) {
+                    input.jump |= latchedFixedInput_.jump;
+                    input.fire |= latchedFixedInput_.fire;
+                    input.interact |= latchedFixedInput_.interact;
+                    input.epoch |= latchedFixedInput_.epoch;
+                    input.cameraToggle |= latchedFixedInput_.cameraToggle;
+                    input.mouseLeft.pressed |= latchedFixedInput_.mouseLeft.pressed;
+                    input.mouseLeft.released |= latchedFixedInput_.mouseLeft.released;
+                    input.mouseRight.pressed |= latchedFixedInput_.mouseRight.pressed;
+                    input.mouseRight.released |= latchedFixedInput_.mouseRight.released;
+                    input.mouseMiddle.pressed |= latchedFixedInput_.mouseMiddle.pressed;
+                    input.mouseMiddle.released |= latchedFixedInput_.mouseMiddle.released;
+                    for (const auto &[actionName, state] : latchedFixedInput_.actions) {
+                        auto &dst = input.actions[actionName];
+                        dst.pressed |= state.pressed;
+                        dst.released |= state.released;
+                    }
+                    latchedFixedInput_ = {};
+                    hasLatchedEdges_ = false;
+                }
+            } else {
+                input.jump = false;
+                input.fire = false;
+                input.interact = false;
+                input.epoch = false;
+                input.cameraToggle = false;
+                input.mouseLeft.pressed = false;
+                input.mouseLeft.released = false;
+                input.mouseRight.pressed = false;
+                input.mouseRight.released = false;
+                input.mouseMiddle.pressed = false;
+                input.mouseMiddle.released = false;
+                for (auto &[actionName, state] : input.actions) {
+                    (void)actionName;
+                    state.pressed = false;
+                    state.released = false;
+                }
+            }
+            fixed(step);
         });
         if (sceneGeneration != gen)
             return;

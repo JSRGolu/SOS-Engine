@@ -20,6 +20,25 @@ struct WorldTransform {
     float determinant() const { return dot(col0, cross(col1, col2)); }
     float maxAxisScale() const { return std::max({length(col0), length(col1), length(col2)}); }
     Mat4 toMat4() const { return mat4FromColumns(col0, col1, col2, position); }
+    Vec3 extractScale() const { return {length(col0), length(col1), length(col2)}; }
+    Quat extractRotation() const {
+        const float sx = length(col0);
+        const float sy = length(col1);
+        const float sz = length(col2);
+        if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz) ||
+            sx < 1e-6f || sy < 1e-6f || sz < 1e-6f) {
+            return Quat{1.f, 0.f, 0.f, 0.f};
+        }
+        const Vec3 x = col0 / sx;
+        Vec3 y = col1 / sy;
+        y -= x * dot(x, y);
+        const float yLen = length(y);
+        if (!std::isfinite(yLen) || yLen < 1e-6f)
+            return Quat{1.f, 0.f, 0.f, 0.f};
+        y /= yLen;
+        const Vec3 z = cross(x, y);
+        return safeNormalize(glm::quat_cast(glm::mat3{x, y, z}));
+    }
     static WorldTransform compose(const WorldTransform &parent, const WorldTransform &local) {
         return {parent.transformPoint(local.position), parent.transformVector(local.col0),
                 parent.transformVector(local.col1), parent.transformVector(local.col2)};
@@ -65,15 +84,14 @@ struct TransformComponent {
         }
         return out;
     }
+    Quat localRotationQuat() const {
+        return orientation ? safeNormalize(*orientation) : eulerToQuat(rotation);
+    }
     Vec3 forward() const;
     Vec3 right() const;
     WorldTransform toWorld() const {
-        if (orientation) {
-            const glm::mat3 m = glm::mat3_cast(glm::normalize(*orientation));
-            return {position, m[0] * scale.x, m[1] * scale.y, m[2] * scale.z};
-        }
-        const auto r = right(), f = forward(), u = cross(r, f);
-        return {position, r * scale.x, u * scale.y, f * (-scale.z)};
+        const glm::mat3 m = glm::mat3_cast(localRotationQuat());
+        return {position, m[0] * scale.x, m[1] * scale.y, m[2] * scale.z};
     }
 };
 

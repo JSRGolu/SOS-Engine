@@ -40,6 +40,7 @@ class Entity {
     Entity(entt::entity handle, Scene *scene) : handle_(handle), scene_(scene) {}
 
     bool valid() const;
+    bool alive() const { return valid(); }
     explicit operator bool() const { return valid(); }
     bool operator==(const Entity &o) const { return handle_ == o.handle_ && scene_ == o.scene_; }
     bool operator!=(const Entity &o) const { return !(*this == o); }

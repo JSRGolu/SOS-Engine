@@ -1,11 +1,9 @@
 #include "scene/TransformComponent.hpp"
 namespace sos {
 Vec3 TransformComponent::forward() const {
-    return {std::sin(rotation.y) * std::cos(rotation.x), std::sin(rotation.x),
-            -std::cos(rotation.y) * std::cos(rotation.x)};
+    return rotateVec(localRotationQuat(), Vec3{0.f, 0.f, -1.f});
 }
 Vec3 TransformComponent::right() const {
-    Vec3 horizontal{std::cos(rotation.y), 0, std::sin(rotation.y)};
-    return horizontal * std::cos(rotation.z) + cross(horizontal, forward()) * std::sin(rotation.z);
+    return rotateVec(localRotationQuat(), Vec3{1.f, 0.f, 0.f});
 }
 } // namespace sos
