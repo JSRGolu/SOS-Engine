@@ -1,10 +1,13 @@
 #include "scene/SceneSerializer.hpp"
+#include "ai/NavAgentComponent.hpp"
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
+#include "core/Log.hpp"
 #include "mesh/PrimitiveFactory.hpp"
 #include "scene/CharacterControllerComponent.hpp"
+#include "scene/InstancedMeshComponent.hpp"
 #include "scene/JsonHelpers.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
@@ -12,200 +15,182 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <limits>
-#include <map>
-#include <sstream>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
-#include <variant>
 #include <vector>
 
 namespace sos::SceneSerializer {
 namespace {
 
-// --- Minimal zero-dependency JSON DOM & recursive-descent parser ---
-struct JsonVal {
-    using Arr = std::vector<JsonVal>;
-    using Obj = std::map<std::string, JsonVal>;
-    std::variant<std::nullptr_t, bool, std::uint64_t, double, std::string, Arr, Obj> v = nullptr;
+constexpr std::uintmax_t kMaxSceneBytes = 64ull * 1024ull * 1024ull;
 
-    bool isObj() const { return std::holds_alternative<Obj>(v); }
-    bool isArr() const { return std::holds_alternative<Arr>(v); }
-    bool isNum() const {
-        return std::holds_alternative<double>(v) || std::holds_alternative<std::uint64_t>(v);
-    }
-    bool isBool() const { return std::holds_alternative<bool>(v); }
-    bool isStr() const { return std::holds_alternative<std::string>(v); }
+float sf(float v, float fb = 0.f) { return std::isfinite(v) ? v : fb; }
+double sd(double v, double fb = 0.0) { return std::isfinite(v) ? v : fb; }
 
-    double asDouble() const {
-        if (std::holds_alternative<double>(v))
-            return std::get<double>(v);
-        if (std::holds_alternative<std::uint64_t>(v))
-            return double(std::get<std::uint64_t>(v));
-        return 0.0;
-    }
+nlohmann::json jVec3(Vec3 v) {
+    return nlohmann::json::array({sf(v.x), sf(v.y), sf(v.z)});
+}
 
-    const JsonVal *get(const std::string &k) const {
-        if (!isObj())
-            return nullptr;
-        const auto &o = std::get<Obj>(v);
-        auto it = o.find(k);
-        return it == o.end() ? nullptr : &it->second;
+nlohmann::json jQuat(Quat q) {
+    return nlohmann::json::array({sf(q.x), sf(q.y), sf(q.z), sf(q.w, 1.f)});
+}
+
+const nlohmann::json *jGet(const nlohmann::json &obj, const char *key) {
+    if (!obj.is_object())
+        return nullptr;
+    auto it = obj.find(key);
+    return it == obj.end() ? nullptr : &(*it);
+}
+
+double jDouble(const nlohmann::json &obj, const char *key, double fb = 0.0) {
+    if (const auto *p = jGet(obj, key); p && p->is_number()) {
+        double d = p->get<double>();
+        return std::isfinite(d) ? d : fb;
     }
-    double num(const std::string &k, double fb = 0.0) const {
-        if (auto *p = get(k); p && p->isNum()) {
-            double d = p->asDouble();
-            return std::isfinite(d) ? d : fb;
-        }
+    return fb;
+}
+
+float jFloat(const nlohmann::json &obj, const char *key, float fb = 0.f) {
+    double d = jDouble(obj, key, double(fb));
+    if (!std::isfinite(d))
         return fb;
-    }
-    float flt(const std::string &k, float fb = 0.f) const {
-        double d = num(k, double(fb));
-        if (!std::isfinite(d))
-            return fb;
-        double clamped = std::clamp(d, double(std::numeric_limits<float>::lowest()),
-                                    double(std::numeric_limits<float>::max()));
-        return float(clamped);
-    }
-    int i32(const std::string &k, int fb = 0) const {
-        double d = num(k, double(fb));
+    double clamped = std::clamp(d, double(std::numeric_limits<float>::lowest()),
+                                double(std::numeric_limits<float>::max()));
+    return float(clamped);
+}
+
+int jInt(const nlohmann::json &obj, const char *key, int fb = 0) {
+    if (const auto *p = jGet(obj, key); p && p->is_number()) {
+        if (p->is_number_integer()) {
+            std::int64_t v = p->get<std::int64_t>();
+            return int(std::clamp<std::int64_t>(v, std::numeric_limits<int>::min(),
+                                                std::numeric_limits<int>::max()));
+        }
+        double d = p->get<double>();
         if (!std::isfinite(d))
             return fb;
         double clamped = std::clamp(d, double(std::numeric_limits<int>::min()),
                                     double(std::numeric_limits<int>::max()));
         return int(std::llround(clamped));
     }
-    std::uint32_t u32(const std::string &k, std::uint32_t fb = 0) const {
-        if (auto *p = get(k); p && std::holds_alternative<std::uint64_t>(p->v)) {
-            std::uint64_t val = std::get<std::uint64_t>(p->v);
+    return fb;
+}
+
+std::uint32_t jU32(const nlohmann::json &obj, const char *key, std::uint32_t fb = 0) {
+    if (const auto *p = jGet(obj, key); p && p->is_number()) {
+        if (p->is_number_unsigned()) {
+            std::uint64_t v = p->get<std::uint64_t>();
             return std::uint32_t(
-                std::min<std::uint64_t>(val, std::numeric_limits<std::uint32_t>::max()));
+                std::min<std::uint64_t>(v, std::numeric_limits<std::uint32_t>::max()));
         }
-        double d = num(k, double(fb));
+        if (p->is_number_integer()) {
+            std::int64_t v = p->get<std::int64_t>();
+            if (v < 0)
+                return 0u;
+            return std::uint32_t(
+                std::min<std::uint64_t>(std::uint64_t(v), std::numeric_limits<std::uint32_t>::max()));
+        }
+        double d = p->get<double>();
         if (!std::isfinite(d))
             return fb;
         double clamped = std::clamp(d, 0.0, double(std::numeric_limits<std::uint32_t>::max()));
         return std::uint32_t(std::llround(clamped));
     }
-    std::uint64_t u64(const std::string &k, std::uint64_t fb = 0) const {
-        if (auto *p = get(k)) {
-            if (std::holds_alternative<std::uint64_t>(p->v))
-                return std::get<std::uint64_t>(p->v);
-            if (std::holds_alternative<double>(p->v)) {
-                double d = std::get<double>(p->v);
-                if (!std::isfinite(d) || d < 0.0)
-                    return fb;
-                constexpr double maxSafe = 9007199254740991.0; // 2^53 - 1
-                double clamped = std::min(d, maxSafe);
-                return std::uint64_t(std::llround(clamped));
+    return fb;
+}
+
+std::uint64_t jU64(const nlohmann::json &obj, const char *key, std::uint64_t fb = 0) {
+    if (const auto *p = jGet(obj, key); p && p->is_number()) {
+        if (p->is_number_unsigned())
+            return p->get<std::uint64_t>();
+        if (p->is_number_integer()) {
+            std::int64_t v = p->get<std::int64_t>();
+            return v < 0 ? fb : std::uint64_t(v);
+        }
+        double d = p->get<double>();
+        if (!std::isfinite(d) || d < 0.0)
+            return fb;
+        constexpr double maxSafe = 9007199254740991.0; // 2^53 - 1
+        return std::uint64_t(std::llround(std::min(d, maxSafe)));
+    }
+    return fb;
+}
+
+bool jBool(const nlohmann::json &obj, const char *key, bool fb = false) {
+    if (const auto *p = jGet(obj, key); p && p->is_boolean())
+        return p->get<bool>();
+    return fb;
+}
+
+std::string jStr(const nlohmann::json &obj, const char *key, std::string fb = {}) {
+    if (const auto *p = jGet(obj, key); p && p->is_string())
+        return p->get<std::string>();
+    return fb;
+}
+
+Vec3 jReadVec3(const nlohmann::json &obj, const char *key, Vec3 fb = {}) {
+    if (const auto *p = jGet(obj, key); p && p->is_array() && p->size() >= 3) {
+        if ((*p)[0].is_number() && (*p)[1].is_number() && (*p)[2].is_number()) {
+            float x = (*p)[0].get<float>();
+            float y = (*p)[1].get<float>();
+            float z = (*p)[2].get<float>();
+            if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
+                return {x, y, z};
+        }
+    }
+    return fb;
+}
+
+std::optional<Quat> jOptQuat(const nlohmann::json &obj, const char *key) {
+    if (const auto *p = jGet(obj, key); p && p->is_array() && p->size() >= 4) {
+        if ((*p)[0].is_number() && (*p)[1].is_number() && (*p)[2].is_number() &&
+            (*p)[3].is_number()) {
+            float x = (*p)[0].get<float>();
+            float y = (*p)[1].get<float>();
+            float z = (*p)[2].get<float>();
+            float w = (*p)[3].get<float>();
+            if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(w)) {
+                Quat q{w, x, y, z};
+                float len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+                if (len2 > 1e-12f)
+                    return glm::normalize(q);
             }
         }
-        return fb;
     }
-    bool flag(const std::string &k, bool fb = false) const {
-        if (auto *p = get(k); p && p->isBool())
-            return std::get<bool>(p->v);
-        return fb;
-    }
-    std::string str(const std::string &k, std::string fb = {}) const {
-        if (auto *p = get(k); p && p->isStr())
-            return std::get<std::string>(p->v);
-        return fb;
-    }
-    Vec3 vec3(const std::string &k, Vec3 fb = {}) const {
-        if (auto *p = get(k); p && p->isArr()) {
-            const auto &a = std::get<Arr>(p->v);
-            if (a.size() >= 3 && a[0].isNum() && a[1].isNum() && a[2].isNum())
-                return {a[0].asDouble(), a[1].asDouble(), a[2].asDouble()};
-        }
-        return fb;
-    }
-    std::optional<Quat> optQuat(const std::string &k) const {
-        if (auto *p = get(k); p && p->isArr()) {
-            const auto &a = std::get<Arr>(p->v);
-            if (a.size() >= 4 && a[0].isNum() && a[1].isNum() && a[2].isNum() && a[3].isNum())
-                return glm::normalize(Quat{float(a[3].asDouble()), float(a[0].asDouble()),
-                                           float(a[1].asDouble()), float(a[2].asDouble())});
-        }
-        return {};
-    }
-};
-
-class JsonParser {
-    std::string_view src;
-
-    static JsonVal convert(const nlohmann::json &j) {
-        JsonVal out;
-        if (j.is_object()) {
-            JsonVal::Obj obj;
-            for (auto it = j.begin(); it != j.end(); ++it)
-                obj.emplace(it.key(), convert(it.value()));
-            out.v = std::move(obj);
-        } else if (j.is_array()) {
-            JsonVal::Arr arr;
-            arr.reserve(j.size());
-            for (const auto &el : j)
-                arr.push_back(convert(el));
-            out.v = std::move(arr);
-        } else if (j.is_string()) {
-            out.v = j.get<std::string>();
-        } else if (j.is_boolean()) {
-            out.v = j.get<bool>();
-        } else if (j.is_number_unsigned()) {
-            out.v = j.get<std::uint64_t>();
-        } else if (j.is_number()) {
-            out.v = j.get<double>();
-        }
-        return out;
-    }
-
-  public:
-    explicit JsonParser(std::string_view s) : src(s) {}
-
-    bool parseValue(JsonVal &out) {
-        if (src.size() >= 3 && static_cast<unsigned char>(src[0]) == 0xEF &&
-            static_cast<unsigned char>(src[1]) == 0xBB &&
-            static_cast<unsigned char>(src[2]) == 0xBF) {
-            src.remove_prefix(3);
-        }
-        try {
-            auto j = nlohmann::json::parse(src);
-            out = convert(j);
-            return true;
-        } catch (...) {
-            return false;
-        }
-    }
-
-    bool atEnd() const { return true; }
-};
-
-// --- Indented JSON writer helpers ---
-void writeEscaped(std::ostringstream &out, std::string_view s) {
-    out << '"';
-    for (char c : s) {
-        switch (c) {
-        case '"': out << "\\\""; break;
-        case '\\': out << "\\\\"; break;
-        case '\n': out << "\\n"; break;
-        case '\r': out << "\\r"; break;
-        case '\t': out << "\\t"; break;
-        default: out << c; break;
-        }
-    }
-    out << '"';
+    return std::nullopt;
 }
 
-void writeVec3(std::ostringstream &out, Vec3 v) {
-    out << "[" << v.x << ", " << v.y << ", " << v.z << "]";
+std::string toLowerAscii(std::string_view s) {
+    std::string out(s);
+    for (char &c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
 }
 
-void writeQuat(std::ostringstream &out, Quat q) {
-    out << "[" << q.x << ", " << q.y << ", " << q.z << ", " << q.w << "]";
+AttenuationModel parseAttenuationModel(const nlohmann::json &asj, AttenuationModel fb) {
+    if (const auto *p = jGet(asj, "attenuation")) {
+        if (p->is_number()) {
+            int val = jInt(asj, "attenuation", int(fb));
+            return AttenuationModel(std::clamp(val, 0, int(AttenuationModel::Linear)));
+        }
+        if (p->is_string()) {
+            std::string name = toLowerAscii(p->get<std::string>());
+            if (name == "none") return AttenuationModel::None;
+            if (name == "inverse") return AttenuationModel::Inverse;
+            if (name == "inverseclamped" || name == "inverse_clamped")
+                return AttenuationModel::InverseClamped;
+            if (name == "linear") return AttenuationModel::Linear;
+        }
+    }
+    return fb;
 }
 
 std::string toRelativeAssetPath(std::string_view rawPath, std::string_view assetRoot) {
-    if (rawPath.empty())
+    if (rawPath.empty() || rawPath.find('\0') != std::string_view::npos)
         return {};
     std::string normalized(rawPath);
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
@@ -215,7 +200,11 @@ std::string toRelativeAssetPath(std::string_view rawPath, std::string_view asset
     auto p = AssetPaths::utf8ToPath(normalized);
     auto r = AssetPaths::utf8ToPath(std::string(assetRoot));
     if (p.is_absolute()) {
-        auto rel = std::filesystem::relative(p, r, ec);
+        auto cp = std::filesystem::weakly_canonical(p, ec);
+        if (ec) cp = p;
+        auto cr = std::filesystem::weakly_canonical(r, ec);
+        if (ec) cr = r;
+        auto rel = std::filesystem::relative(cp, cr, ec);
         if (!ec && !rel.empty()) {
             std::string rs = AssetPaths::pathToUtf8(rel);
             std::replace(rs.begin(), rs.end(), '\\', '/');
@@ -226,12 +215,20 @@ std::string toRelativeAssetPath(std::string_view rawPath, std::string_view asset
     return normalized;
 }
 
-std::filesystem::path resolveAssetFilePath(std::string_view relOrAbs,
-                                           const SceneSerializeOptions &opt) {
-    auto p = AssetPaths::utf8ToPath(std::string(relOrAbs));
-    if (p.is_absolute() || opt.assetRoot.empty())
-        return p;
-    return AssetPaths::utf8ToPath(opt.assetRoot) / p;
+std::optional<std::filesystem::path> resolveAssetFilePath(std::string_view rawPath,
+                                                        const SceneSerializeOptions &opt) {
+    if (rawPath.empty() || rawPath.find('\0') != std::string_view::npos)
+        return std::nullopt;
+    if (!opt.assetRoot.empty()) {
+        auto resolved = AssetPaths::resolveWithin(AssetPaths::utf8ToPath(opt.assetRoot), rawPath);
+        if (!resolved) {
+            SOS_LOG_WARN("SceneSerializer: rejected unsafe asset path '" + std::string(rawPath) +
+                         "' outside assetRoot");
+            return std::nullopt;
+        }
+        return resolved;
+    }
+    return AssetPaths::utf8ToPath(rawPath);
 }
 
 TextureImagePtr loadTextureAsset(std::string_view pathStr, bool srgb,
@@ -239,9 +236,11 @@ TextureImagePtr loadTextureAsset(std::string_view pathStr, bool srgb,
     if (pathStr.empty())
         return {};
     auto full = resolveAssetFilePath(pathStr, opt);
-    auto res = opt.assets ? opt.assets->texture(full, srgb, true)
-                          : (srgb ? TextureLoader::loadAlbedo(full, true)
-                                  : TextureLoader::loadLinear(full, true));
+    if (!full)
+        return {};
+    auto res = opt.assets ? opt.assets->texture(*full, srgb, true)
+                          : (srgb ? TextureLoader::loadAlbedo(*full, true)
+                                  : TextureLoader::loadLinear(*full, true));
     if (res && res.value) {
         auto mut = std::const_pointer_cast<TextureImage>(res.value);
         mut->sourcePath = toRelativeAssetPath(pathStr, opt.assetRoot);
@@ -251,8 +250,8 @@ TextureImagePtr loadTextureAsset(std::string_view pathStr, bool srgb,
 }
 
 bool readTextFile(const std::string &path, std::string &outText, std::string &outErr) {
-    if (path.empty()) {
-        outErr = "Empty file path";
+    if (path.empty() || path.find('\0') != std::string::npos) {
+        outErr = "Invalid file path";
         return false;
     }
     auto fsPath = AssetPaths::utf8ToPath(path);
@@ -262,7 +261,6 @@ bool readTextFile(const std::string &path, std::string &outText, std::string &ou
         return false;
     }
     auto fsz = std::filesystem::file_size(fsPath, ec);
-    constexpr std::uintmax_t kMaxSceneBytes = 64ull * 1024ull * 1024ull;
     if (ec || fsz > kMaxSceneBytes) {
         outErr = "File exceeds size limit: " + path;
         return false;
@@ -278,9 +276,49 @@ bool readTextFile(const std::string &path, std::string &outText, std::string &ou
         return false;
     }
     if (outText.size() >= 3 && std::uint8_t(outText[0]) == 0xEF &&
-        std::uint8_t(outText[1]) == 0xBB && std::uint8_t(outText[2]) == 0xBF)
+        std::uint8_t(outText[1]) == 0xBB && std::uint8_t(outText[2]) == 0xBF) {
         outText.erase(0, 3);
+    }
     return true;
+}
+
+bool writeTextFileAtomic(const std::string &path, std::string_view body) {
+    if (path.empty() || path.find('\0') != std::string::npos)
+        return false;
+    auto fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    if (fsPath.has_parent_path())
+        std::filesystem::create_directories(fsPath.parent_path(), ec);
+    std::filesystem::path tmpPath = fsPath;
+    tmpPath += ".tmp";
+    {
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return false;
+        out.write(body.data(), static_cast<std::streamsize>(body.size()));
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(tmpPath, fsPath, ec);
+    if (ec) {
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
+}
+
+std::string detectPrimitiveFromMesh(const MeshAsset &asset) {
+    if (!asset)
+        return {};
+    if (asset == PrimitiveFactory::createCube()) return "cube";
+    if (asset == PrimitiveFactory::createSphere()) return "sphere";
+    if (asset == PrimitiveFactory::createPlane()) return "plane";
+    if (asset == PrimitiveFactory::createCylinder()) return "cylinder";
+    return {};
 }
 
 std::string detectPrimitiveTag(const MeshComponent &mc, std::string_view assetRoot) {
@@ -295,11 +333,7 @@ std::string detectPrimitiveTag(const MeshComponent &mc, std::string_view assetRo
         }
         return mc.sourceTag;
     }
-    if (mc.asset == PrimitiveFactory::createCube()) return "cube";
-    if (mc.asset == PrimitiveFactory::createSphere()) return "sphere";
-    if (mc.asset == PrimitiveFactory::createPlane()) return "plane";
-    if (mc.asset == PrimitiveFactory::createCylinder()) return "cylinder";
-    return {};
+    return detectPrimitiveFromMesh(mc.asset);
 }
 
 MeshAsset resolvePrimitiveTag(std::string_view tag) {
@@ -310,49 +344,89 @@ MeshAsset resolvePrimitiveTag(std::string_view tag) {
     return {};
 }
 
-void writeMaterialFields(std::ostringstream &out, const MaterialAsset &mat,
-                         std::string_view assetRoot, std::string_view indent) {
-    out << indent << "\"baseColor\": "; writeVec3(out, mat.baseColor); out << ",\n";
-    out << indent << "\"roughness\": " << mat.roughness << ",\n";
-    out << indent << "\"metallic\": " << mat.metallic << ",\n";
-    out << indent << "\"emission\": " << mat.emission << ",\n";
-    out << indent << "\"emissiveColor\": "; writeVec3(out, mat.emissiveColor); out << ",\n";
-    out << indent << "\"uvScale\": " << mat.uvScale << ",\n";
-    out << indent << "\"texture\": " << int(mat.texture) << ",\n";
-    out << indent << "\"proceduralRelief\": " << (mat.proceduralRelief ? "true" : "false") << ",\n";
-    out << indent << "\"normalStrength\": " << mat.normalStrength << ",\n";
-    out << indent << "\"heightScale\": " << mat.heightScale << ",\n";
-    out << indent << "\"aoStrength\": " << mat.aoStrength << ",\n";
-    out << indent << "\"metallicRoughnessPacked\": "
-        << (mat.metallicRoughnessPacked ? "true" : "false") << ",\n";
-    out << indent << "\"triplanar\": " << (mat.triplanar ? "true" : "false") << ",\n";
-    out << indent << "\"planarReflection\": " << (mat.planarReflection ? "true" : "false") << ",\n";
-    out << indent << "\"doubleSided\": " << (mat.doubleSided ? "true" : "false") << ",\n";
-    out << indent << "\"alphaMode\": " << int(mat.alphaMode) << ",\n";
-    out << indent << "\"blendStyle\": " << int(mat.blendStyle) << ",\n";
-    out << indent << "\"opacity\": " << mat.opacity << ",\n";
-    out << indent << "\"alphaCutoff\": " << mat.alphaCutoff << ",\n";
-    out << indent << "\"shadingModel\": " << int(mat.shadingModel) << ",\n";
-    out << indent << "\"clearCoat\": " << mat.clearCoat << ",\n";
-    out << indent << "\"clearCoatRoughness\": " << mat.clearCoatRoughness << ",\n";
-    out << indent << "\"reflectance\": " << mat.reflectance << ",\n";
-    out << indent << "\"subsurface\": " << mat.subsurface << ",\n";
-    out << indent << "\"subsurfaceColor\": "; writeVec3(out, mat.subsurfaceColor); out << ",\n";
-    out << indent << "\"toonSteps\": " << mat.toonSteps << ",\n";
-    out << indent << "\"toonSmoothness\": " << mat.toonSmoothness << ",\n";
-    out << indent << "\"shadowTint\": "; writeVec3(out, mat.shadowTint); out << ",\n";
-    out << indent << "\"rimColor\": "; writeVec3(out, mat.rimColor); out << ",\n";
-    out << indent << "\"rimStrength\": " << mat.rimStrength << ",\n";
-    out << indent << "\"rimPower\": " << mat.rimPower;
-    if (!mat.sourcePath.empty()) {
-        out << ",\n" << indent << "\"sourcePath\": ";
-        writeEscaped(out, toRelativeAssetPath(mat.sourcePath, assetRoot));
+bool loadModelSubmeshFromSource(std::string_view srcTag, const SceneSerializeOptions &opt,
+                                MeshAsset &outMesh, UvAsset *outUvs, SkinDataPtr *outSkin,
+                                MaterialPtr *outMat, bool &outRejectedSecurity) {
+    outRejectedSecurity = false;
+    if (srcTag.empty())
+        return false;
+    if (auto prim = resolvePrimitiveTag(srcTag)) {
+        outMesh = std::move(prim);
+        return true;
     }
-    auto writeTex = [&](const char *key, const TextureImagePtr &tex) {
-        if (tex && !tex->sourcePath.empty()) {
-            out << ",\n" << indent << "\"" << key << "\": ";
-            writeEscaped(out, toRelativeAssetPath(tex->sourcePath, assetRoot));
+    std::string relPath;
+    std::size_t smIdx = 0;
+    if (srcTag.rfind("asset:", 0) == 0) {
+        auto hashPos = srcTag.rfind('#');
+        relPath = hashPos != std::string::npos ? std::string(srcTag.substr(6, hashPos - 6))
+                                               : std::string(srcTag.substr(6));
+        if (hashPos != std::string::npos) {
+            try {
+                smIdx = std::stoull(std::string(srcTag.substr(hashPos + 1)));
+            } catch (...) {
+                smIdx = 0;
+            }
         }
+    } else {
+        relPath = std::string(srcTag);
+    }
+
+    auto full = resolveAssetFilePath(relPath, opt);
+    if (!full) {
+        outRejectedSecurity = true;
+        return false;
+    }
+    auto mres = opt.assets ? opt.assets->model(*full) : ModelLoader::load(*full);
+    if (mres && mres.value && smIdx < mres.value->subMeshes.size()) {
+        const auto &sm = mres.value->subMeshes[smIdx];
+        outMesh = sm.mesh;
+        if (outUvs) *outUvs = sm.uvs;
+        if (outSkin) *outSkin = sm.skin;
+        if (outMat) *outMat = sm.material;
+        return true;
+    }
+    return false;
+}
+
+nlohmann::json materialToJson(const MaterialAsset &mat, std::string_view assetRoot) {
+    nlohmann::json j = {
+        {"baseColor", jVec3(mat.baseColor)},
+        {"roughness", sf(mat.roughness, 0.82f)},
+        {"metallic", sf(mat.metallic, 0.f)},
+        {"emission", sf(mat.emission, 0.f)},
+        {"emissiveColor", jVec3(mat.emissiveColor)},
+        {"uvScale", sf(mat.uvScale, 1.f)},
+        {"texture", int(mat.texture)},
+        {"proceduralRelief", mat.proceduralRelief},
+        {"normalStrength", sf(mat.normalStrength, 1.f)},
+        {"heightScale", sf(mat.heightScale, 0.f)},
+        {"aoStrength", sf(mat.aoStrength, 1.f)},
+        {"metallicRoughnessPacked", mat.metallicRoughnessPacked},
+        {"triplanar", mat.triplanar},
+        {"planarReflection", mat.planarReflection},
+        {"doubleSided", mat.doubleSided},
+        {"alphaMode", int(mat.alphaMode)},
+        {"blendStyle", int(mat.blendStyle)},
+        {"opacity", sf(mat.opacity, 1.f)},
+        {"alphaCutoff", sf(mat.alphaCutoff, 0.5f)},
+        {"shadingModel", int(mat.shadingModel)},
+        {"clearCoat", sf(mat.clearCoat, 0.f)},
+        {"clearCoatRoughness", sf(mat.clearCoatRoughness, 0.1f)},
+        {"reflectance", sf(mat.reflectance, 0.5f)},
+        {"subsurface", sf(mat.subsurface, 0.f)},
+        {"subsurfaceColor", jVec3(mat.subsurfaceColor)},
+        {"toonSteps", mat.toonSteps},
+        {"toonSmoothness", sf(mat.toonSmoothness, 0.08f)},
+        {"shadowTint", jVec3(mat.shadowTint)},
+        {"rimColor", jVec3(mat.rimColor)},
+        {"rimStrength", sf(mat.rimStrength, 0.f)},
+        {"rimPower", sf(mat.rimPower, 3.0f)},
+    };
+    if (!mat.sourcePath.empty())
+        j["sourcePath"] = toRelativeAssetPath(mat.sourcePath, assetRoot);
+    auto writeTex = [&](const char *key, const TextureImagePtr &tex) {
+        if (tex && !tex->sourcePath.empty())
+            j[key] = toRelativeAssetPath(tex->sourcePath, assetRoot);
     };
     writeTex("albedoPath", mat.customAlbedo);
     writeTex("normalPath", mat.customNormal);
@@ -360,48 +434,52 @@ void writeMaterialFields(std::ostringstream &out, const MaterialAsset &mat,
     writeTex("roughnessPath", mat.customRoughness);
     writeTex("aoPath", mat.customAo);
     writeTex("emissivePath", mat.customEmissive);
-    out << "\n";
+    return j;
 }
 
-std::shared_ptr<MaterialAsset> parseMaterialObject(const JsonVal &matj,
+std::shared_ptr<MaterialAsset> parseMaterialObject(const nlohmann::json &matj,
                                                    const SceneSerializeOptions &opt,
                                                    const MaterialPtr &fallbackPrev = {}) {
     auto mat = std::make_shared<MaterialAsset>();
-    mat->baseColor = matj.vec3("baseColor", mat->baseColor);
-    mat->roughness = matj.flt("roughness", mat->roughness);
-    mat->metallic = matj.flt("metallic", mat->metallic);
-    mat->emission = matj.flt("emission", mat->emission);
-    mat->emissiveColor = matj.vec3("emissiveColor", mat->emissiveColor);
-    mat->uvScale = matj.flt("uvScale", mat->uvScale);
-    mat->texture = ProceduralTexture(std::clamp(matj.i32("texture", 0), 0, 7));
-    mat->proceduralRelief = matj.flag("proceduralRelief", false);
-    mat->normalStrength = matj.flt("normalStrength", 1.f);
-    mat->heightScale = matj.flt("heightScale", 0.f);
-    mat->aoStrength = matj.flt("aoStrength", 1.f);
-    mat->metallicRoughnessPacked = matj.flag("metallicRoughnessPacked", false);
-    mat->triplanar = matj.flag("triplanar", false);
-    mat->planarReflection = matj.flag("planarReflection", false);
-    mat->doubleSided = matj.flag("doubleSided", false);
-    mat->alphaMode = AlphaMode(std::clamp(matj.i32("alphaMode", 0), 0, 2));
-    mat->blendStyle = BlendStyle(std::clamp(matj.i32("blendStyle", 0), 0, 1));
-    mat->opacity = matj.flt("opacity", 1.f);
-    mat->alphaCutoff = matj.flt("alphaCutoff", 0.5f);
-    mat->shadingModel = ShadingModel(std::clamp(matj.i32("shadingModel", 0), 0, 2));
-    mat->clearCoat = matj.flt("clearCoat", 0.f);
-    mat->clearCoatRoughness = matj.flt("clearCoatRoughness", 0.1f);
-    mat->reflectance = matj.flt("reflectance", 0.5f);
-    mat->subsurface = matj.flt("subsurface", 0.f);
-    mat->subsurfaceColor = matj.vec3("subsurfaceColor", mat->subsurfaceColor);
-    mat->toonSteps = matj.i32("toonSteps", 3);
-    mat->toonSmoothness = matj.flt("toonSmoothness", 0.08f);
-    mat->shadowTint = matj.vec3("shadowTint", mat->shadowTint);
-    mat->rimColor = matj.vec3("rimColor", mat->rimColor);
-    mat->rimStrength = matj.flt("rimStrength", 0.f);
-    mat->rimPower = matj.flt("rimPower", 3.0f);
-    mat->sourcePath = matj.str("sourcePath");
+    mat->baseColor = jReadVec3(matj, "baseColor", mat->baseColor);
+    mat->roughness = jFloat(matj, "roughness", mat->roughness);
+    mat->metallic = jFloat(matj, "metallic", mat->metallic);
+    mat->emission = jFloat(matj, "emission", mat->emission);
+    mat->emissiveColor = jReadVec3(matj, "emissiveColor", mat->emissiveColor);
+    mat->uvScale = jFloat(matj, "uvScale", mat->uvScale);
+    mat->texture = ProceduralTexture(std::clamp(jInt(matj, "texture", 0), 0, 7));
+    mat->proceduralRelief = jBool(matj, "proceduralRelief", false);
+    mat->normalStrength = jFloat(matj, "normalStrength", 1.f);
+    mat->heightScale = jFloat(matj, "heightScale", 0.f);
+    mat->aoStrength = jFloat(matj, "aoStrength", 1.f);
+    mat->metallicRoughnessPacked = jBool(matj, "metallicRoughnessPacked", false);
+    mat->triplanar = jBool(matj, "triplanar", false);
+    mat->planarReflection = jBool(matj, "planarReflection", false);
+    mat->doubleSided = jBool(matj, "doubleSided", false);
+    mat->alphaMode = AlphaMode(std::clamp(jInt(matj, "alphaMode", 0), 0, 2));
+    mat->blendStyle = BlendStyle(std::clamp(jInt(matj, "blendStyle", 0), 0, 1));
+    mat->opacity = jFloat(matj, "opacity", 1.f);
+    mat->alphaCutoff = jFloat(matj, "alphaCutoff", 0.5f);
+    mat->shadingModel = ShadingModel(std::clamp(jInt(matj, "shadingModel", 0), 0, 2));
+    mat->clearCoat = jFloat(matj, "clearCoat", 0.f);
+    mat->clearCoatRoughness = jFloat(matj, "clearCoatRoughness", 0.1f);
+    mat->reflectance = jFloat(matj, "reflectance", 0.5f);
+    mat->subsurface = jFloat(matj, "subsurface", 0.f);
+    mat->subsurfaceColor = jReadVec3(matj, "subsurfaceColor", mat->subsurfaceColor);
+    mat->toonSteps = jInt(matj, "toonSteps", 3);
+    mat->toonSmoothness = jFloat(matj, "toonSmoothness", 0.08f);
+    mat->shadowTint = jReadVec3(matj, "shadowTint", mat->shadowTint);
+    mat->rimColor = jReadVec3(matj, "rimColor", mat->rimColor);
+    mat->rimStrength = jFloat(matj, "rimStrength", 0.f);
+    mat->rimPower = jFloat(matj, "rimPower", 3.0f);
+
+    if (std::string rawSrc = jStr(matj, "sourcePath"); !rawSrc.empty()) {
+        if (resolveAssetFilePath(rawSrc, opt).has_value())
+            mat->sourcePath = toRelativeAssetPath(rawSrc, opt.assetRoot);
+    }
 
     auto loadSlot = [&](const char *key, bool srgb, const TextureImagePtr &prevTex) -> TextureImagePtr {
-        std::string p = matj.str(key);
+        std::string p = jStr(matj, key);
         if (!p.empty())
             return loadTextureAsset(p, srgb, opt);
         if (prevTex && prevTex->sourcePath.empty())
@@ -423,333 +501,377 @@ std::shared_ptr<MaterialAsset> parseMaterialObject(const JsonVal &matj,
     return mat;
 }
 
-void writeEntityJson(std::ostringstream &out, const Entity &e, std::string_view assetRoot = {}) {
-    out << "    {\n";
-    out << "      \"id\": " << e.uuid() << ",\n";
-    out << "      \"parentId\": " << e.parentId() << ",\n";
-    out << "      \"name\": "; writeEscaped(out, e.name()); out << ",\n";
+nlohmann::json entityToJson(const Entity &e, std::string_view assetRoot = {}) {
+    nlohmann::json j = nlohmann::json::object();
+    j["id"] = e.uuid();
+    j["parentId"] = e.parentId();
+    j["name"] = e.name();
+    const auto *tag = e.tryGet<TagComponent>();
+    j["active"] = tag ? tag->active : true;
+
     const auto &tr = e.transform();
-    out << "      \"transform\": {\n";
-    out << "        \"position\": "; writeVec3(out, tr.position); out << ",\n";
-    out << "        \"rotation\": "; writeVec3(out, tr.rotation); out << ",\n";
-    out << "        \"scale\": "; writeVec3(out, tr.scale);
-    if (tr.orientation) {
-        out << ",\n        \"orientation\": ";
-        writeQuat(out, *tr.orientation);
-    }
-    out << "\n      }";
+    nlohmann::json trJson = {
+        {"position", jVec3(tr.position)},
+        {"rotation", jVec3(tr.rotation)},
+        {"scale", jVec3(tr.scale)},
+    };
+    if (tr.orientation)
+        trJson["orientation"] = jQuat(*tr.orientation);
+    j["transform"] = std::move(trJson);
 
     if (const auto *mp = e.tryGet<MeshComponent>()) {
         const auto &m = *mp;
-        out << ",\n      \"mesh\": {\n";
-        out << "        \"source\": "; writeEscaped(out, detectPrimitiveTag(m, assetRoot)); out << ",\n";
-        out << "        \"tint\": "; writeVec3(out, m.tint); out << ",\n";
-        out << "        \"emission\": " << m.emission << ",\n";
-        out << "        \"visible\": " << (m.visible ? "true" : "false") << ",\n";
-        out << "        \"castsShadow\": " << (m.castsShadow ? "true" : "false") << ",\n";
-        out << "        \"doubleSided\": " << (m.doubleSided ? "true" : "false") << ",\n";
-        out << "        \"maxDrawDistance\": " << m.maxDrawDistance << ",\n";
-        out << "        \"shadowMaxDistance\": " << m.shadowMaxDistance;
-        if (m.material) {
-            out << ",\n        \"material\": {\n";
-            writeMaterialFields(out, *m.material, assetRoot, "          ");
-            out << "        }";
+        nlohmann::json mj = {
+            {"source", detectPrimitiveTag(m, assetRoot)},
+            {"tint", jVec3(m.tint)},
+            {"emission", sf(m.emission)},
+            {"visible", m.visible},
+            {"castsShadow", m.castsShadow},
+            {"doubleSided", m.doubleSided},
+            {"maxDrawDistance", sf(m.maxDrawDistance)},
+            {"shadowMaxDistance", sf(m.shadowMaxDistance)},
+        };
+        if (m.material)
+            mj["material"] = materialToJson(*m.material, assetRoot);
+        j["mesh"] = std::move(mj);
+    }
+
+    if (const auto *imp = e.tryGet<InstancedMeshComponent>()) {
+        const auto &im = *imp;
+        nlohmann::json imj = {
+            {"source", detectPrimitiveFromMesh(im.asset)},
+            {"visible", im.visible},
+            {"castsShadow", im.castsShadow},
+            {"doubleSided", im.doubleSided},
+            {"maxDrawDistance", sf(im.maxDrawDistance)},
+            {"shadowMaxDistance", sf(im.shadowMaxDistance)},
+        };
+        if (im.material)
+            imj["material"] = materialToJson(*im.material, assetRoot);
+        nlohmann::json instArr = nlohmann::json::array();
+        for (const auto &inst : im.instances) {
+            instArr.push_back({
+                {"position", jVec3(inst.position)},
+                {"rotation", jVec3(inst.rotation)},
+                {"scale", jVec3(inst.scale)},
+                {"tint", jVec3(inst.tint)},
+                {"emission", sf(inst.emission)},
+            });
         }
-        out << "\n      }";
+        imj["instances"] = std::move(instArr);
+        j["instancedMesh"] = std::move(imj);
     }
 
     if (const auto *cp = e.tryGet<ColliderComponent>()) {
         const auto &c = *cp;
-        out << ",\n      \"collider\": {\n";
-        out << "        \"shape\": " << int(c.shape) << ",\n";
-        out << "        \"half\": "; writeVec3(out, c.half); out << ",\n";
-        out << "        \"offset\": "; writeVec3(out, c.offset); out << ",\n";
-        out << "        \"radius\": " << c.radius << ",\n";
-        out << "        \"segment\": " << c.segment << ",\n";
-        out << "        \"isTrigger\": " << (c.isTrigger ? "true" : "false") << ",\n";
-        out << "        \"layer\": " << c.layer << ",\n";
-        out << "        \"mask\": " << c.mask << "\n";
-        out << "      }";
+        j["collider"] = {
+            {"shape", int(c.shape)},
+            {"half", jVec3(c.half)},
+            {"offset", jVec3(c.offset)},
+            {"radius", sd(c.radius, 0.5)},
+            {"segment", sd(c.segment, 0.0)},
+            {"isTrigger", c.isTrigger},
+            {"layer", c.layer},
+            {"mask", c.mask},
+        };
     }
 
     if (const auto *bp = e.tryGet<RigidBodyComponent>()) {
         const auto &b = *bp;
-        out << ",\n      \"body\": {\n";
-        out << "        \"motion\": " << int(b.motion) << ",\n";
-        out << "        \"velocity\": "; writeVec3(out, b.velocity); out << ",\n";
-        out << "        \"inverseMass\": " << b.inverseMass << ",\n";
-        out << "        \"mass\": " << b.mass << ",\n";
-        out << "        \"gravity\": " << b.gravity << ",\n";
-        out << "        \"friction\": " << b.friction << ",\n";
-        out << "        \"restitution\": " << b.restitution << ",\n";
-        out << "        \"linearDamping\": " << b.linearDamping << ",\n";
-        out << "        \"angularDamping\": " << b.angularDamping << ",\n";
-        out << "        \"lockRotationX\": " << (b.lockRotationX ? "true" : "false") << ",\n";
-        out << "        \"lockRotationY\": " << (b.lockRotationY ? "true" : "false") << ",\n";
-        out << "        \"lockRotationZ\": " << (b.lockRotationZ ? "true" : "false") << "\n";
-        out << "      }";
+        j["body"] = {
+            {"motion", int(b.motion)},
+            {"velocity", jVec3(b.velocity)},
+            {"inverseMass", sd(b.inverseMass, 1.0)},
+            {"mass", sf(b.mass, 1.f)},
+            {"gravity", sd(b.gravity, 1.0)},
+            {"friction", sd(b.friction, 0.55)},
+            {"restitution", sd(b.restitution, 0.0)},
+            {"linearDamping", sf(b.linearDamping, 0.05f)},
+            {"angularDamping", sf(b.angularDamping, 0.05f)},
+            {"lockRotationX", b.lockRotationX},
+            {"lockRotationY", b.lockRotationY},
+            {"lockRotationZ", b.lockRotationZ},
+        };
     }
 
     if (const auto *ccp = e.tryGet<CharacterControllerComponent>()) {
         const auto &cc = *ccp;
-        out << ",\n      \"characterController\": {\n";
-        out << "        \"radius\": " << cc.radius << ",\n";
-        out << "        \"height\": " << cc.height << ",\n";
-        out << "        \"maxSlopeAngleDeg\": " << cc.maxSlopeAngleDeg << ",\n";
-        out << "        \"stepUpHeight\": " << cc.stepUpHeight << ",\n";
-        out << "        \"walkSpeed\": " << cc.walkSpeed << ",\n";
-        out << "        \"jumpSpeed\": " << cc.jumpSpeed << ",\n";
-        out << "        \"gravityScale\": " << cc.gravityScale << "\n";
-        out << "      }";
+        j["characterController"] = {
+            {"radius", sf(cc.radius, 0.4f)},
+            {"height", sf(cc.height, 1.8f)},
+            {"maxSlopeAngleDeg", sf(cc.maxSlopeAngleDeg, 45.f)},
+            {"stepUpHeight", sf(cc.stepUpHeight, 0.35f)},
+            {"walkSpeed", sf(cc.walkSpeed, 6.f)},
+            {"jumpSpeed", sf(cc.jumpSpeed, 7.5f)},
+            {"gravityScale", sf(cc.gravityScale, 1.f)},
+        };
+    }
+
+    if (const auto *nap = e.tryGet<NavAgentComponent>()) {
+        const auto &na = *nap;
+        j["navAgent"] = {
+            {"radius", sf(na.radius, 0.5f)},
+            {"height", sf(na.height, 2.0f)},
+            {"maxSpeed", sf(na.maxSpeed, 3.5f)},
+            {"maxAcceleration", sf(na.maxAcceleration, 8.0f)},
+            {"target", jVec3(na.target)},
+            {"hasTarget", na.hasTarget},
+        };
     }
 
     if (const auto *plp = e.tryGet<PointLightComponent>()) {
         const auto &pl = *plp;
-        out << ",\n      \"pointLight\": {\n";
-        out << "        \"color\": "; writeVec3(out, pl.color); out << ",\n";
-        out << "        \"intensity\": " << pl.intensity << ",\n";
-        out << "        \"range\": " << pl.range << ",\n";
-        out << "        \"direction\": "; writeVec3(out, pl.direction); out << ",\n";
-        out << "        \"innerConeCos\": " << pl.innerConeCos << ",\n";
-        out << "        \"outerConeCos\": " << pl.outerConeCos << ",\n";
-        out << "        \"castsShadow\": " << (pl.castsShadow ? "true" : "false") << "\n";
-        out << "      }";
+        j["pointLight"] = {
+            {"color", jVec3(pl.color)},
+            {"intensity", sf(pl.intensity, 1.f)},
+            {"range", sf(pl.range, 8.f)},
+            {"direction", jVec3(pl.direction)},
+            {"innerConeCos", sf(pl.innerConeCos, -1.f)},
+            {"outerConeCos", sf(pl.outerConeCos, -1.f)},
+            {"castsShadow", pl.castsShadow},
+        };
     }
 
     if (const auto *gmp = e.tryGet<GltfModelComponent>()) {
-        out << ",\n      \"gltfModel\": {\n";
-        out << "        \"path\": "; writeEscaped(out, toRelativeAssetPath(gmp->path, assetRoot)); out << ",\n";
-        out << "        \"activeClip\": " << gmp->activeClip << ",\n";
-        out << "        \"playing\": " << (gmp->playing ? "true" : "false") << ",\n";
-        out << "        \"loop\": " << (gmp->loop ? "true" : "false") << ",\n";
-        out << "        \"speed\": " << gmp->speed << "\n";
-        out << "      }";
+        j["gltfModel"] = {
+            {"path", toRelativeAssetPath(gmp->path, assetRoot)},
+            {"activeClip", gmp->activeClip},
+            {"playing", gmp->playing},
+            {"loop", gmp->loop},
+            {"speed", sf(gmp->speed, 1.f)},
+        };
+    }
+
+    if (const auto *camp = e.tryGet<CameraComponent>()) {
+        j["cameraComponent"] = {
+            {"primary", camp->primary},
+            {"fovDeg", sf(camp->fovDeg, 60.f)},
+            {"nearPlane", sf(camp->nearPlane, 0.1f)},
+            {"farPlane", sf(camp->farPlane, 500.f)},
+        };
+    }
+
+    if (const auto *sbp = e.tryGet<SkyboxComponent>()) {
+        j["skybox"] = {
+            {"hdriPath", toRelativeAssetPath(sbp->hdriPath, assetRoot)},
+            {"intensity", sf(sbp->intensity, 1.f)},
+            {"rotationDeg", sf(sbp->rotationDeg, 0.f)},
+        };
     }
 
     if (const auto *rpp = e.tryGet<ReflectionProbeComponent>()) {
         const auto &rp = *rpp;
-        out << ",\n      \"reflectionProbe\": {\n";
-        out << "        \"radius\": " << rp.radius << ",\n";
-        out << "        \"intensity\": " << rp.intensity << "\n";
-        out << "      }";
+        j["reflectionProbe"] = {
+            {"radius", sf(rp.radius, 14.f)},
+            {"intensity", sf(rp.intensity, 1.f)},
+        };
     }
 
     if (const auto *ptp = e.tryGet<ParticleEmitterComponent>()) {
         const auto &pt = *ptp;
-        out << ",\n      \"particles\": {\n";
-        out << "        \"shape\": " << int(pt.shape) << ",\n";
-        out << "        \"sprite\": " << int(pt.sprite) << ",\n";
-        out << "        \"blend\": " << int(pt.blend) << ",\n";
-        out << "        \"playing\": " << (pt.playing ? "true" : "false") << ",\n";
-        out << "        \"worldSpace\": " << (pt.worldSpace ? "true" : "false") << ",\n";
-        out << "        \"stretchWithVelocity\": " << (pt.stretchWithVelocity ? "true" : "false") << ",\n";
-        out << "        \"stretchFactor\": " << pt.stretchFactor << ",\n";
-        out << "        \"rotationSpeedMin\": " << pt.rotationSpeedMin << ",\n";
-        out << "        \"rotationSpeedMax\": " << pt.rotationSpeedMax << ",\n";
-        out << "        \"localOffset\": "; writeVec3(out, pt.localOffset); out << ",\n";
-        out << "        \"rate\": " << pt.rate << ",\n";
-        out << "        \"maxParticles\": " << pt.maxParticles << ",\n";
-        out << "        \"shapeExtents\": "; writeVec3(out, pt.shapeExtents); out << ",\n";
-        out << "        \"direction\": "; writeVec3(out, pt.direction); out << ",\n";
-        out << "        \"lifetimeMin\": " << pt.lifetimeMin << ",\n";
-        out << "        \"lifetimeMax\": " << pt.lifetimeMax << ",\n";
-        out << "        \"speedMin\": " << pt.speedMin << ",\n";
-        out << "        \"speedMax\": " << pt.speedMax << ",\n";
-        out << "        \"spread\": " << pt.spread << ",\n";
-        out << "        \"gravity\": "; writeVec3(out, pt.gravity); out << ",\n";
-        out << "        \"drag\": " << pt.drag << ",\n";
-        out << "        \"sizeStart\": " << pt.sizeStart << ",\n";
-        out << "        \"sizeEnd\": " << pt.sizeEnd << ",\n";
-        out << "        \"colorStart\": "; writeVec3(out, pt.colorStart); out << ",\n";
-        out << "        \"colorEnd\": "; writeVec3(out, pt.colorEnd); out << ",\n";
-        out << "        \"opacityStart\": " << pt.opacityStart << ",\n";
-        out << "        \"opacityEnd\": " << pt.opacityEnd << ",\n";
-        out << "        \"emissionStart\": " << pt.emissionStart << ",\n";
-        out << "        \"emissionEnd\": " << pt.emissionEnd << ",\n";
-        out << "        \"bounceFloor\": " << (pt.bounceFloor ? "true" : "false") << ",\n";
-        out << "        \"floorY\": " << pt.floorY << ",\n";
-        out << "        \"restitution\": " << pt.restitution << ",\n";
-        out << "        \"seed\": " << pt.seed;
-        if (pt.customSprite && !pt.customSprite->sourcePath.empty()) {
-            out << ",\n        \"customSpritePath\": ";
-            writeEscaped(out, toRelativeAssetPath(pt.customSprite->sourcePath, assetRoot));
-        }
-        out << "\n      }";
+        nlohmann::json ptj = {
+            {"shape", int(pt.shape)},
+            {"sprite", int(pt.sprite)},
+            {"blend", int(pt.blend)},
+            {"playing", pt.playing},
+            {"worldSpace", pt.worldSpace},
+            {"stretchWithVelocity", pt.stretchWithVelocity},
+            {"stretchFactor", sf(pt.stretchFactor)},
+            {"rotationSpeedMin", sf(pt.rotationSpeedMin)},
+            {"rotationSpeedMax", sf(pt.rotationSpeedMax)},
+            {"localOffset", jVec3(pt.localOffset)},
+            {"rate", sf(pt.rate)},
+            {"maxParticles", pt.maxParticles},
+            {"shapeExtents", jVec3(pt.shapeExtents)},
+            {"direction", jVec3(pt.direction)},
+            {"lifetimeMin", sf(pt.lifetimeMin)},
+            {"lifetimeMax", sf(pt.lifetimeMax)},
+            {"speedMin", sf(pt.speedMin)},
+            {"speedMax", sf(pt.speedMax)},
+            {"spread", sf(pt.spread)},
+            {"gravity", jVec3(pt.gravity)},
+            {"drag", sf(pt.drag)},
+            {"sizeStart", sf(pt.sizeStart)},
+            {"sizeEnd", sf(pt.sizeEnd)},
+            {"colorStart", jVec3(pt.colorStart)},
+            {"colorEnd", jVec3(pt.colorEnd)},
+            {"opacityStart", sf(pt.opacityStart)},
+            {"opacityEnd", sf(pt.opacityEnd)},
+            {"emissionStart", sf(pt.emissionStart)},
+            {"emissionEnd", sf(pt.emissionEnd)},
+            {"bounceFloor", pt.bounceFloor},
+            {"floorY", sd(pt.floorY)},
+            {"restitution", sf(pt.restitution)},
+            {"seed", pt.seed},
+        };
+        if (pt.customSprite && !pt.customSprite->sourcePath.empty())
+            ptj["customSpritePath"] = toRelativeAssetPath(pt.customSprite->sourcePath, assetRoot);
+        j["particles"] = std::move(ptj);
     }
 
     if (const auto *trp = e.tryGet<TrailComponent>()) {
         const auto &tr = *trp;
-        out << ",\n      \"trail\": {\n";
-        out << "        \"emitting\": " << (tr.emitting ? "true" : "false") << ",\n";
-        out << "        \"lifetime\": " << tr.lifetime << ",\n";
-        out << "        \"minVertexDistance\": " << tr.minVertexDistance << ",\n";
-        out << "        \"maxPoints\": " << tr.maxPoints << ",\n";
-        out << "        \"widthStart\": " << tr.widthStart << ",\n";
-        out << "        \"widthEnd\": " << tr.widthEnd << ",\n";
-        out << "        \"colorStart\": "; writeVec3(out, tr.colorStart); out << ",\n";
-        out << "        \"colorEnd\": "; writeVec3(out, tr.colorEnd); out << ",\n";
-        out << "        \"opacityStart\": " << tr.opacityStart << ",\n";
-        out << "        \"opacityEnd\": " << tr.opacityEnd << ",\n";
-        out << "        \"emission\": " << tr.emission << ",\n";
-        out << "        \"blend\": " << int(tr.blend) << "\n";
-        out << "      }";
+        j["trail"] = {
+            {"emitting", tr.emitting},
+            {"lifetime", sf(tr.lifetime)},
+            {"minVertexDistance", sf(tr.minVertexDistance)},
+            {"maxPoints", tr.maxPoints},
+            {"widthStart", sf(tr.widthStart)},
+            {"widthEnd", sf(tr.widthEnd)},
+            {"colorStart", jVec3(tr.colorStart)},
+            {"colorEnd", jVec3(tr.colorEnd)},
+            {"opacityStart", sf(tr.opacityStart)},
+            {"opacityEnd", sf(tr.opacityEnd)},
+            {"emission", sf(tr.emission)},
+            {"blend", int(tr.blend)},
+        };
     }
 
     if (const auto *asp = e.tryGet<AudioSourceComponent>()) {
         const auto &as = *asp;
-        out << ",\n      \"audioSource\": {\n";
-        out << "        \"clipPath\": "; writeEscaped(out, toRelativeAssetPath(as.clipPath, assetRoot)); out << ",\n";
-        out << "        \"bus\": " << int(as.bus) << ",\n";
-        out << "        \"volume\": " << as.volume << ",\n";
-        out << "        \"pitch\": " << as.pitch << ",\n";
-        out << "        \"loop\": " << (as.loop ? "true" : "false") << ",\n";
-        out << "        \"playOnStart\": " << (as.playOnStart ? "true" : "false") << ",\n";
-        out << "        \"spatial\": " << (as.spatial ? "true" : "false") << ",\n";
-        out << "        \"minDistance\": " << as.minDistance << ",\n";
-        out << "        \"maxDistance\": " << as.maxDistance << ",\n";
-        out << "        \"rolloff\": " << as.rolloff << ",\n";
-        out << "        \"attenuation\": " << int(as.attenuation) << ",\n";
-        out << "        \"dopplerFactor\": " << as.dopplerFactor << ",\n";
-        out << "        \"reverbSend\": " << as.reverbSend << ",\n";
-        out << "        \"lowPassCutoff\": " << as.lowPassCutoff << "\n";
-        out << "      }";
+        j["audioSource"] = {
+            {"clipPath", toRelativeAssetPath(as.clipPath, assetRoot)},
+            {"bus", int(as.bus)},
+            {"volume", sf(as.volume, 1.f)},
+            {"pitch", sf(as.pitch, 1.f)},
+            {"loop", as.loop},
+            {"playOnStart", as.playOnStart},
+            {"spatial", as.spatial},
+            {"minDistance", sf(as.minDistance, 2.f)},
+            {"maxDistance", sf(as.maxDistance, 36.f)},
+            {"rolloff", sf(as.rolloff, 1.f)},
+            {"attenuation", int(as.attenuation)},
+            {"dopplerFactor", sf(as.dopplerFactor, 0.f)},
+            {"reverbSend", sf(as.reverbSend, 0.25f)},
+            {"lowPassCutoff", sf(as.lowPassCutoff, 0.f)},
+            {"fadeInSec", sf(as.fadeInSec, 0.005f)},
+            {"stopFadeSec", sf(as.stopFadeSec, 0.01f)},
+        };
     }
 
     if (const auto *tp = e.tryGet<TerrainComponent>(); tp && tp->asset && tp->asset->valid()) {
         const auto &tc = *tp;
         const auto &ta = *tc.asset;
         std::string tPath = !tc.terrainPath.empty() ? tc.terrainPath : ta.sourcePath;
-        if (!tPath.empty() && !assetRoot.empty()) {
-            auto full = AssetPaths::utf8ToPath(std::string(assetRoot)) /
-                        AssetPaths::utf8ToPath(toRelativeAssetPath(tPath, assetRoot));
-            ta.saveBinary(AssetPaths::pathToUtf8(full));
-        }
-        out << ",\n      \"terrain\": {\n";
-        out << "        \"terrainPath\": "; writeEscaped(out, toRelativeAssetPath(tPath, assetRoot)); out << ",\n";
-        out << "        \"width\": " << ta.width << ",\n";
-        out << "        \"height\": " << ta.height << ",\n";
-        out << "        \"cellSize\": " << ta.cellSize << ",\n";
-        out << "        \"visible\": " << (tc.visible ? "true" : "false") << ",\n";
-        out << "        \"castsShadow\": " << (tc.castsShadow ? "true" : "false") << ",\n";
-        out << "        \"layer\": " << tc.layer << ",\n";
-        out << "        \"mask\": " << tc.mask << ",\n";
-        out << "        \"layers\": [\n";
+        nlohmann::json layersArr = nlohmann::json::array();
         for (int li = 0; li < 4; ++li) {
             const auto &ly = ta.layers[std::size_t(li)];
-            out << "          {\"name\": "; writeEscaped(out, ly.name);
-            out << ", \"texture\": " << int(ly.texture);
-            out << ", \"uvScale\": " << ly.uvScale;
-            out << ", \"roughness\": " << ly.roughness;
-            out << ", \"metallic\": " << ly.metallic;
-            out << ", \"normalStrength\": " << ly.normalStrength;
-            out << ", \"tint\": "; writeVec3(out, ly.tint);
-            if (ly.customAlbedo && !ly.customAlbedo->sourcePath.empty()) {
-                out << ", \"albedoPath\": ";
-                writeEscaped(out, toRelativeAssetPath(ly.customAlbedo->sourcePath, assetRoot));
-            }
-            if (ly.customNormal && !ly.customNormal->sourcePath.empty()) {
-                out << ", \"normalPath\": ";
-                writeEscaped(out, toRelativeAssetPath(ly.customNormal->sourcePath, assetRoot));
-            }
-            out << "}" << (li < 3 ? ",\n" : "\n");
+            nlohmann::json lyj = {
+                {"name", ly.name},
+                {"texture", int(ly.texture)},
+                {"uvScale", sf(ly.uvScale, 0.22f)},
+                {"roughness", sf(ly.roughness, 0.88f)},
+                {"metallic", sf(ly.metallic, 0.f)},
+                {"normalStrength", sf(ly.normalStrength, 1.f)},
+                {"tint", jVec3(ly.tint)},
+            };
+            if (ly.customAlbedo && !ly.customAlbedo->sourcePath.empty())
+                lyj["albedoPath"] = toRelativeAssetPath(ly.customAlbedo->sourcePath, assetRoot);
+            if (ly.customNormal && !ly.customNormal->sourcePath.empty())
+                lyj["normalPath"] = toRelativeAssetPath(ly.customNormal->sourcePath, assetRoot);
+            layersArr.push_back(std::move(lyj));
         }
-        out << "        ]\n      }";
+        j["terrain"] = {
+            {"terrainPath", toRelativeAssetPath(tPath, assetRoot)},
+            {"width", ta.width},
+            {"height", ta.height},
+            {"cellSize", sf(ta.cellSize, 1.f)},
+            {"visible", tc.visible},
+            {"castsShadow", tc.castsShadow},
+            {"layer", tc.layer},
+            {"mask", tc.mask},
+            {"layers", std::move(layersArr)},
+        };
     }
 
     if (const auto *scp = e.tryGet<ScriptComponent>()) {
         const auto &sc = *scp;
-        out << ",\n      \"script\": {\n";
-        out << "        \"enabled\": " << (sc.enabled ? "true" : "false") << ",\n";
-        out << "        \"behaviorId\": "; writeEscaped(out, sc.behaviorId); out << ",\n";
-        out << "        \"properties\": {";
-        bool firstProp = true;
-        for (const auto &[pk, pv] : sc.properties) {
-            if (!firstProp)
-                out << ", ";
-            firstProp = false;
-            writeEscaped(out, pk);
-            out << ": ";
-            writeEscaped(out, pv);
+        nlohmann::json propsObj = nlohmann::json::object();
+        for (const auto &[pk, pv] : sc.properties)
+            propsObj[pk] = pv;
+        nlohmann::json rulesArr = nlohmann::json::array();
+        for (const auto &r : sc.rules) {
+            rulesArr.push_back({
+                {"enabled", r.enabled},
+                {"trigger", int(r.trigger)},
+                {"action", int(r.action)},
+                {"interval", sf(r.interval, 1.f)},
+                {"keyName", r.keyName},
+                {"vecParam", jVec3(r.vecParam)},
+                {"floatParam", sf(r.floatParam, 1.f)},
+                {"stringParam", r.stringParam},
+            });
         }
-        out << "},\n";
-        out << "        \"rules\": [\n";
-        for (std::size_t ri = 0; ri < sc.rules.size(); ++ri) {
-            const auto &r = sc.rules[ri];
-            out << "          {\"enabled\": " << (r.enabled ? "true" : "false")
-                << ", \"trigger\": " << int(r.trigger)
-                << ", \"action\": " << int(r.action)
-                << ", \"interval\": " << r.interval
-                << ", \"keyName\": ";
-            writeEscaped(out, r.keyName);
-            out << ", \"vecParam\": ";
-            writeVec3(out, r.vecParam);
-            out << ", \"floatParam\": " << r.floatParam
-                << ", \"stringParam\": ";
-            writeEscaped(out, r.stringParam);
-            out << "}";
-            if (ri + 1 < sc.rules.size())
-                out << ",";
-            out << "\n";
-        }
-        out << "        ]\n      }";
+        j["script"] = {
+            {"enabled", sc.enabled},
+            {"behaviorId", sc.behaviorId},
+            {"properties", std::move(propsObj)},
+            {"rules", std::move(rulesArr)},
+        };
     }
 
-    out << "\n    }";
+    return j;
 }
 
-void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeOptions &opt = {}) {
-    e.name() = item.str("name", e.name());
-    if (const auto *tj = item.get("transform"); tj && tj->isObj()) {
+bool sceneHasId(const Scene &scene, std::uint64_t id) {
+    if (id == 0)
+        return false;
+    for (auto &&[h, idc] : scene.registry().view<IdComponent>().each()) {
+        (void)h;
+        if (idc.id == id)
+            return true;
+    }
+    return false;
+}
+
+void applyEntityComponents(const nlohmann::json &item, Entity &e,
+                           const SceneSerializeOptions &opt = {},
+                           bool *outDeferredActive = nullptr) {
+    e.name() = jStr(item, "name", e.name());
+    if (auto *tag = e.tryGet<TagComponent>()) {
+        const bool targetActive = jBool(item, "active", tag->active);
+        if (outDeferredActive)
+            *outDeferredActive = targetActive;
+        else
+            tag->active = targetActive;
+    }
+
+    if (const auto *tj = jGet(item, "transform"); tj && tj->is_object()) {
         auto &tr = e.transform();
-        tr.position = tj->vec3("position", {});
-        tr.rotation = tj->vec3("rotation", {});
-        tr.scale = tj->vec3("scale", {1, 1, 1});
-        tr.orientation = tj->optQuat("orientation");
+        tr.position = jReadVec3(*tj, "position", {});
+        tr.rotation = jReadVec3(*tj, "rotation", {});
+        tr.scale = jReadVec3(*tj, "scale", {1, 1, 1});
+        tr.orientation = jOptQuat(*tj, "orientation");
         tr.hasPrevious = false;
         tr.dirty = true;
     }
 
-    if (const auto *mj = item.get("mesh"); mj && mj->isObj()) {
-        std::string srcTag = mj->str("source");
+    if (const auto *mj = jGet(item, "mesh"); mj && mj->is_object()) {
+        std::string srcTag = jStr(*mj, "source");
+        if (srcTag.empty())
+            srcTag = jStr(*mj, "meshSourcePath");
         MeshComponent mc;
         mc.sourceTag = srcTag;
-        mc.asset = resolvePrimitiveTag(srcTag);
-        if (!mc.asset && srcTag.rfind("asset:", 0) == 0) {
-            auto hashPos = srcTag.rfind('#');
-            std::string relPath =
-                hashPos != std::string::npos ? srcTag.substr(6, hashPos - 6) : srcTag.substr(6);
-            std::size_t smIdx = 0;
-            if (hashPos != std::string::npos) {
-                try {
-                    smIdx = std::stoull(srcTag.substr(hashPos + 1));
-                } catch (...) {
-                    smIdx = 0;
-                }
-            }
-            auto full = resolveAssetFilePath(relPath, opt);
-            auto mres = opt.assets ? opt.assets->model(full) : ModelLoader::load(full);
-            if (mres && mres.value && smIdx < mres.value->subMeshes.size()) {
-                const auto &sm = mres.value->subMeshes[smIdx];
-                mc.asset = sm.mesh;
-                mc.uvs = sm.uvs;
-                mc.skin = sm.skin;
-                mc.material = sm.material;
-            }
-        }
+        bool rejectedSecurity = false;
+        loadModelSubmeshFromSource(srcTag, opt, mc.asset, &mc.uvs, &mc.skin, &mc.material,
+                                   rejectedSecurity);
+        if (rejectedSecurity)
+            mc.sourceTag.clear();
+
         const auto *prevMesh = e.tryGet<MeshComponent>();
-        if (!mc.asset && prevMesh && prevMesh->asset) {
+        if (!mc.asset && !rejectedSecurity && prevMesh && prevMesh->asset) {
             mc.asset = prevMesh->asset;
             mc.uvs = prevMesh->uvs;
             mc.skin = prevMesh->skin;
         }
-        mc.tint = mj->vec3("tint", {1, 1, 1});
-        mc.emission = mj->flt("emission", 0.f);
-        mc.visible = mj->flag("visible", true);
-        mc.castsShadow = mj->flag("castsShadow", true);
-        mc.doubleSided = mj->flag("doubleSided", false);
-        mc.maxDrawDistance = std::max(0.f, mj->flt("maxDrawDistance", 0.f));
-        mc.shadowMaxDistance = std::max(0.f, mj->flt("shadowMaxDistance", 0.f));
-        if (const auto *matj = mj->get("material"); matj && matj->isObj()) {
+        mc.tint = jReadVec3(*mj, "tint", {1, 1, 1});
+        mc.emission = jFloat(*mj, "emission", 0.f);
+        mc.visible = jBool(*mj, "visible", true);
+        mc.castsShadow = jBool(*mj, "castsShadow", true);
+        mc.doubleSided = jBool(*mj, "doubleSided", false);
+        mc.maxDrawDistance = std::max(0.f, jFloat(*mj, "maxDrawDistance", 0.f));
+        mc.shadowMaxDistance = std::max(0.f, jFloat(*mj, "shadowMaxDistance", 0.f));
+        if (const auto *matj = jGet(*mj, "material"); matj && matj->is_object()) {
             MaterialPtr prevMat = prevMesh ? prevMesh->material : MaterialPtr{};
             if (!prevMat)
                 prevMat = mc.material;
@@ -760,127 +882,223 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         e.remove<MeshComponent>();
     }
 
-    if (const auto *colj = item.get("collider"); colj && colj->isObj()) {
+    if (const auto *imj = jGet(item, "instancedMesh"); imj && imj->is_object()) {
+        InstancedMeshComponent im;
+        std::string srcTag = jStr(*imj, "source");
+        if (srcTag.empty())
+            srcTag = jStr(*imj, "primitive");
+        if (srcTag.empty())
+            srcTag = jStr(*imj, "meshSourcePath");
+        bool rejectedSecurity = false;
+        loadModelSubmeshFromSource(srcTag, opt, im.asset, &im.uvs, nullptr, &im.material,
+                                   rejectedSecurity);
+        const auto *prevIm = e.tryGet<InstancedMeshComponent>();
+        if (!im.asset && !rejectedSecurity && prevIm && prevIm->asset) {
+            im.asset = prevIm->asset;
+            im.uvs = prevIm->uvs;
+        }
+        im.visible = jBool(*imj, "visible", true);
+        im.castsShadow = jBool(*imj, "castsShadow", true);
+        im.doubleSided = jBool(*imj, "doubleSided", false);
+        im.maxDrawDistance = std::max(0.f, jFloat(*imj, "maxDrawDistance", 0.f));
+        im.shadowMaxDistance = std::max(0.f, jFloat(*imj, "shadowMaxDistance", 0.f));
+        if (const auto *matj = jGet(*imj, "material"); matj && matj->is_object()) {
+            MaterialPtr prevMat = prevIm ? prevIm->material : MaterialPtr{};
+            if (!prevMat)
+                prevMat = im.material;
+            im.material = parseMaterialObject(*matj, opt, prevMat);
+        }
+        const Vec3 defaultTint = jReadVec3(*imj, "tint", {1.f, 1.f, 1.f});
+        const nlohmann::json *arr = jGet(*imj, "instances");
+        if (!arr || !arr->is_array())
+            arr = jGet(*imj, "transforms");
+        if (arr && arr->is_array()) {
+            im.instances.reserve(arr->size());
+            for (const auto &instJ : *arr) {
+                if (!instJ.is_object())
+                    continue;
+                MeshInstance inst;
+                inst.position = jReadVec3(instJ, "position", {});
+                inst.rotation = jReadVec3(instJ, "rotation", {});
+                inst.scale = jReadVec3(instJ, "scale", {1.f, 1.f, 1.f});
+                inst.tint = jReadVec3(instJ, "tint", defaultTint);
+                inst.emission = jFloat(instJ, "emission", 0.f);
+                im.instances.push_back(inst);
+            }
+        }
+        im.dirty = true;
+        e.emplace<InstancedMeshComponent>(std::move(im));
+    } else {
+        e.remove<InstancedMeshComponent>();
+    }
+
+    if (const auto *colj = jGet(item, "collider"); colj && colj->is_object()) {
         ColliderComponent c;
-        c.shape = Shape(std::clamp(colj->i32("shape", int(Shape::Box)), 0, 4));
-        c.half = colj->vec3("half", {.5f, .5f, .5f});
-        c.offset = colj->vec3("offset", {0.f, 0.f, 0.f});
-        c.radius = colj->num("radius", .5);
-        c.segment = colj->num("segment", 0.0);
-        c.isTrigger = colj->flag("isTrigger", false);
-        c.layer = colj->u32("layer", PhysicsLayer::Default);
-        c.mask = colj->u32("mask", PhysicsLayer::All);
+        c.shape = Shape(std::clamp(jInt(*colj, "shape", int(Shape::Box)), 0, 4));
+        c.half = jReadVec3(*colj, "half", {.5f, .5f, .5f});
+        c.offset = jReadVec3(*colj, "offset", {0.f, 0.f, 0.f});
+        c.radius = jDouble(*colj, "radius", .5);
+        c.segment = jDouble(*colj, "segment", 0.0);
+        c.isTrigger = jBool(*colj, "isTrigger", false);
+        c.layer = jU32(*colj, "layer", PhysicsLayer::Default);
+        c.mask = jU32(*colj, "mask", PhysicsLayer::All);
         e.emplace<ColliderComponent>(c);
     } else {
         e.remove<ColliderComponent>();
     }
 
-    if (const auto *bj = item.get("body"); bj && bj->isObj()) {
+    if (const auto *bj = jGet(item, "body"); bj && bj->is_object()) {
         RigidBodyComponent b;
-        b.motion = MotionType(std::clamp(bj->i32("motion", int(MotionType::Dynamic)), 0, 2));
-        b.velocity = bj->vec3("velocity", {});
-        b.inverseMass = bj->num("inverseMass", 1.0);
-        b.mass = bj->flt("mass", 1.0f);
-        b.gravity = bj->num("gravity", 1.0);
-        b.friction = bj->num("friction", .55);
-        b.restitution = bj->num("restitution", 0.0);
-        b.linearDamping = bj->flt("linearDamping", 0.05f);
-        b.angularDamping = bj->flt("angularDamping", 0.05f);
-        b.lockRotationX = bj->flag("lockRotationX", false);
-        b.lockRotationY = bj->flag("lockRotationY", false);
-        b.lockRotationZ = bj->flag("lockRotationZ", false);
+        b.motion = MotionType(std::clamp(jInt(*bj, "motion", int(MotionType::Dynamic)), 0, 2));
+        b.velocity = jReadVec3(*bj, "velocity", {});
+        b.inverseMass = jDouble(*bj, "inverseMass", 1.0);
+        b.mass = jFloat(*bj, "mass", 1.0f);
+        b.gravity = jDouble(*bj, "gravity", 1.0);
+        b.friction = jDouble(*bj, "friction", .55);
+        b.restitution = jDouble(*bj, "restitution", 0.0);
+        b.linearDamping = jFloat(*bj, "linearDamping", 0.05f);
+        b.angularDamping = jFloat(*bj, "angularDamping", 0.05f);
+        b.lockRotationX = jBool(*bj, "lockRotationX", false);
+        b.lockRotationY = jBool(*bj, "lockRotationY", false);
+        b.lockRotationZ = jBool(*bj, "lockRotationZ", false);
         e.emplace<RigidBodyComponent>(b);
     } else {
         e.remove<RigidBodyComponent>();
     }
 
-    if (const auto *ccj = item.get("characterController"); ccj && ccj->isObj()) {
+    if (const auto *ccj = jGet(item, "characterController"); ccj && ccj->is_object()) {
         CharacterControllerComponent cc;
-        cc.radius = ccj->flt("radius", 0.4f);
-        cc.height = ccj->flt("height", 1.8f);
-        cc.maxSlopeAngleDeg = ccj->flt("maxSlopeAngleDeg", 45.0f);
-        cc.stepUpHeight = ccj->flt("stepUpHeight", 0.35f);
-        cc.walkSpeed = ccj->flt("walkSpeed", 6.0f);
-        cc.jumpSpeed = ccj->flt("jumpSpeed", 7.5f);
-        cc.gravityScale = ccj->flt("gravityScale", 1.0f);
+        cc.radius = jFloat(*ccj, "radius", 0.4f);
+        cc.height = jFloat(*ccj, "height", 1.8f);
+        cc.maxSlopeAngleDeg = jFloat(*ccj, "maxSlopeAngleDeg", 45.0f);
+        cc.stepUpHeight = jFloat(*ccj, "stepUpHeight", 0.35f);
+        cc.walkSpeed = jFloat(*ccj, "walkSpeed", 6.0f);
+        cc.jumpSpeed = jFloat(*ccj, "jumpSpeed", 7.5f);
+        cc.gravityScale = jFloat(*ccj, "gravityScale", 1.0f);
         e.emplace<CharacterControllerComponent>(cc);
     } else {
         e.remove<CharacterControllerComponent>();
     }
 
-    if (const auto *plj = item.get("pointLight"); plj && plj->isObj()) {
+    if (const auto *naj = jGet(item, "navAgent"); naj && naj->is_object()) {
+        NavAgentComponent na;
+        na.radius = std::clamp(jFloat(*naj, "radius", na.radius), 0.05f, 50.f);
+        na.height = std::clamp(jFloat(*naj, "height", na.height), 0.1f, 50.f);
+        na.maxSpeed = std::clamp(jFloat(*naj, "maxSpeed", na.maxSpeed), 0.f, 500.f);
+        na.maxAcceleration = std::clamp(jFloat(*naj, "maxAcceleration", na.maxAcceleration), 0.f, 1000.f);
+        na.target = jReadVec3(*naj, "target", na.target);
+        na.hasTarget = jBool(*naj, "hasTarget", na.hasTarget);
+        e.emplace<NavAgentComponent>(na);
+    } else {
+        e.remove<NavAgentComponent>();
+    }
+
+    if (const auto *plj = jGet(item, "pointLight"); plj && plj->is_object()) {
         PointLightComponent pl;
-        pl.color = plj->vec3("color", {1, 1, 1});
-        pl.intensity = plj->flt("intensity", 1.f);
-        pl.range = plj->flt("range", plj->flt("radius", 8.f));
-        pl.direction = plj->vec3("direction", {0, -1, 0});
-        pl.innerConeCos = plj->flt("innerConeCos", -2.f);
-        pl.outerConeCos = plj->flt("outerConeCos", -2.f);
-        pl.castsShadow = plj->flag("castsShadow", false);
+        pl.color = jReadVec3(*plj, "color", {1, 1, 1});
+        pl.intensity = jFloat(*plj, "intensity", 1.f);
+        pl.range = jFloat(*plj, "range", jFloat(*plj, "radius", 8.f));
+        pl.direction = jReadVec3(*plj, "direction", {0, -1, 0});
+        pl.innerConeCos = jFloat(*plj, "innerConeCos", -1.f);
+        pl.outerConeCos = jFloat(*plj, "outerConeCos", -1.f);
+        pl.castsShadow = jBool(*plj, "castsShadow", false);
         e.emplace<PointLightComponent>(pl);
     } else {
         e.remove<PointLightComponent>();
     }
 
-    if (const auto *gmj = item.get("gltfModel"); gmj && gmj->isObj()) {
+    if (const auto *gmj = jGet(item, "gltfModel"); gmj && gmj->is_object()) {
         GltfModelComponent gm;
-        gm.path = AssetPaths::pathToUtf8(resolveAssetFilePath(gmj->str("path"), opt));
-        gm.activeClip = gmj->i32("activeClip", 0);
-        gm.playing = gmj->flag("playing", true);
-        gm.loop = gmj->flag("loop", true);
-        gm.speed = gmj->flt("speed", 1.0f);
+        const auto *prevGm = e.tryGet<GltfModelComponent>();
+        if (jGet(*gmj, "path") != nullptr) {
+            std::string rawPath = jStr(*gmj, "path");
+            if (!rawPath.empty()) {
+                if (auto resolved = resolveAssetFilePath(rawPath, opt))
+                    gm.path = AssetPaths::pathToUtf8(*resolved);
+            }
+        } else if (prevGm && !prevGm->path.empty()) {
+            gm.path = prevGm->path;
+        }
+        gm.activeClip = jInt(*gmj, "activeClip", 0);
+        gm.playing = jBool(*gmj, "playing", true);
+        gm.loop = jBool(*gmj, "loop", true);
+        gm.speed = jFloat(*gmj, "speed", 1.0f);
         e.emplace<GltfModelComponent>(std::move(gm));
     } else {
         e.remove<GltfModelComponent>();
     }
 
-    if (const auto *rpj = item.get("reflectionProbe"); rpj && rpj->isObj()) {
+    if (const auto *camj = jGet(item, "cameraComponent"); camj && camj->is_object()) {
+        CameraComponent cc;
+        cc.primary = jBool(*camj, "primary", false);
+        cc.fovDeg = std::clamp(jFloat(*camj, "fovDeg", 60.0f), 5.f, 170.f);
+        cc.nearPlane = std::clamp(jFloat(*camj, "nearPlane", 0.1f), 0.001f, 100.f);
+        cc.farPlane = std::max(cc.nearPlane + 1.f, jFloat(*camj, "farPlane", 500.0f));
+        e.emplace<CameraComponent>(cc);
+    } else {
+        e.remove<CameraComponent>();
+    }
+
+    if (const auto *sbj = jGet(item, "skybox"); sbj && sbj->is_object()) {
+        SkyboxComponent sb;
+        if (std::string rawHdri = jStr(*sbj, "hdriPath"); !rawHdri.empty()) {
+            if (auto resolved = resolveAssetFilePath(rawHdri, opt))
+                sb.hdriPath = AssetPaths::pathToUtf8(*resolved);
+        }
+        sb.intensity = jFloat(*sbj, "intensity", 1.0f);
+        sb.rotationDeg = jFloat(*sbj, "rotationDeg", 0.0f);
+        e.emplace<SkyboxComponent>(std::move(sb));
+    } else {
+        e.remove<SkyboxComponent>();
+    }
+
+    if (const auto *rpj = jGet(item, "reflectionProbe"); rpj && rpj->is_object()) {
         ReflectionProbeComponent rp;
-        rp.radius = rpj->flt("radius", 12.f);
-        rp.intensity = rpj->flt("intensity", 1.f);
+        rp.radius = jFloat(*rpj, "radius", 14.f);
+        rp.intensity = jFloat(*rpj, "intensity", 1.f);
         rp.dirty = true;
         e.emplace<ReflectionProbeComponent>(rp);
     } else {
         e.remove<ReflectionProbeComponent>();
     }
 
-    if (const auto *ptj = item.get("particles"); ptj && ptj->isObj()) {
+    if (const auto *ptj = jGet(item, "particles"); ptj && ptj->is_object()) {
         ParticleEmitterComponent pt;
-        pt.shape = EmitterShape(std::clamp(ptj->i32("shape", 0), 0, 3));
-        pt.sprite = ParticleSprite(std::clamp(ptj->i32("sprite", 0), 0, 3));
-        pt.blend = BlendStyle(std::clamp(ptj->i32("blend", 1), 0, 1));
-        pt.playing = ptj->flag("playing", true);
-        pt.worldSpace = ptj->flag("worldSpace", true);
-        pt.stretchWithVelocity = ptj->flag("stretchWithVelocity", false);
-        pt.stretchFactor = ptj->flt("stretchFactor", pt.stretchFactor);
-        pt.rotationSpeedMin = ptj->flt("rotationSpeedMin", pt.rotationSpeedMin);
-        pt.rotationSpeedMax = ptj->flt("rotationSpeedMax", pt.rotationSpeedMax);
-        pt.localOffset = ptj->vec3("localOffset", pt.localOffset);
-        pt.rate = std::clamp(ptj->flt("rate", 35.f), 0.f, 50000.f);
-        pt.maxParticles = std::clamp(ptj->u32("maxParticles", 256), 1u, 100000u);
-        pt.shapeExtents = ptj->vec3("shapeExtents", pt.shapeExtents);
-        pt.direction = ptj->vec3("direction", pt.direction);
-        pt.lifetimeMin = ptj->flt("lifetimeMin", pt.lifetimeMin);
-        pt.lifetimeMax = ptj->flt("lifetimeMax", pt.lifetimeMax);
-        pt.speedMin = ptj->flt("speedMin", pt.speedMin);
-        pt.speedMax = ptj->flt("speedMax", pt.speedMax);
-        pt.spread = ptj->flt("spread", pt.spread);
-        pt.gravity = ptj->vec3("gravity", pt.gravity);
-        pt.drag = ptj->flt("drag", pt.drag);
-        pt.sizeStart = ptj->flt("sizeStart", pt.sizeStart);
-        pt.sizeEnd = ptj->flt("sizeEnd", pt.sizeEnd);
-        pt.colorStart = ptj->vec3("colorStart", pt.colorStart);
-        pt.colorEnd = ptj->vec3("colorEnd", pt.colorEnd);
-        pt.opacityStart = ptj->flt("opacityStart", pt.opacityStart);
-        pt.opacityEnd = ptj->flt("opacityEnd", pt.opacityEnd);
-        pt.emissionStart = ptj->flt("emissionStart", pt.emissionStart);
-        pt.emissionEnd = ptj->flt("emissionEnd", pt.emissionEnd);
-        pt.bounceFloor = ptj->flag("bounceFloor", false);
-        pt.floorY = ptj->num("floorY", 0.0);
-        pt.restitution = ptj->flt("restitution", pt.restitution);
-        pt.seed = ptj->u64("seed", 1);
+        pt.shape = EmitterShape(std::clamp(jInt(*ptj, "shape", 0), 0, 3));
+        pt.sprite = ParticleSprite(std::clamp(jInt(*ptj, "sprite", 0), 0, 3));
+        pt.blend = BlendStyle(std::clamp(jInt(*ptj, "blend", 1), 0, 1));
+        pt.playing = jBool(*ptj, "playing", true);
+        pt.worldSpace = jBool(*ptj, "worldSpace", true);
+        pt.stretchWithVelocity = jBool(*ptj, "stretchWithVelocity", false);
+        pt.stretchFactor = jFloat(*ptj, "stretchFactor", pt.stretchFactor);
+        pt.rotationSpeedMin = jFloat(*ptj, "rotationSpeedMin", pt.rotationSpeedMin);
+        pt.rotationSpeedMax = jFloat(*ptj, "rotationSpeedMax", pt.rotationSpeedMax);
+        pt.localOffset = jReadVec3(*ptj, "localOffset", pt.localOffset);
+        pt.rate = std::clamp(jFloat(*ptj, "rate", 35.f), 0.f, 50000.f);
+        pt.maxParticles = std::clamp(jU32(*ptj, "maxParticles", 256), 1u, 100000u);
+        pt.shapeExtents = jReadVec3(*ptj, "shapeExtents", pt.shapeExtents);
+        pt.direction = jReadVec3(*ptj, "direction", pt.direction);
+        pt.lifetimeMin = jFloat(*ptj, "lifetimeMin", pt.lifetimeMin);
+        pt.lifetimeMax = jFloat(*ptj, "lifetimeMax", pt.lifetimeMax);
+        pt.speedMin = jFloat(*ptj, "speedMin", pt.speedMin);
+        pt.speedMax = jFloat(*ptj, "speedMax", pt.speedMax);
+        pt.spread = jFloat(*ptj, "spread", pt.spread);
+        pt.gravity = jReadVec3(*ptj, "gravity", pt.gravity);
+        pt.drag = jFloat(*ptj, "drag", pt.drag);
+        pt.sizeStart = jFloat(*ptj, "sizeStart", pt.sizeStart);
+        pt.sizeEnd = jFloat(*ptj, "sizeEnd", pt.sizeEnd);
+        pt.colorStart = jReadVec3(*ptj, "colorStart", pt.colorStart);
+        pt.colorEnd = jReadVec3(*ptj, "colorEnd", pt.colorEnd);
+        pt.opacityStart = jFloat(*ptj, "opacityStart", pt.opacityStart);
+        pt.opacityEnd = jFloat(*ptj, "opacityEnd", pt.opacityEnd);
+        pt.emissionStart = jFloat(*ptj, "emissionStart", pt.emissionStart);
+        pt.emissionEnd = jFloat(*ptj, "emissionEnd", pt.emissionEnd);
+        pt.bounceFloor = jBool(*ptj, "bounceFloor", false);
+        pt.floorY = jDouble(*ptj, "floorY", 0.0);
+        pt.restitution = jFloat(*ptj, "restitution", pt.restitution);
+        pt.seed = jU64(*ptj, "seed", 1);
         const auto *prevPt = e.tryGet<ParticleEmitterComponent>();
-        if (std::string sp = ptj->str("customSpritePath"); !sp.empty())
+        if (std::string sp = jStr(*ptj, "customSpritePath"); !sp.empty())
             pt.customSprite = loadTextureAsset(sp, true, opt);
         else if (prevPt && prevPt->customSprite && prevPt->customSprite->sourcePath.empty())
             pt.customSprite = prevPt->customSprite;
@@ -889,57 +1107,62 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         e.remove<ParticleEmitterComponent>();
     }
 
-    if (const auto *trj = item.get("trail"); trj && trj->isObj()) {
+    if (const auto *trj = jGet(item, "trail"); trj && trj->is_object()) {
         TrailComponent tr;
-        tr.emitting = trj->flag("emitting", true);
-        tr.lifetime = std::clamp(trj->flt("lifetime", tr.lifetime), 0.01f, 3600.f);
+        tr.emitting = jBool(*trj, "emitting", true);
+        tr.lifetime = std::clamp(jFloat(*trj, "lifetime", tr.lifetime), 0.01f, 3600.f);
         tr.minVertexDistance =
-            std::clamp(trj->flt("minVertexDistance", tr.minVertexDistance), 0.001f, 1000.f);
-        tr.maxPoints = std::clamp(trj->u32("maxPoints", tr.maxPoints), 2u, 4096u);
-        tr.widthStart = trj->flt("widthStart", tr.widthStart);
-        tr.widthEnd = trj->flt("widthEnd", tr.widthEnd);
-        tr.colorStart = trj->vec3("colorStart", tr.colorStart);
-        tr.colorEnd = trj->vec3("colorEnd", tr.colorEnd);
-        tr.opacityStart = trj->flt("opacityStart", tr.opacityStart);
-        tr.opacityEnd = trj->flt("opacityEnd", tr.opacityEnd);
-        tr.emission = trj->flt("emission", tr.emission);
-        tr.blend = BlendStyle(std::clamp(trj->i32("blend", 1), 0, 1));
+            std::clamp(jFloat(*trj, "minVertexDistance", tr.minVertexDistance), 0.001f, 1000.f);
+        tr.maxPoints = std::clamp(jU32(*trj, "maxPoints", tr.maxPoints), 2u, 4096u);
+        tr.widthStart = jFloat(*trj, "widthStart", tr.widthStart);
+        tr.widthEnd = jFloat(*trj, "widthEnd", tr.widthEnd);
+        tr.colorStart = jReadVec3(*trj, "colorStart", tr.colorStart);
+        tr.colorEnd = jReadVec3(*trj, "colorEnd", tr.colorEnd);
+        tr.opacityStart = jFloat(*trj, "opacityStart", tr.opacityStart);
+        tr.opacityEnd = jFloat(*trj, "opacityEnd", tr.opacityEnd);
+        tr.emission = jFloat(*trj, "emission", tr.emission);
+        tr.blend = BlendStyle(std::clamp(jInt(*trj, "blend", 1), 0, 1));
         e.emplace<TrailComponent>(std::move(tr));
     } else {
         e.remove<TrailComponent>();
     }
 
-    if (const auto *asj = item.get("audioSource"); asj && asj->isObj()) {
+    if (const auto *asj = jGet(item, "audioSource"); asj && asj->is_object()) {
         AudioSourceComponent as;
-        as.clipPath = asj->str("clipPath");
-        as.bus = AudioBus(std::clamp(asj->i32("bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
-        as.volume = std::clamp(asj->flt("volume", 1.f), 0.f, 4.f);
-        as.pitch = std::clamp(asj->flt("pitch", 1.f), 0.1f, 4.f);
-        as.loop = asj->flag("loop", false);
-        as.playOnStart = asj->flag("playOnStart", false);
-        as.spatial = asj->flag("spatial", true);
-        as.minDistance = std::max(0.1f, asj->flt("minDistance", 2.f));
-        as.maxDistance = std::max(as.minDistance + 0.1f, asj->flt("maxDistance", 36.f));
-        as.rolloff = std::clamp(asj->flt("rolloff", 1.f), 0.f, 8.f);
-        as.attenuation = AttenuationModel(std::clamp(asj->i32("attenuation", 0), 0, 2));
-        as.dopplerFactor = std::clamp(asj->flt("dopplerFactor", 0.f), 0.f, 4.f);
-        as.reverbSend = std::clamp(asj->flt("reverbSend", 0.25f), 0.f, 1.f);
-        as.lowPassCutoff = std::clamp(asj->flt("lowPassCutoff", 0.f), 0.f, 22000.f);
+        if (std::string rawClip = jStr(*asj, "clipPath"); !rawClip.empty()) {
+            if (auto resolved = resolveAssetFilePath(rawClip, opt))
+                as.clipPath = AssetPaths::pathToUtf8(*resolved);
+        }
+        as.bus = AudioBus(std::clamp(jInt(*asj, "bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
+        as.volume = std::clamp(jFloat(*asj, "volume", 1.f), 0.f, 4.f);
+        as.pitch = std::clamp(jFloat(*asj, "pitch", 1.f), 0.1f, 4.f);
+        as.loop = jBool(*asj, "loop", false);
+        as.playOnStart = jBool(*asj, "playOnStart", false);
+        as.spatial = jBool(*asj, "spatial", true);
+        as.minDistance = std::max(0.1f, jFloat(*asj, "minDistance", 2.f));
+        as.maxDistance = std::max(as.minDistance + 0.1f, jFloat(*asj, "maxDistance", 36.f));
+        as.rolloff = std::clamp(jFloat(*asj, "rolloff", 1.f), 0.f, 8.f);
+        as.attenuation = parseAttenuationModel(*asj, AttenuationModel::InverseClamped);
+        as.dopplerFactor = std::clamp(jFloat(*asj, "dopplerFactor", 0.f), 0.f, 4.f);
+        as.reverbSend = std::clamp(jFloat(*asj, "reverbSend", 0.25f), 0.f, 1.f);
+        as.lowPassCutoff = std::clamp(jFloat(*asj, "lowPassCutoff", 0.f), 0.f, 22000.f);
+        as.fadeInSec = std::clamp(jFloat(*asj, "fadeInSec", as.fadeInSec), 0.f, 60.f);
+        as.stopFadeSec = std::clamp(jFloat(*asj, "stopFadeSec", as.stopFadeSec), 0.f, 60.f);
         e.emplace<AudioSourceComponent>(std::move(as));
     } else {
         e.remove<AudioSourceComponent>();
     }
 
-    if (const auto *tj = item.get("terrain"); tj && tj->isObj()) {
+    if (const auto *tj = jGet(item, "terrain"); tj && tj->is_object()) {
         TerrainComponent tc;
-        tc.terrainPath = tj->str("terrainPath");
-        tc.visible = tj->flag("visible", true);
-        tc.castsShadow = tj->flag("castsShadow", false);
-        tc.layer = tj->u32("layer", PhysicsLayer::World);
-        tc.mask = tj->u32("mask", PhysicsLayer::All);
-        int tw = std::clamp(tj->i32("width", 129), 2, 1025);
-        int th = std::clamp(tj->i32("height", 129), 2, 1025);
-        float tcs = std::clamp(tj->flt("cellSize", 1.f), 0.1f, 64.f);
+        std::string rawTerrain = jStr(*tj, "terrainPath");
+        tc.visible = jBool(*tj, "visible", true);
+        tc.castsShadow = jBool(*tj, "castsShadow", false);
+        tc.layer = jU32(*tj, "layer", PhysicsLayer::World);
+        tc.mask = jU32(*tj, "mask", PhysicsLayer::All);
+        int tw = std::clamp(jInt(*tj, "width", 128), 2, 1025);
+        int th = std::clamp(jInt(*tj, "height", 128), 2, 1025);
+        float tcs = std::clamp(jFloat(*tj, "cellSize", 1.f), 0.1f, 64.f);
 
         TerrainAssetPtr asset;
         const auto *prevTerrain = e.tryGet<TerrainComponent>();
@@ -951,27 +1174,29 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
             if (tw != th)
                 asset->reset(tw, th, tcs);
         }
-        if (!tc.terrainPath.empty()) {
-            auto full = resolveAssetFilePath(tc.terrainPath, opt);
-            asset->loadBinary(AssetPaths::pathToUtf8(full));
-            asset->sourcePath = tc.terrainPath;
+        if (!rawTerrain.empty()) {
+            if (auto resolved = resolveAssetFilePath(rawTerrain, opt)) {
+                tc.terrainPath = toRelativeAssetPath(rawTerrain, opt.assetRoot);
+                asset->loadBinary(AssetPaths::pathToUtf8(*resolved));
+                asset->sourcePath = tc.terrainPath;
+            }
         }
-        if (const auto *larr = tj->get("layers"); larr && larr->isArr()) {
-            const auto &arr = std::get<JsonVal::Arr>(larr->v);
-            for (std::size_t li = 0; li < std::min<std::size_t>(4, arr.size()); ++li) {
-                if (!arr[li].isObj())
+        if (const auto *larr = jGet(*tj, "layers"); larr && larr->is_array()) {
+            for (std::size_t li = 0; li < std::min<std::size_t>(4, larr->size()); ++li) {
+                const auto &lyj = (*larr)[li];
+                if (!lyj.is_object())
                     continue;
                 auto &ly = asset->layers[li];
-                ly.name = arr[li].str("name", ly.name);
-                ly.texture = ProceduralTexture(std::clamp(arr[li].i32("texture", int(ly.texture)), 0, 7));
-                ly.uvScale = std::clamp(arr[li].flt("uvScale", ly.uvScale), 0.01f, 32.f);
-                ly.roughness = std::clamp(arr[li].flt("roughness", ly.roughness), 0.04f, 1.f);
-                ly.metallic = std::clamp(arr[li].flt("metallic", ly.metallic), 0.f, 1.f);
-                ly.normalStrength = std::clamp(arr[li].flt("normalStrength", ly.normalStrength), 0.f, 3.f);
-                ly.tint = arr[li].vec3("tint", ly.tint);
-                if (std::string ap = arr[li].str("albedoPath"); !ap.empty())
+                ly.name = jStr(lyj, "name", ly.name);
+                ly.texture = ProceduralTexture(std::clamp(jInt(lyj, "texture", int(ly.texture)), 0, 7));
+                ly.uvScale = std::clamp(jFloat(lyj, "uvScale", ly.uvScale), 0.01f, 32.f);
+                ly.roughness = std::clamp(jFloat(lyj, "roughness", ly.roughness), 0.04f, 1.f);
+                ly.metallic = std::clamp(jFloat(lyj, "metallic", ly.metallic), 0.f, 1.f);
+                ly.normalStrength = std::clamp(jFloat(lyj, "normalStrength", ly.normalStrength), 0.f, 3.f);
+                ly.tint = jReadVec3(lyj, "tint", ly.tint);
+                if (std::string ap = jStr(lyj, "albedoPath"); !ap.empty())
                     ly.customAlbedo = loadTextureAsset(ap, true, opt);
-                if (std::string np = arr[li].str("normalPath"); !np.empty())
+                if (std::string np = jStr(lyj, "normalPath"); !np.empty())
                     ly.customNormal = loadTextureAsset(np, false, opt);
             }
         }
@@ -981,31 +1206,29 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
         e.remove<TerrainComponent>();
     }
 
-    if (const auto *scj = item.get("script"); scj && scj->isObj()) {
+    if (const auto *scj = jGet(item, "script"); scj && scj->is_object()) {
         ScriptComponent sc;
-        sc.enabled = scj->flag("enabled", true);
-        sc.behaviorId = scj->str("behaviorId", "ScriptRules");
-        if (const auto *pj = scj->get("properties"); pj && pj->isObj()) {
-            const auto &obj = std::get<JsonVal::Obj>(pj->v);
-            for (const auto &[pk, pv] : obj) {
-                if (const auto *s = std::get_if<std::string>(&pv.v))
-                    sc.properties[pk] = *s;
+        sc.enabled = jBool(*scj, "enabled", true);
+        sc.behaviorId = jStr(*scj, "behaviorId", "ScriptRules");
+        if (const auto *pj = jGet(*scj, "properties"); pj && pj->is_object()) {
+            for (auto it = pj->begin(); it != pj->end(); ++it) {
+                if (it.value().is_string())
+                    sc.properties[it.key()] = it.value().get<std::string>();
             }
         }
-        if (const auto *rj = scj->get("rules"); rj && rj->isArr()) {
-            const auto &arr = std::get<JsonVal::Arr>(rj->v);
-            for (const auto &rv : arr) {
-                if (!rv.isObj())
+        if (const auto *rj = jGet(*scj, "rules"); rj && rj->is_array()) {
+            for (const auto &rv : *rj) {
+                if (!rv.is_object())
                     continue;
                 ScriptRule r;
-                r.enabled = rv.flag("enabled", true);
-                r.trigger = ScriptTrigger(std::clamp(rv.i32("trigger", 1), 0, 5));
-                r.action = ScriptAction(std::clamp(rv.i32("action", 0), 0, 10));
-                r.interval = std::clamp(rv.flt("interval", 1.f), 0.01f, 3600.f);
-                r.keyName = rv.str("keyName", "Space");
-                r.vecParam = rv.vec3("vecParam", {0.0f, 1.0f, 0.0f});
-                r.floatParam = rv.flt("floatParam", 1.f);
-                r.stringParam = rv.str("stringParam");
+                r.enabled = jBool(rv, "enabled", true);
+                r.trigger = ScriptTrigger(std::clamp(jInt(rv, "trigger", 1), 0, 5));
+                r.action = ScriptAction(std::clamp(jInt(rv, "action", 0), 0, 10));
+                r.interval = std::clamp(jFloat(rv, "interval", 1.f), 0.01f, 3600.f);
+                r.keyName = jStr(rv, "keyName", "Space");
+                r.vecParam = jReadVec3(rv, "vecParam", {0.0f, 1.0f, 0.0f});
+                r.floatParam = jFloat(rv, "floatParam", 1.f);
+                r.stringParam = jStr(rv, "stringParam");
                 sc.rules.push_back(std::move(r));
             }
         }
@@ -1016,321 +1239,36 @@ void applyEntityComponents(const JsonVal &item, Entity &e, const SceneSerializeO
     }
 }
 
-} // namespace
-
-std::string serialize(const Scene &scene) { return serialize(scene, {}); }
-
-std::string serialize(const Scene &scene, std::string_view assetRoot) {
-    std::ostringstream out;
-    out << std::setprecision(9);
-    out << "{\n";
-    out << "  \"version\": 2,\n";
-    out << "  \"nextEntityId\": " << scene.nextEntityId() << ",\n";
-
-    // --- Lighting & PostSettings ---
-    const auto &l = scene.lighting;
-    out << "  \"lighting\": {\n";
-    out << "    \"sunDirection\": "; writeVec3(out, l.sunDirection); out << ",\n";
-    out << "    \"sunColor\": "; writeVec3(out, l.sunColor); out << ",\n";
-    out << "    \"sunIntensity\": " << l.sunIntensity << ",\n";
-    out << "    \"ambient\": "; writeVec3(out, l.ambient); out << ",\n";
-    out << "    \"groundFill\": "; writeVec3(out, l.groundFill); out << ",\n";
-    out << "    \"horizonColor\": "; writeVec3(out, l.horizonColor); out << ",\n";
-    out << "    \"zenithColor\": "; writeVec3(out, l.zenithColor); out << ",\n";
-    out << "    \"shadows\": " << (l.shadows ? "true" : "false") << ",\n";
-    out << "    \"shadowRange\": " << l.shadowRange << ",\n";
-    out << "    \"shadowResolution\": " << l.shadowResolution << ",\n";
-    out << "    \"shadowCascades\": " << l.shadowCascades << ",\n";
-    out << "    \"shadowNearRange\": " << l.shadowNearRange << ",\n";
-    out << "    \"shadowFar\": " << l.shadowFar << ",\n";
-    out << "    \"contactShadows\": " << (l.contactShadows ? "true" : "false") << ",\n";
-    out << "    \"planarReflectionInterval\": " << l.planarReflectionInterval << ",\n";
-    out << "    \"hdriPath\": "; writeEscaped(out, l.hdriPath); out << ",\n";
-    out << "    \"iblIntensity\": " << l.iblIntensity << ",\n";
-    out << "    \"iblRotationDeg\": " << l.iblRotationDeg << ",\n";
-    out << "    \"environmentReflections\": " << l.environmentReflections << ",\n";
-    out << "    \"fogDistanceScale\": " << l.fogDistanceScale << ",\n";
-    out << "    \"heightFogDensity\": " << l.heightFogDensity << ",\n";
-    out << "    \"heightFogBase\": " << l.heightFogBase << ",\n";
-    out << "    \"heightFogFalloff\": " << l.heightFogFalloff << ",\n";
-    out << "    \"heightFogColor\": "; writeVec3(out, l.heightFogColor); out << ",\n";
-    out << "    \"heightFogSunInscatter\": " << l.heightFogSunInscatter << ",\n";
-    out << "    \"cloudCoverage\": " << l.cloudCoverage << ",\n";
-    out << "    \"cloudSpeed\": " << l.cloudSpeed << ",\n";
-    out << "    \"nightStars\": " << (l.nightStars ? "true" : "false") << ",\n";
-    out << "    \"post\": {\n";
-    out << "      \"exposure\": " << l.post.exposure << ",\n";
-    out << "      \"toneMap\": " << int(l.post.toneMap) << ",\n";
-    out << "      \"bloom\": " << (l.post.bloom ? "true" : "false") << ",\n";
-    out << "      \"bloomThreshold\": " << l.post.bloomThreshold << ",\n";
-    out << "      \"bloomIntensity\": " << l.post.bloomIntensity << ",\n";
-    out << "      \"ambientOcclusion\": " << (l.post.ambientOcclusion ? "true" : "false") << ",\n";
-    out << "      \"aoRadius\": " << l.post.aoRadius << ",\n";
-    out << "      \"aoIntensity\": " << l.post.aoIntensity << ",\n";
-    out << "      \"saturation\": " << l.post.saturation << ",\n";
-    out << "      \"contrast\": " << l.post.contrast << ",\n";
-    out << "      \"vibrance\": " << l.post.vibrance << ",\n";
-    out << "      \"temperature\": " << l.post.temperature << ",\n";
-    out << "      \"tint\": " << l.post.tint << ",\n";
-    out << "      \"colorGain\": "; writeVec3(out, l.post.colorGain); out << ",\n";
-    out << "      \"colorLift\": "; writeVec3(out, l.post.colorLift); out << ",\n";
-    out << "      \"dofEnabled\": " << (l.post.dofEnabled ? "true" : "false") << ",\n";
-    out << "      \"dofFocusDistance\": " << l.post.dofFocusDistance << ",\n";
-    out << "      \"dofBlurScale\": " << l.post.dofBlurScale << ",\n";
-    out << "      \"vignetteEnabled\": " << (l.post.vignetteEnabled ? "true" : "false") << ",\n";
-    out << "      \"vignetteStrength\": " << l.post.vignetteStrength << ",\n";
-    out << "      \"ssrEnabled\": " << (l.post.ssrEnabled ? "true" : "false") << ",\n";
-    out << "      \"taaEnabled\": " << (l.post.taaEnabled ? "true" : "false") << "\n";
-    out << "    }\n";
-    out << "  },\n";
-
-    // --- CameraRig ---
-    const auto &rig = scene.rig;
-    out << "  \"camera\": {\n";
-    out << "    \"mode\": " << int(rig.mode) << ",\n";
-    out << "    \"position\": "; writeVec3(out, rig.camera.position); out << ",\n";
-    out << "    \"yaw\": " << rig.camera.yaw << ",\n";
-    out << "    \"pitch\": " << rig.camera.pitch << ",\n";
-    out << "    \"followOffset\": "; writeVec3(out, rig.followOffset); out << ",\n";
-    out << "    \"overheadOffset\": "; writeVec3(out, rig.overheadOffset); out << ",\n";
-    out << "    \"eyeHeight\": " << rig.eyeHeight << ",\n";
-    out << "    \"pivotOffset\": "; writeVec3(out, rig.pivotOffset); out << ",\n";
-    out << "    \"avoidCollisions\": " << (rig.avoidCollisions ? "true" : "false") << ",\n";
-    out << "    \"collisionRadius\": " << rig.collisionRadius << ",\n";
-    out << "    \"minFollowDistance\": " << rig.minFollowDistance << ",\n";
-    out << "    \"pullInSpeed\": " << rig.pullInSpeed << ",\n";
-    out << "    \"recoverSpeed\": " << rig.recoverSpeed << ",\n";
-    out << "    \"collisionMask\": " << rig.collisionMask << ",\n";
-    out << "    \"projection\": {\n";
-    out << "      \"focal\": " << rig.projection.focal << ",\n";
-    out << "      \"nearPlane\": " << rig.projection.nearPlane << ",\n";
-    out << "      \"farPlane\": " << rig.projection.farPlane << "\n";
-    out << "    },\n";
-    out << "    \"cameraTarget\": " << scene.cameraTarget << "\n";
-    out << "  },\n";
-
-    // --- SceneAudio ---
-    out << "  \"audio\": {\n";
-    out << "    \"reverb\": " << int(scene.audio.reverb()) << ",\n";
-    out << "    \"busVolumes\": [";
-    for (std::size_t i = 0; i < audioBusCount; ++i) {
-        if (i > 0) out << ", ";
-        out << scene.audio.busVolume(AudioBus(i));
+nlohmann::json parseJsonString(std::string_view src, std::string *errOut = nullptr) {
+    if (src.size() >= 3 && static_cast<unsigned char>(src[0]) == 0xEF &&
+        static_cast<unsigned char>(src[1]) == 0xBB &&
+        static_cast<unsigned char>(src[2]) == 0xBF) {
+        src.remove_prefix(3);
     }
-    out << "],\n    \"busMuted\": [";
-    for (std::size_t i = 0; i < audioBusCount; ++i) {
-        if (i > 0) out << ", ";
-        out << (scene.audio.busMuted(AudioBus(i)) ? "true" : "false");
-    }
-    out << "]\n  },\n";
-
-    // --- Entities ---
-    out << "  \"entities\": [\n";
-    bool firstEnt = true;
-    for (const auto &ep : scene.entities()) {
-        if (!ep.active())
-            continue;
-        if (!firstEnt)
-            out << ",\n";
-        firstEnt = false;
-        writeEntityJson(out, ep, assetRoot);
-    }
-    out << "\n  ]\n";
-    out << "}\n";
-    return out.str();
+    return nlohmann::json::parse(src);
+    (void)errOut;
 }
 
-SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting) {
-    return deserialize(json, scene, clearExisting, SceneSerializeOptions{});
-}
-
-SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
-                            bool preserveIds) {
-    SceneSerializeOptions opt;
-    opt.preserveIds = preserveIds;
-    return deserialize(json, scene, clearExisting, opt);
-}
-
-SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
-                            const SceneSerializeOptions &opt) {
-    const bool preserveIds = opt.preserveIds;
-    JsonParser parser(json);
-    JsonVal root;
-    if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
-        return {false, 0, "Invalid JSON scene snapshot"};
-
-    if (clearExisting)
-        scene.clear();
-
-    std::uint64_t savedCamTarget = 0;
-    if (clearExisting) {
-        if (const auto *lj = root.get("lighting"); lj && lj->isObj()) {
-            auto &l = scene.lighting;
-            l.sunDirection = lj->vec3("sunDirection", l.sunDirection);
-            l.sunColor = lj->vec3("sunColor", l.sunColor);
-            l.sunIntensity = lj->flt("sunIntensity", l.sunIntensity);
-            l.ambient = lj->vec3("ambient", l.ambient);
-            l.groundFill = lj->vec3("groundFill", l.groundFill);
-            l.horizonColor = lj->vec3("horizonColor", l.horizonColor);
-            l.zenithColor = lj->vec3("zenithColor", l.zenithColor);
-            l.shadows = lj->flag("shadows", l.shadows);
-            l.shadowRange = lj->flt("shadowRange", l.shadowRange);
-            l.shadowResolution = lj->u32("shadowResolution", l.shadowResolution);
-            l.shadowCascades = lj->i32("shadowCascades", l.shadowCascades);
-            l.shadowNearRange = lj->flt("shadowNearRange", l.shadowNearRange);
-            l.shadowFar = lj->flt("shadowFar", l.shadowFar);
-            l.contactShadows = lj->flag("contactShadows", l.contactShadows);
-            l.planarReflectionInterval =
-                std::max(1u, lj->u32("planarReflectionInterval", l.planarReflectionInterval));
-            l.hdriPath = lj->str("hdriPath");
-            l.iblIntensity = lj->flt("iblIntensity", l.iblIntensity);
-            l.iblRotationDeg = lj->flt("iblRotationDeg", l.iblRotationDeg);
-            l.environmentReflections = lj->flt("environmentReflections", l.environmentReflections);
-            l.fogDistanceScale = lj->flt("fogDistanceScale", l.fogDistanceScale);
-            l.heightFogDensity = lj->flt("heightFogDensity", l.heightFogDensity);
-            l.heightFogBase = lj->flt("heightFogBase", l.heightFogBase);
-            l.heightFogFalloff = lj->flt("heightFogFalloff", l.heightFogFalloff);
-            l.heightFogColor = lj->vec3("heightFogColor", l.heightFogColor);
-            l.heightFogSunInscatter = lj->flt("heightFogSunInscatter", l.heightFogSunInscatter);
-            l.cloudCoverage = lj->flt("cloudCoverage", l.cloudCoverage);
-            l.cloudSpeed = lj->flt("cloudSpeed", l.cloudSpeed);
-            l.nightStars = lj->flag("nightStars", l.nightStars);
-            if (const auto *pj = lj->get("post"); pj && pj->isObj()) {
-                l.post.exposure = pj->flt("exposure", l.post.exposure);
-                l.post.toneMap = ToneMap(std::clamp(pj->i32("toneMap", int(l.post.toneMap)), 0, 3));
-                l.post.bloom = pj->flag("bloom", l.post.bloom);
-                l.post.bloomThreshold = pj->flt("bloomThreshold", l.post.bloomThreshold);
-                l.post.bloomIntensity = pj->flt("bloomIntensity", l.post.bloomIntensity);
-                l.post.ambientOcclusion = pj->flag("ambientOcclusion", l.post.ambientOcclusion);
-                l.post.aoRadius = pj->flt("aoRadius", l.post.aoRadius);
-                l.post.aoIntensity = pj->flt("aoIntensity", l.post.aoIntensity);
-                l.post.saturation = pj->flt("saturation", l.post.saturation);
-                l.post.contrast = pj->flt("contrast", l.post.contrast);
-                l.post.vibrance = pj->flt("vibrance", l.post.vibrance);
-                l.post.temperature = pj->flt("temperature", l.post.temperature);
-                l.post.tint = pj->flt("tint", l.post.tint);
-                l.post.colorGain = pj->vec3("colorGain", l.post.colorGain);
-                l.post.colorLift = pj->vec3("colorLift", l.post.colorLift);
-                l.post.dofEnabled = pj->flag("dofEnabled", l.post.dofEnabled);
-                l.post.dofFocusDistance = pj->flt("dofFocusDistance", l.post.dofFocusDistance);
-                l.post.dofBlurScale = pj->flt("dofBlurScale", l.post.dofBlurScale);
-                l.post.vignetteEnabled = pj->flag("vignetteEnabled", l.post.vignetteEnabled);
-                l.post.vignetteStrength = pj->flt("vignetteStrength", l.post.vignetteStrength);
-                l.post.ssrEnabled = pj->flag("ssrEnabled", l.post.ssrEnabled);
-                l.post.taaEnabled = pj->flag("taaEnabled", l.post.taaEnabled);
-            }
-        }
-
-        if (const auto *cj = root.get("camera"); cj && cj->isObj()) {
-            auto &rig = scene.rig;
-            rig.mode = CameraMode(std::clamp(cj->i32("mode", int(rig.mode)), 0, 2));
-            rig.camera.position = cj->vec3("position", rig.camera.position);
-            rig.camera.yaw = cj->num("yaw", rig.camera.yaw);
-            rig.camera.pitch = cj->num("pitch", rig.camera.pitch);
-            rig.followOffset = cj->vec3("followOffset", rig.followOffset);
-            rig.overheadOffset = cj->vec3("overheadOffset", rig.overheadOffset);
-            rig.eyeHeight = cj->num("eyeHeight", rig.eyeHeight);
-            rig.pivotOffset = cj->vec3("pivotOffset", rig.pivotOffset);
-            rig.avoidCollisions = cj->flag("avoidCollisions", rig.avoidCollisions);
-            rig.collisionRadius = cj->num("collisionRadius", rig.collisionRadius);
-            rig.minFollowDistance = cj->num("minFollowDistance", rig.minFollowDistance);
-            rig.pullInSpeed = cj->num("pullInSpeed", rig.pullInSpeed);
-            rig.recoverSpeed = cj->num("recoverSpeed", rig.recoverSpeed);
-            rig.collisionMask = cj->u32("collisionMask", rig.collisionMask);
-            if (const auto *prj = cj->get("projection"); prj && prj->isObj()) {
-                double focal = std::clamp(prj->num("focal", rig.projection.focal), 0.2, 20.0);
-                double nearP = std::clamp(prj->num("nearPlane", rig.projection.nearPlane), 0.005, 50.0);
-                double farP = std::clamp(prj->num("farPlane", rig.projection.farPlane), nearP + 1.0, 100000.0);
-                rig.projection = Projection::perspective(focal, nearP, farP);
-            }
-            savedCamTarget = cj->u64("cameraTarget", 0);
-        }
-
-        if (const auto *aj = root.get("audio"); aj && aj->isObj()) {
-            scene.audio.setReverb(ReverbPreset(std::clamp(aj->i32("reverb", 0), 0, 4)));
-            if (const auto *bv = aj->get("busVolumes"); bv && bv->isArr()) {
-                const auto &arr = std::get<JsonVal::Arr>(bv->v);
-                for (std::size_t i = 0; i < std::min(arr.size(), audioBusCount); ++i)
-                    if (arr[i].isNum())
-                        scene.audio.setBusVolume(AudioBus(i), float(arr[i].asDouble()));
-            }
-            if (const auto *bm = aj->get("busMuted"); bm && bm->isArr()) {
-                const auto &arr = std::get<JsonVal::Arr>(bm->v);
-                for (std::size_t i = 0; i < std::min(arr.size(), audioBusCount); ++i)
-                    if (arr[i].isBool())
-                        scene.audio.setBusMuted(AudioBus(i), std::get<bool>(arr[i].v));
-            }
-        }
-    }
-
-    std::unordered_map<std::uint64_t, std::uint64_t> idRemap;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> pendingParents;
-    std::size_t loaded = 0;
-
-    if (const auto *ej = root.get("entities"); ej && ej->isArr()) {
-        for (const auto &item : std::get<JsonVal::Arr>(ej->v)) {
-            if (!item.isObj())
-                continue;
-            std::uint64_t oldId = item.u64("id", 0);
-            std::uint64_t oldParent = item.u64("parentId", 0);
-            Entity e = (preserveIds && oldId != 0 && !scene.find(oldId))
-                           ? scene.spawnWithId(oldId, item.str("name", "Entity"))
-                           : scene.spawn(item.str("name", "Entity"));
-            if (oldId != 0)
-                idRemap[oldId] = e.uuid();
-            if (oldParent != 0)
-                pendingParents.emplace_back(e.uuid(), oldParent);
-
-            applyEntityComponents(item, e, opt);
-            ++loaded;
-        }
-    }
-
-    // Pass 2: Restore parent-child hierarchy & cameraTarget using remapped IDs.
-    for (const auto &[childId, oldParentId] : pendingParents) {
-        auto it = idRemap.find(oldParentId);
-        if (it == idRemap.end())
-            continue;
-        if (Entity child = scene.find(childId)) {
-            try {
-                child.setParent(it->second);
-            } catch (...) {
-                // Ignore cyclic/broken links in malformed files
-            }
-        }
-    }
-    if (clearExisting && savedCamTarget != 0) {
-        if (auto it = idRemap.find(savedCamTarget); it != idRemap.end())
-            scene.cameraTarget = it->second;
-    }
-    if (preserveIds) {
-        std::uint64_t savedNext = root.u64("nextEntityId", 0);
-        if (savedNext > 0)
-            scene.setNextEntityId(savedNext);
-    }
-
-    return {true, loaded, {}};
-}
-
-std::string serializeEntity(const Entity &entity, std::string_view assetRoot) {
-    std::ostringstream out;
-    out << std::setprecision(9);
-    writeEntityJson(out, entity, assetRoot);
-    out << "\n";
-    return out.str();
-}
-
-bool applyEntitySnapshot(std::string_view json, Entity &entity, const SceneSerializeOptions &opt) {
-    JsonParser parser(json);
-    JsonVal val;
-    if (!parser.parseValue(val) || !parser.atEnd() || !val.isObj())
+bool validateSceneVersion(const nlohmann::json &root, std::string &outErr) {
+    const auto *vj = jGet(root, "version");
+    if (!vj)
+        return true; // Allow version-less legacy snapshots as v1
+    if (!vj->is_number_integer()) {
+        outErr = "Invalid scene version type";
+        SOS_LOG_WARN("SceneSerializer: " + outErr);
         return false;
-    applyEntityComponents(val, entity, opt);
+    }
+    int ver = vj->get<int>();
+    if (ver <= 0 || ver > kCurrentSceneVersion) {
+        outErr = "Unsupported scene version: " + std::to_string(ver) +
+                 " (supported: 1.." + std::to_string(kCurrentSceneVersion) + ")";
+        SOS_LOG_WARN("SceneSerializer: " + outErr);
+        return false;
+    }
     return true;
 }
 
-std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId,
-                                   std::string_view assetRoot) {
+std::vector<Entity> collectSubtreeEntities(const Scene &scene, std::uint64_t rootId) {
     Entity root = scene.find(rootId);
     if (!root)
         return {};
@@ -1346,20 +1284,388 @@ std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId,
                 stack.push_back(child);
         }
     }
-    std::ostringstream out;
-    out << std::setprecision(9);
-    out << "{\n";
-    out << "  \"version\": 2,\n";
-    out << "  \"rootId\": " << rootId << ",\n";
-    out << "  \"entities\": [\n";
-    for (std::size_t i = 0; i < ordered.size(); ++i) {
-        if (i > 0)
-            out << ",\n";
-        writeEntityJson(out, ordered[i], assetRoot);
+    return ordered;
+}
+
+bool saveTerrainBinaries(const std::vector<Entity> &entities, std::string_view assetRoot) {
+    if (assetRoot.empty())
+        return true;
+    const auto rootPath = AssetPaths::utf8ToPath(std::string(assetRoot));
+    for (const auto &e : entities) {
+        const auto *tp = e.tryGet<TerrainComponent>();
+        if (!tp || !tp->asset || !tp->asset->valid())
+            continue;
+        std::string tPath = !tp->terrainPath.empty() ? tp->terrainPath : tp->asset->sourcePath;
+        if (tPath.empty())
+            continue;
+        std::string rel = toRelativeAssetPath(tPath, assetRoot);
+        auto resolved = AssetPaths::resolveWithin(rootPath, rel);
+        if (!resolved) {
+            SOS_LOG_WARN("SceneSerializer: refused to write terrain binary outside assetRoot: '" +
+                         tPath + "'");
+            return false;
+        }
+        std::error_code ec;
+        if (resolved->has_parent_path())
+            std::filesystem::create_directories(resolved->parent_path(), ec);
+        if (!tp->asset->saveBinary(AssetPaths::pathToUtf8(*resolved)))
+            return false;
     }
-    out << "\n  ]\n";
-    out << "}\n";
-    return out.str();
+    return true;
+}
+
+} // namespace
+
+std::string serialize(const Scene &scene) { return serialize(scene, {}); }
+
+std::string serialize(const Scene &scene, std::string_view assetRoot) {
+    nlohmann::json root = nlohmann::json::object();
+    root["version"] = kCurrentSceneVersion;
+    root["nextEntityId"] = scene.nextEntityId();
+
+    const auto &l = scene.lighting;
+    root["lighting"] = {
+        {"sunDirection", jVec3(l.sunDirection)},
+        {"sunColor", jVec3(l.sunColor)},
+        {"sunIntensity", sf(l.sunIntensity, 0.83f)},
+        {"ambient", jVec3(l.ambient)},
+        {"groundFill", jVec3(l.groundFill)},
+        {"horizonColor", jVec3(l.horizonColor)},
+        {"zenithColor", jVec3(l.zenithColor)},
+        {"shadows", l.shadows},
+        {"shadowRange", sf(l.shadowRange, 48.f)},
+        {"shadowResolution", l.shadowResolution},
+        {"shadowCascades", l.shadowCascades},
+        {"shadowNearRange", sf(l.shadowNearRange, 14.f)},
+        {"shadowFar", sf(l.shadowFar, 120.f)},
+        {"contactShadows", l.contactShadows},
+        {"planarReflectionInterval", l.planarReflectionInterval},
+        {"hdriPath", toRelativeAssetPath(l.hdriPath, assetRoot)},
+        {"iblIntensity", sf(l.iblIntensity, 1.f)},
+        {"iblRotationDeg", sf(l.iblRotationDeg, 0.f)},
+        {"environmentReflections", sf(l.environmentReflections, 1.f)},
+        {"fogDistanceScale", sf(l.fogDistanceScale, 1.f)},
+        {"heightFogDensity", sf(l.heightFogDensity, 0.f)},
+        {"heightFogBase", sf(l.heightFogBase, 0.f)},
+        {"heightFogFalloff", sf(l.heightFogFalloff, 0.2f)},
+        {"heightFogColor", jVec3(l.heightFogColor)},
+        {"heightFogSunInscatter", sf(l.heightFogSunInscatter, 0.45f)},
+        {"cloudCoverage", sf(l.cloudCoverage, 0.f)},
+        {"cloudSpeed", sf(l.cloudSpeed, 0.018f)},
+        {"nightStars", l.nightStars},
+        {"post",
+         {
+             {"exposure", sf(l.post.exposure, 1.f)},
+             {"toneMap", int(l.post.toneMap)},
+             {"bloom", l.post.bloom},
+             {"bloomThreshold", sf(l.post.bloomThreshold, 1.15f)},
+             {"bloomIntensity", sf(l.post.bloomIntensity, 0.22f)},
+             {"ambientOcclusion", l.post.ambientOcclusion},
+             {"aoRadius", sf(l.post.aoRadius, 0.85f)},
+             {"aoIntensity", sf(l.post.aoIntensity, 0.5f)},
+             {"saturation", sf(l.post.saturation, 1.f)},
+             {"contrast", sf(l.post.contrast, 1.f)},
+             {"vibrance", sf(l.post.vibrance, 1.f)},
+             {"temperature", sf(l.post.temperature, 0.f)},
+             {"tint", sf(l.post.tint, 0.f)},
+             {"colorGain", jVec3(l.post.colorGain)},
+             {"colorLift", jVec3(l.post.colorLift)},
+             {"dofEnabled", l.post.dofEnabled},
+             {"dofFocusDistance", sf(l.post.dofFocusDistance, 8.f)},
+             {"dofBlurScale", sf(l.post.dofBlurScale, 1.f)},
+             {"vignetteEnabled", l.post.vignetteEnabled},
+             {"vignetteStrength", sf(l.post.vignetteStrength, 0.35f)},
+             {"ssrEnabled", l.post.ssrEnabled},
+             {"taaEnabled", l.post.taaEnabled},
+         }},
+    };
+
+    const auto &rig = scene.rig;
+    root["camera"] = {
+        {"mode", int(rig.mode)},
+        {"position", jVec3(rig.camera.position)},
+        {"yaw", sd(rig.camera.yaw)},
+        {"pitch", sd(rig.camera.pitch)},
+        {"followOffset", jVec3(rig.followOffset)},
+        {"overheadOffset", jVec3(rig.overheadOffset)},
+        {"eyeHeight", sd(rig.eyeHeight, 0.67)},
+        {"pivotOffset", jVec3(rig.pivotOffset)},
+        {"avoidCollisions", rig.avoidCollisions},
+        {"collisionRadius", sd(rig.collisionRadius, 0.3)},
+        {"minFollowDistance", sd(rig.minFollowDistance, 1.1)},
+        {"pullInSpeed", sd(rig.pullInSpeed, 22.0)},
+        {"recoverSpeed", sd(rig.recoverSpeed, 6.0)},
+        {"collisionMask", rig.collisionMask},
+        {"projection",
+         {
+             {"focal", sd(rig.projection.focal, 1.0)},
+             {"nearPlane", sd(rig.projection.nearPlane, 0.1)},
+             {"farPlane", sd(rig.projection.farPlane, 1000.0)},
+         }},
+        {"cameraTarget", scene.cameraTarget},
+    };
+
+    nlohmann::json busVolumes = nlohmann::json::array();
+    nlohmann::json busMuted = nlohmann::json::array();
+    for (std::size_t i = 0; i < audioBusCount; ++i) {
+        busVolumes.push_back(sf(scene.audio.busVolume(AudioBus(i)), 1.f));
+        busMuted.push_back(scene.audio.busMuted(AudioBus(i)));
+    }
+    root["audio"] = {
+        {"reverb", int(scene.audio.reverb())},
+        {"busVolumes", std::move(busVolumes)},
+        {"busMuted", std::move(busMuted)},
+    };
+
+    nlohmann::json entitiesArr = nlohmann::json::array();
+    for (const auto &ep : scene.entities()) {
+        if (ep.has<PendingDestroyComponent>())
+            continue;
+        entitiesArr.push_back(entityToJson(ep, assetRoot));
+    }
+    root["entities"] = std::move(entitiesArr);
+
+    return root.dump(2) + "\n";
+}
+
+SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting) {
+    return deserialize(json, scene, clearExisting, SceneSerializeOptions{});
+}
+
+SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
+                            bool preserveIds) {
+    SceneSerializeOptions opt;
+    opt.preserveIds = preserveIds;
+    return deserialize(json, scene, clearExisting, opt);
+}
+
+SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExisting,
+                            const SceneSerializeOptions &opt) {
+    nlohmann::json root;
+    try {
+        root = parseJsonString(json);
+    } catch (const nlohmann::json::exception &e) {
+        return {false, 0, std::string("Invalid JSON scene snapshot: ") + e.what()};
+    }
+    if (!root.is_object())
+        return {false, 0, "Invalid JSON scene snapshot"};
+
+    std::string verErr;
+    if (!validateSceneVersion(root, verErr))
+        return {false, 0, verErr};
+
+    const bool preserveIds = opt.preserveIds;
+
+    try {
+        if (clearExisting)
+            scene.clear();
+
+        std::uint64_t savedCamTarget = 0;
+        if (clearExisting) {
+            if (const auto *lj = jGet(root, "lighting"); lj && lj->is_object()) {
+                auto &l = scene.lighting;
+                l.sunDirection = jReadVec3(*lj, "sunDirection", l.sunDirection);
+                l.sunColor = jReadVec3(*lj, "sunColor", l.sunColor);
+                l.sunIntensity = jFloat(*lj, "sunIntensity", l.sunIntensity);
+                l.ambient = jReadVec3(*lj, "ambient", l.ambient);
+                l.groundFill = jReadVec3(*lj, "groundFill", l.groundFill);
+                l.horizonColor = jReadVec3(*lj, "horizonColor", l.horizonColor);
+                l.zenithColor = jReadVec3(*lj, "zenithColor", l.zenithColor);
+                l.shadows = jBool(*lj, "shadows", l.shadows);
+                l.shadowRange = jFloat(*lj, "shadowRange", l.shadowRange);
+                l.shadowResolution = jU32(*lj, "shadowResolution", l.shadowResolution);
+                l.shadowCascades = jInt(*lj, "shadowCascades", l.shadowCascades);
+                l.shadowNearRange = jFloat(*lj, "shadowNearRange", l.shadowNearRange);
+                l.shadowFar = jFloat(*lj, "shadowFar", l.shadowFar);
+                l.contactShadows = jBool(*lj, "contactShadows", l.contactShadows);
+                l.planarReflectionInterval =
+                    std::max(1u, jU32(*lj, "planarReflectionInterval", l.planarReflectionInterval));
+                if (std::string rawHdri = jStr(*lj, "hdriPath"); !rawHdri.empty()) {
+                    if (auto resolved = resolveAssetFilePath(rawHdri, opt))
+                        l.hdriPath = AssetPaths::pathToUtf8(*resolved);
+                    else
+                        l.hdriPath.clear();
+                } else {
+                    l.hdriPath.clear();
+                }
+                l.iblIntensity = jFloat(*lj, "iblIntensity", l.iblIntensity);
+                l.iblRotationDeg = jFloat(*lj, "iblRotationDeg", l.iblRotationDeg);
+                l.environmentReflections =
+                    jFloat(*lj, "environmentReflections", l.environmentReflections);
+                l.fogDistanceScale = jFloat(*lj, "fogDistanceScale", l.fogDistanceScale);
+                l.heightFogDensity = jFloat(*lj, "heightFogDensity", l.heightFogDensity);
+                l.heightFogBase = jFloat(*lj, "heightFogBase", l.heightFogBase);
+                l.heightFogFalloff = jFloat(*lj, "heightFogFalloff", l.heightFogFalloff);
+                l.heightFogColor = jReadVec3(*lj, "heightFogColor", l.heightFogColor);
+                l.heightFogSunInscatter =
+                    jFloat(*lj, "heightFogSunInscatter", l.heightFogSunInscatter);
+                l.cloudCoverage = jFloat(*lj, "cloudCoverage", l.cloudCoverage);
+                l.cloudSpeed = jFloat(*lj, "cloudSpeed", l.cloudSpeed);
+                l.nightStars = jBool(*lj, "nightStars", l.nightStars);
+                if (const auto *pj = jGet(*lj, "post"); pj && pj->is_object()) {
+                    l.post.exposure = jFloat(*pj, "exposure", l.post.exposure);
+                    l.post.toneMap =
+                        ToneMap(std::clamp(jInt(*pj, "toneMap", int(l.post.toneMap)), 0, 3));
+                    l.post.bloom = jBool(*pj, "bloom", l.post.bloom);
+                    l.post.bloomThreshold = jFloat(*pj, "bloomThreshold", l.post.bloomThreshold);
+                    l.post.bloomIntensity = jFloat(*pj, "bloomIntensity", l.post.bloomIntensity);
+                    l.post.ambientOcclusion =
+                        jBool(*pj, "ambientOcclusion", l.post.ambientOcclusion);
+                    l.post.aoRadius = jFloat(*pj, "aoRadius", l.post.aoRadius);
+                    l.post.aoIntensity = jFloat(*pj, "aoIntensity", l.post.aoIntensity);
+                    l.post.saturation = jFloat(*pj, "saturation", l.post.saturation);
+                    l.post.contrast = jFloat(*pj, "contrast", l.post.contrast);
+                    l.post.vibrance = jFloat(*pj, "vibrance", l.post.vibrance);
+                    l.post.temperature = jFloat(*pj, "temperature", l.post.temperature);
+                    l.post.tint = jFloat(*pj, "tint", l.post.tint);
+                    l.post.colorGain = jReadVec3(*pj, "colorGain", l.post.colorGain);
+                    l.post.colorLift = jReadVec3(*pj, "colorLift", l.post.colorLift);
+                    l.post.dofEnabled = jBool(*pj, "dofEnabled", l.post.dofEnabled);
+                    l.post.dofFocusDistance =
+                        jFloat(*pj, "dofFocusDistance", l.post.dofFocusDistance);
+                    l.post.dofBlurScale = jFloat(*pj, "dofBlurScale", l.post.dofBlurScale);
+                    l.post.vignetteEnabled = jBool(*pj, "vignetteEnabled", l.post.vignetteEnabled);
+                    l.post.vignetteStrength =
+                        jFloat(*pj, "vignetteStrength", l.post.vignetteStrength);
+                    l.post.ssrEnabled = jBool(*pj, "ssrEnabled", l.post.ssrEnabled);
+                    l.post.taaEnabled = jBool(*pj, "taaEnabled", l.post.taaEnabled);
+                }
+            }
+
+            if (const auto *cj = jGet(root, "camera"); cj && cj->is_object()) {
+                auto &rig = scene.rig;
+                rig.mode = CameraMode(std::clamp(jInt(*cj, "mode", int(rig.mode)), 0, 2));
+                rig.camera.position = jReadVec3(*cj, "position", rig.camera.position);
+                rig.camera.yaw = jDouble(*cj, "yaw", rig.camera.yaw);
+                rig.camera.pitch = jDouble(*cj, "pitch", rig.camera.pitch);
+                rig.followOffset = jReadVec3(*cj, "followOffset", rig.followOffset);
+                rig.overheadOffset = jReadVec3(*cj, "overheadOffset", rig.overheadOffset);
+                rig.eyeHeight = jDouble(*cj, "eyeHeight", rig.eyeHeight);
+                rig.pivotOffset = jReadVec3(*cj, "pivotOffset", rig.pivotOffset);
+                rig.avoidCollisions = jBool(*cj, "avoidCollisions", rig.avoidCollisions);
+                rig.collisionRadius = jDouble(*cj, "collisionRadius", rig.collisionRadius);
+                rig.minFollowDistance = jDouble(*cj, "minFollowDistance", rig.minFollowDistance);
+                rig.pullInSpeed = jDouble(*cj, "pullInSpeed", rig.pullInSpeed);
+                rig.recoverSpeed = jDouble(*cj, "recoverSpeed", rig.recoverSpeed);
+                rig.collisionMask = jU32(*cj, "collisionMask", rig.collisionMask);
+                if (const auto *prj = jGet(*cj, "projection"); prj && prj->is_object()) {
+                    double focal =
+                        std::clamp(jDouble(*prj, "focal", rig.projection.focal), 0.2, 20.0);
+                    double nearP = std::clamp(
+                        jDouble(*prj, "nearPlane", rig.projection.nearPlane), 0.005, 50.0);
+                    double farP = std::clamp(jDouble(*prj, "farPlane", rig.projection.farPlane),
+                                             nearP + 1.0, 100000.0);
+                    rig.projection = Projection::perspective(focal, nearP, farP);
+                }
+                savedCamTarget = jU64(*cj, "cameraTarget", 0);
+            }
+
+            if (const auto *aj = jGet(root, "audio"); aj && aj->is_object()) {
+                scene.audio.setReverb(ReverbPreset(std::clamp(jInt(*aj, "reverb", 0), 0, 4)));
+                if (const auto *bv = jGet(*aj, "busVolumes"); bv && bv->is_array()) {
+                    for (std::size_t i = 0; i < std::min(bv->size(), audioBusCount); ++i)
+                        if ((*bv)[i].is_number())
+                            scene.audio.setBusVolume(AudioBus(i),
+                                                     sf((*bv)[i].get<float>(), 1.f));
+                }
+                if (const auto *bm = jGet(*aj, "busMuted"); bm && bm->is_array()) {
+                    for (std::size_t i = 0; i < std::min(bm->size(), audioBusCount); ++i)
+                        if ((*bm)[i].is_boolean())
+                            scene.audio.setBusMuted(AudioBus(i), (*bm)[i].get<bool>());
+                }
+            }
+        }
+
+        std::unordered_map<std::uint64_t, std::uint64_t> idRemap;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> pendingParents;
+        std::vector<Entity> pendingInactive;
+        std::size_t loaded = 0;
+
+        if (const auto *ej = jGet(root, "entities"); ej && ej->is_array()) {
+            for (const auto &item : *ej) {
+                if (!item.is_object())
+                    continue;
+                std::uint64_t oldId = jU64(item, "id", 0);
+                std::uint64_t oldParent = jU64(item, "parentId", 0);
+                Entity e = (preserveIds && oldId != 0 && !sceneHasId(scene, oldId))
+                               ? scene.spawnWithId(oldId, jStr(item, "name", "Entity"))
+                               : scene.spawn(jStr(item, "name", "Entity"));
+                if (oldId != 0)
+                    idRemap[oldId] = e.uuid();
+                if (oldParent != 0)
+                    pendingParents.emplace_back(e.uuid(), oldParent);
+
+                bool targetActive = true;
+                applyEntityComponents(item, e, opt, &targetActive);
+                if (!targetActive)
+                    pendingInactive.push_back(e);
+                ++loaded;
+            }
+        }
+
+        // Pass 2: Restore parent-child hierarchy & cameraTarget using remapped IDs.
+        for (const auto &[childId, oldParentId] : pendingParents) {
+            auto it = idRemap.find(oldParentId);
+            if (it == idRemap.end())
+                continue;
+            if (Entity child = scene.find(childId)) {
+                try {
+                    child.setParent(it->second);
+                } catch (...) {
+                    // Ignore cyclic/broken links in malformed files
+                }
+            }
+        }
+        for (Entity &inactiveEnt : pendingInactive) {
+            if (auto *tag = inactiveEnt.tryGet<TagComponent>())
+                tag->active = false;
+        }
+        if (clearExisting && savedCamTarget != 0) {
+            if (auto it = idRemap.find(savedCamTarget); it != idRemap.end())
+                scene.cameraTarget = it->second;
+        }
+        if (preserveIds) {
+            std::uint64_t savedNext = jU64(root, "nextEntityId", 0);
+            if (savedNext > 0)
+                scene.setNextEntityId(savedNext);
+        }
+
+        return {true, loaded, {}};
+    } catch (const nlohmann::json::exception &e) {
+        return {false, 0, std::string("Malformed scene JSON: ") + e.what()};
+    }
+}
+
+std::string serializeEntity(const Entity &entity, std::string_view assetRoot) {
+    return entityToJson(entity, assetRoot).dump(2) + "\n";
+}
+
+bool applyEntitySnapshot(std::string_view json, Entity &entity, const SceneSerializeOptions &opt) {
+    try {
+        auto val = parseJsonString(json);
+        if (!val.is_object())
+            return false;
+        applyEntityComponents(val, entity, opt);
+        return true;
+    } catch (const nlohmann::json::exception &) {
+        return false;
+    }
+}
+
+std::string serializeEntitySubtree(const Scene &scene, std::uint64_t rootId,
+                                   std::string_view assetRoot) {
+    auto ordered = collectSubtreeEntities(scene, rootId);
+    if (ordered.empty())
+        return {};
+    nlohmann::json entitiesArr = nlohmann::json::array();
+    for (const auto &ent : ordered)
+        entitiesArr.push_back(entityToJson(ent, assetRoot));
+    nlohmann::json root = {
+        {"version", kCurrentSceneVersion},
+        {"rootId", rootId},
+        {"entities", std::move(entitiesArr)},
+    };
+    return root.dump(2) + "\n";
 }
 
 std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
@@ -1372,80 +1678,88 @@ std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
 std::uint64_t deserializeEntitySubtree(std::string_view json, Scene &scene,
                                        std::uint64_t overrideParentId,
                                        const SceneSerializeOptions &opt) {
-    const bool preserveIds = opt.preserveIds;
-    JsonParser parser(json);
-    JsonVal root;
-    if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
-        return 0;
-    const auto *ej = root.get("entities");
-    if (!ej || !ej->isArr())
-        return 0;
-    const auto &arr = std::get<JsonVal::Arr>(ej->v);
-    if (arr.empty())
-        return 0;
+    try {
+        auto root = parseJsonString(json);
+        if (!root.is_object())
+            return 0;
+        std::string verErr;
+        if (!validateSceneVersion(root, verErr))
+            return 0;
+        const auto *ej = jGet(root, "entities");
+        if (!ej || !ej->is_array() || ej->empty())
+            return 0;
 
-    std::uint64_t savedRootId = root.u64("rootId", 0);
-    std::unordered_map<std::uint64_t, std::uint64_t> idRemap;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> pendingParents;
-    std::uint64_t spawnedRootId = 0;
+        const bool preserveIds = opt.preserveIds;
+        std::uint64_t savedRootId = jU64(root, "rootId", 0);
+        std::unordered_map<std::uint64_t, std::uint64_t> idRemap;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> pendingParents;
+        std::vector<Entity> pendingInactive;
+        std::uint64_t spawnedRootId = 0;
 
-    for (const auto &item : arr) {
-        if (!item.isObj())
-            continue;
-        std::uint64_t oldId = item.u64("id", 0);
-        std::uint64_t oldParent = item.u64("parentId", 0);
-        Entity e = (preserveIds && oldId != 0 && !scene.find(oldId))
-                       ? scene.spawnWithId(oldId, item.str("name", "Entity"))
-                       : scene.spawn(item.str("name", "Entity"));
-        if (oldId != 0)
-            idRemap[oldId] = e.uuid();
-        if (spawnedRootId == 0 || (savedRootId != 0 && oldId == savedRootId))
-            spawnedRootId = e.uuid();
-        if (oldParent != 0)
-            pendingParents.emplace_back(e.uuid(), oldParent);
-        applyEntityComponents(item, e, opt);
-    }
+        for (const auto &item : *ej) {
+            if (!item.is_object())
+                continue;
+            std::uint64_t oldId = jU64(item, "id", 0);
+            std::uint64_t oldParent = jU64(item, "parentId", 0);
+            Entity e = (preserveIds && oldId != 0 && !sceneHasId(scene, oldId))
+                           ? scene.spawnWithId(oldId, jStr(item, "name", "Entity"))
+                           : scene.spawn(jStr(item, "name", "Entity"));
+            if (oldId != 0)
+                idRemap[oldId] = e.uuid();
+            if (spawnedRootId == 0 || (savedRootId != 0 && oldId == savedRootId))
+                spawnedRootId = e.uuid();
+            if (oldParent != 0)
+                pendingParents.emplace_back(e.uuid(), oldParent);
+            bool targetActive = true;
+            applyEntityComponents(item, e, opt, &targetActive);
+            if (!targetActive)
+                pendingInactive.push_back(e);
+        }
 
-    for (const auto &[childId, oldParentId] : pendingParents) {
-        if (childId == spawnedRootId)
-            continue;
-        auto it = idRemap.find(oldParentId);
-        if (it == idRemap.end())
-            continue;
-        if (Entity child = scene.find(childId)) {
-            try {
-                child.setParent(it->second);
-            } catch (...) {
+        for (const auto &[childId, oldParentId] : pendingParents) {
+            if (childId == spawnedRootId)
+                continue;
+            auto it = idRemap.find(oldParentId);
+            if (it == idRemap.end())
+                continue;
+            if (Entity child = scene.find(childId)) {
+                try {
+                    child.setParent(it->second);
+                } catch (...) {
+                }
             }
         }
-    }
-    if (overrideParentId != 0 && spawnedRootId != 0) {
-        if (Entity r = scene.find(spawnedRootId); r && scene.find(overrideParentId)) {
-            try {
-                r.setParent(overrideParentId);
-            } catch (...) {
+        if (overrideParentId != 0 && spawnedRootId != 0) {
+            if (Entity r = scene.find(spawnedRootId); r && scene.find(overrideParentId)) {
+                try {
+                    r.setParent(overrideParentId);
+                } catch (...) {
+                }
             }
         }
+        for (Entity &inactiveEnt : pendingInactive) {
+            if (auto *tag = inactiveEnt.tryGet<TagComponent>())
+                tag->active = false;
+        }
+        return spawnedRootId;
+    } catch (const nlohmann::json::exception &) {
+        return 0;
     }
-    return spawnedRootId;
 }
 
 bool savePrefabFile(const std::string &path, const Scene &scene, std::uint64_t rootId,
                     std::string_view assetRoot) {
     if (path.empty())
         return false;
+    auto ordered = collectSubtreeEntities(scene, rootId);
+    if (ordered.empty())
+        return false;
+    if (!saveTerrainBinaries(ordered, assetRoot))
+        return false;
     std::string body = serializeEntitySubtree(scene, rootId, assetRoot);
     if (body.empty())
         return false;
-    auto fsPath = AssetPaths::utf8ToPath(path);
-    std::error_code ec;
-    if (fsPath.has_parent_path())
-        std::filesystem::create_directories(fsPath.parent_path(), ec);
-    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
-    if (!out)
-        return false;
-    out << body;
-    return bool(out);
+    return writeTextFileAtomic(path, body);
 }
 
 std::uint64_t instantiatePrefabFile(const std::string &path, Scene &scene, std::uint64_t parentId,
@@ -1462,37 +1776,26 @@ std::uint64_t instantiatePrefabFile(const std::string &path, Scene &scene, std::
 }
 
 std::string serializeMaterial(const MaterialAsset &mat, std::string_view assetRoot) {
-    std::ostringstream out;
-    out << std::setprecision(9);
-    out << "{\n";
-    out << "  \"version\": 1,\n";
-    writeMaterialFields(out, mat, assetRoot, "  ");
-    out << "}\n";
-    return out.str();
+    nlohmann::json root = materialToJson(mat, assetRoot);
+    root["version"] = 1;
+    return root.dump(2) + "\n";
 }
 
 std::shared_ptr<MaterialAsset> deserializeMaterial(std::string_view json,
                                                    const SceneSerializeOptions &opt) {
-    JsonParser parser(json);
-    JsonVal root;
-    if (!parser.parseValue(root) || !parser.atEnd() || !root.isObj())
+    try {
+        auto root = parseJsonString(json);
+        if (!root.is_object())
+            return {};
+        return parseMaterialObject(root, opt);
+    } catch (const nlohmann::json::exception &) {
         return {};
-    return parseMaterialObject(root, opt);
+    }
 }
 
 bool saveMaterialFile(const std::string &path, const MaterialAsset &mat,
                       std::string_view assetRoot) {
-    if (path.empty())
-        return false;
-    auto fsPath = AssetPaths::utf8ToPath(path);
-    std::error_code ec;
-    if (fsPath.has_parent_path())
-        std::filesystem::create_directories(fsPath.parent_path(), ec);
-    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
-    if (!out)
-        return false;
-    out << serializeMaterial(mat, assetRoot);
-    return bool(out);
+    return writeTextFileAtomic(path, serializeMaterial(mat, assetRoot));
 }
 
 std::shared_ptr<MaterialAsset> loadMaterialFile(const std::string &path,
@@ -1509,15 +1812,10 @@ std::shared_ptr<MaterialAsset> loadMaterialFile(const std::string &path,
 bool saveFile(const std::string &path, const Scene &scene, std::string_view assetRoot) {
     if (path.empty())
         return false;
-    auto fsPath = AssetPaths::utf8ToPath(path);
-    std::error_code ec;
-    if (fsPath.has_parent_path())
-        std::filesystem::create_directories(fsPath.parent_path(), ec);
-    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
-    if (!out)
+    auto ents = scene.entities();
+    if (!saveTerrainBinaries(ents, assetRoot))
         return false;
-    out << serialize(scene, assetRoot);
-    return bool(out);
+    return writeTextFileAtomic(path, serialize(scene, assetRoot));
 }
 
 SceneLoadResult loadFile(const std::string &path, Scene &scene, bool clearExisting) {
