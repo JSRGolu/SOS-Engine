@@ -1,6 +1,7 @@
 #include "render/FilamentRenderer.hpp"
 #include "assets/AssetPaths.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "render/DebugRenderer.hpp"
 #include "render/FilamentHudRenderer.hpp"
 #include "render/FilamentMath.hpp"
@@ -1096,6 +1097,7 @@ struct FilamentRenderer::Impl {
     }
 
     void syncEntities(const Scene &sosScene, ViewportShadingMode shading) {
+        SOS_PROFILE_SCOPE_N("Filament::syncEntities");
         if (!engine || !scene)
             return;
 
@@ -1303,6 +1305,7 @@ struct FilamentRenderer::Impl {
     }
 
     void syncInstancedMeshes(const Scene &sosScene, ViewportShadingMode shading) {
+        SOS_PROFILE_SCOPE_N("Filament::syncInstanced");
         if (!engine || !scene)
             return;
 
@@ -2121,6 +2124,7 @@ bool FilamentRenderer::renderScene(
     const Scene &scene, const Camera &cam, const Projection &proj, const FrameSize &frame,
     float dt, ViewportShadingMode shading, const DebugDraw *dbg,
     const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb) {
+    SOS_PROFILE_SCOPE_N("Filament::renderScene");
     if (!valid())
         return false;
 
@@ -2156,8 +2160,11 @@ bool FilamentRenderer::renderScene(
     impl_->updatePostAndColorGrading(effLighting);
     impl_->syncEntities(scene, shading);
     impl_->syncInstancedMeshes(scene, shading);
-    impl_->syncParticles(scene, cam);
-    impl_->syncTrails(scene, cam);
+    {
+        SOS_PROFILE_SCOPE_N("Filament::syncEffects");
+        impl_->syncParticles(scene, cam);
+        impl_->syncTrails(scene, cam);
+    }
     impl_->gltf->syncAndAnimate(scene, dt);
     {
         std::lock_guard<std::mutex> lock(impl_->pickState->mtx);
@@ -2199,6 +2206,7 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
                                                           std::uint32_t height, float dt,
                                                           ViewportShadingMode shading,
                                                           const DebugDraw *dbg) {
+    SOS_PROFILE_SCOPE_N("Filament::renderSceneToTexture");
     if (!valid())
         return nullptr;
     width = std::max(1u, width);
@@ -2229,8 +2237,11 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
     impl_->updatePostAndColorGrading(effLighting);
     impl_->syncEntities(scene, shading);
     impl_->syncInstancedMeshes(scene, shading);
-    impl_->syncParticles(scene, cam);
-    impl_->syncTrails(scene, cam);
+    {
+        SOS_PROFILE_SCOPE_N("Filament::syncEffects");
+        impl_->syncParticles(scene, cam);
+        impl_->syncTrails(scene, cam);
+    }
     impl_->gltf->syncAndAnimate(scene, dt);
     {
         std::lock_guard<std::mutex> lock(impl_->pickState->mtx);

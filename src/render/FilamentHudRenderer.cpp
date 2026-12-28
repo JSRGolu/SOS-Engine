@@ -1,4 +1,5 @@
 #include "render/FilamentHudRenderer.hpp"
+#include "core/Profile.hpp"
 #include <filament/Box.h>
 #include <filament/Engine.h>
 #include <filament/IndexBuffer.h>
@@ -855,6 +856,7 @@ void FilamentHudRenderer::clear() { impl_->clear(); }
 
 void FilamentHudRenderer::draw(filament::View &overlayView, const HudCanvas &canvas,
                                const FrameSize &hostFrame) {
+    SOS_PROFILE_SCOPE_N("HudRenderer::render");
     if (hostFrame.empty())
         return;
     impl_->hideSlot(impl_->previewSlot);
@@ -881,6 +883,7 @@ void FilamentHudRenderer::draw(filament::View &overlayView, const HudCanvas &can
 void FilamentHudRenderer::drawInRect(filament::View &overlayView, const HudCanvas &canvas,
                                      PixelSize virtualFrame, float dstX, float dstY, float dstW,
                                      float dstH, const FrameSize &hostFrame) {
+    SOS_PROFILE_SCOPE_N("HudRenderer::render");
     if (hostFrame.empty() || virtualFrame.x == 0 || virtualFrame.y == 0 || dstW <= 0.f ||
         dstH <= 0.f) {
         impl_->hideSlot(impl_->previewSlot);

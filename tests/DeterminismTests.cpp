@@ -4,14 +4,52 @@
 #include "render/Camera.hpp"
 #include "world/ChunkStreamer.hpp"
 #include "core/FixedClock.hpp"
+#include "core/Profile.hpp"
 #include "core/ServiceLocator.hpp"
 #include "pcg/BiomeType.hpp"
+#include "render/FrameStats.hpp"
+#include "scene/BehaviorRegistry.hpp"
+#include "scene/CharacterControllerComponent.hpp"
+#include "scene/Entity.hpp"
+#include "scene/RigidBodyComponent.hpp"
+#include "scene/Scene.hpp"
 #include <bit>
 #include <chrono>
 #include <cstring>
 #include <iostream>
 #include <set>
+#include <string>
 #include <thread>
+
+// Verbatim JumpPad example from README.md (compiled and executed below to guarantee parity).
+class JumpPad final : public sos::Behavior {
+    float launchSpeed_ = 12.f;
+    std::string sfxPath_ = "assets/audio/jump.ogg";
+
+  public:
+    JumpPad() = default;
+    explicit JumpPad(const sos::BehaviorRegistry::PropertyMap &props) {
+        sos::PropertyBag bag{&props};
+        launchSpeed_ = bag.getFloat("launchSpeed", 12.f);
+        sfxPath_ = bag.getString("sfxPath", "assets/audio/jump.ogg");
+    }
+
+    void onTriggerEnter(sos::Entity *other) override {
+        if (!other || !other->valid())
+            return;
+        if (auto *cc = other->tryGet<sos::CharacterControllerComponent>()) {
+            cc->velocity.y = launchSpeed_;
+        } else if (auto *rb = other->tryGet<sos::RigidBodyComponent>()) {
+            rb->velocity.y = launchSpeed_;
+        }
+        if (!sfxPath_.empty()) {
+            scene().audio.playAt(sfxPath_, entity().transform().position, 0.85f);
+        }
+    }
+};
+SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS(
+    "JumpPad", JumpPad, {{"launchSpeed", "12.0"}, {"sfxPath", "assets/audio/jump.ogg"}});
+
 using namespace sos;
 namespace {
 void require(bool value, const char *message) {
@@ -305,6 +343,117 @@ void randomization() {
         }
     }
 }
+
+void frameProfilerAndStats() {
+    auto &prof = FrameProfiler::instance();
+    prof.reset();
+
+    SOS_PROFILE_FRAME();
+    {
+        SOS_PROFILE_SCOPE_N("Scene::tick");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    {
+        SOS_PROFILE_SCOPE_N("JoltWorld::step");
+        SOS_PROFILE_SCOPE_N("NavMesh::updateCrowd");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("Filament::renderScene");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("GameHost::uiAndHud");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("Scene::tick");
+    }
+    SOS_PROFILE_FRAME();
+
+    require(prof.frameIndex() == 2, "expected 2 frame rotations");
+    require(prof.lastFrameMs() >= 0.5, "expected measured frame duration");
+    require(prof.scopeCalls("Scene::tick") == 2, "expected 2 Scene::tick calls");
+    require(prof.scopeCalls("JoltWorld::step") == 1, "expected 1 JoltWorld::step call");
+    require(prof.scopeMs("Scene::tick") >= 0.5, "expected non-zero Scene::tick ms");
+    require(prof.scopeMs("Missing::scope") == 0.0, "expected 0 for missing scope");
+    require(prof.lastFrameScopes().size() == 5, "expected 5 distinct scopes in snapshot");
+
+    FrameStatsTracker tracker;
+    for (int i = 0; i < 10; ++i)
+        tracker.recordFrame(10.0);
+    for (int i = 0; i < 60; ++i)
+        tracker.recordFrame(20.0);
+    require(tracker.sampleCount() == FrameStatsTracker::kWindowSize, "expected 60-sample window");
+    require(std::abs(tracker.averageFrameMs() - 20.0) < 1e-6, "expected rolling average of 20 ms");
+    require(std::abs(tracker.averageFps() - 50.0) < 1e-4, "expected 50 FPS");
+
+    FrameStats st = tracker.sample(16.0);
+    require(st.simMs >= 0.5, "FrameStatsTracker did not populate Scene::tick simMs");
+    require(st.physicsMs >= 0.0 && st.navMs >= 0.0 && st.renderCpuMs >= 0.0 && st.uiMs >= 0.0,
+            "FrameStatsTracker negative subsystem timing");
+
+    SOS_PROFILE_FRAME();
+    require(prof.lastFrameScopes().empty(), "expected empty scopes after idle frame");
+}
+
+struct MockAudioBackend final : public IAudioBackend {
+    int playAtCalls = 0;
+    std::string lastClip;
+    Vec3 lastPos{};
+
+    std::uint64_t playOneShot(std::string_view, float, float, AudioBus) override { return 1; }
+    std::uint64_t playAt(std::string_view path, const Vec3 &pos, float, float, float, float,
+                         AudioBus) override {
+        ++playAtCalls;
+        lastClip = std::string(path);
+        lastPos = pos;
+        return std::uint64_t(playAtCalls);
+    }
+    void playMusic(std::string_view, float, float) override {}
+    void stopMusic(float) override {}
+    void setMusicVolume(float) override {}
+    void setBusVolume(AudioBus, float) override {}
+    void setBusMuted(AudioBus, bool) override {}
+    void stopAll(float, bool) override {}
+    void sync(Scene &, double, bool, const Vec3 &, const Vec3 &, const Vec3 &) override {}
+};
+
+void readmeJumpPadExample() {
+    auto &reg = BehaviorRegistry::global();
+    require(reg.has("JumpPad"), "JumpPad not registered via SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS");
+    auto defProps = reg.defaultProperties("JumpPad");
+    require(defProps["launchSpeed"] == "12.0", "JumpPad default launchSpeed mismatch");
+
+    struct TestScene final : public Scene {
+        void build() override {}
+    } scene;
+    MockAudioBackend mockAudio;
+    scene.audio.attach(&mockAudio);
+
+    Entity pad = scene.spawn("Pad", {0.f, 0.5f, 0.f});
+    pad.emplace<ColliderComponent>(ColliderComponent{
+        Shape::Box, {1.5f, 0.5f, 1.5f}, 0.5, 0.0, true, PhysicsLayer::Trigger, PhysicsLayer::All});
+    ScriptComponent sc;
+    sc.behaviorId = "JumpPad";
+    sc.properties["launchSpeed"] = "15.5";
+    pad.emplace<ScriptComponent>(std::move(sc));
+
+    Entity runner = scene.spawn("Runner", {-0.5f, 0.8f, 0.f});
+    CharacterControllerComponent cc;
+    cc.radius = 0.35f;
+    cc.height = 1.6f;
+    runner.emplace<CharacterControllerComponent>(cc);
+
+    Entity crate = scene.spawn("Crate", {0.6f, 0.8f, 0.f});
+    crate.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {0.3f, 0.3f, 0.3f}});
+    crate.emplace<RigidBodyComponent>();
+
+    for (int i = 0; i < 12; ++i)
+        scene.tick(1.0 / 60.0, GameInput{});
+
+    require(mockAudio.playAtCalls >= 2, "JumpPad did not trigger spatial audio playAt");
+    require(mockAudio.lastClip == "assets/audio/jump.ogg", "JumpPad audio clip mismatch");
+    require(runner.transform().position.y > 1.2f, "JumpPad did not launch CharacterController");
+    require(crate.transform().position.y > 1.2f, "JumpPad did not launch RigidBody");
+}
 } // namespace
 int main() {
     try {
@@ -320,7 +469,9 @@ int main() {
                  {"independent mesh and collider dirty flags", dirtyFlags},
                  {"fixed clock cadence", fixedClockOnly},
                  {"temporal replay", epochs},
-                 {"all seeds randomized", randomization}}) {
+                 {"all seeds randomized", randomization},
+                 {"frame profiler and FrameStatsTracker", frameProfilerAndStats},
+                 {"README JumpPad compile and execution", readmeJumpPadExample}}) {
             test();
             std::cout << "PASS  " << name << '\n';
         }
