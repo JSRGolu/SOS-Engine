@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "theme": "darkGlass",
+  "nodes": [
+    {
+      "type": "panel",
+      "id": "hud_top_left",
+      "title": "Outpost Dawn — Vertical Slice",
+      "anchor": "topLeft",
+      "mode": "passive",
+      "x": 16,
+      "y": 16,
+      "w": 310,
+      "h": 215,
+      "offsetX": 16,
+      "offsetY": 16,
+      "panelAlpha": 0.82,
+      "cornerRadius": 8,
+      "accent": [0.22, 0.84, 0.96],
+      "children": [
+        {
+          "type": "vstack",
+          "gap": 6,
+          "children": [
+            {
+              "type": "badge",
+              "id": "statusBadge",
+              "bindText": "playerClipBadge",
+              "text": "CLIP: Idle  |  GROUNDED",
+              "color": [0.22, 0.84, 0.96],
+              "textColor": [0.05, 0.08, 0.12]
+            },
+            {
+              "type": "valueRow",
+              "id": "beaconsRow",
+              "label": "Beacons",
+              "bindText": "beaconsText",
+              "text": "0 / 3"
+            },
+            {
+              "type": "progressBar",
+              "id": "beaconProgress",
+              "label": "Outpost Power",
+              "value": 0.0,
+              "bindFloat": "beaconProgress",
+              "bindText": "beaconPct",
+              "text": "0%",
+              "color": [0.25, 0.92, 0.68]
+            },
+            {
+              "type": "valueRow",
+              "id": "scoreRow",
+              "label": "Score",
+              "bindText": "scoreText",
+              "text": "0"
+            },
+            {
+              "type": "valueRow",
+              "id": "sentinelRow",
+              "label": "Sentinel",
+              "bindText": "sentinelText",
+              "text": "Patrolling"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "panel",
+      "id": "hud_interact_hint",
+      "anchor": "bottomCenter",
+      "mode": "frameless",
+      "w": 360,
+      "h": 44,
+      "offsetX": 0,
+      "offsetY": -72,
+      "panelAlpha": 0.85,
+      "cornerRadius": 6,
+      "bindVisible": "showInteractHint",
+      "visible": false,
+      "children": [
+        {
+          "type": "badge",
+          "id": "interactHintBadge",
+          "bindText": "interactHintText",
+          "text": "Press [E] / Click: Activate Beacon",
+          "color": [0.98, 0.78, 0.24],
+          "textColor": [0.06, 0.07, 0.09]
+        }
+      ]
+    },
+    {
+      "type": "panel",
+      "id": "hud_controls",
+      "anchor": "bottomLeft",
+      "mode": "passive",
+      "w": 470,
+      "h": 54,
+      "offsetX": 16,
+      "offsetY": -16,
+      "panelAlpha": 0.72,
+      "cornerRadius": 6,
+      "children": [
+        {
+          "type": "wrappedText",
+          "id": "controlsHelp",
+          "text": "WASD Move | Shift Sprint | Space Jump | RMB Drag/Q/C Orbit | E/Click Interact | F1 Settings",
+          "scale": 1.05,
+          "muted": true
+        }
+      ]
+    }
+  ]
+}
