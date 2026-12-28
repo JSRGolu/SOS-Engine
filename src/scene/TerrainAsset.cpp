@@ -123,11 +123,8 @@ void TerrainAsset::setCellHole(int cx, int cz, bool hole) {
         return;
     holes[std::size_t(cz) * std::size_t(width - 1) + std::size_t(cx)] = hole ? 1u : 0u;
     std::size_t idx = std::size_t(cz) * std::size_t(width) + std::size_t(cx);
-    if (hole) {
-        heights[idx] = kNoCollisionHeight;
-    } else if (heights[idx] > 1e30f) {
+    if (!hole && idx < heights.size() && heights[idx] > 1e30f)
         heights[idx] = 0.f;
-    }
 }
 
 std::array<std::uint8_t, 4> TerrainAsset::splatAt(int x, int z) const {
@@ -420,14 +417,33 @@ bool TerrainAsset::loadBinary(const std::string &path) {
     if (!in)
         return false;
 
+    for (std::size_t z = 0; z < std::size_t(h); ++z) {
+        for (std::size_t x = 0; x < std::size_t(w); ++x) {
+            const std::size_t idx = z * std::size_t(w) + x;
+            const float v = newH[idx];
+            if (!std::isfinite(v)) {
+                newH[idx] = 0.f;
+            } else if (v > 1e30f) {
+                if (x + 1u < std::size_t(w) && z + 1u < std::size_t(h))
+                    newHoles[z * std::size_t(w - 1u) + x] = 1u;
+                newH[idx] = 0.f;
+            } else {
+                newH[idx] = std::clamp(v, -1e6f, 1e6f);
+            }
+        }
+    }
+    for (auto &holeFlag : newHoles)
+        holeFlag = holeFlag ? 1u : 0u;
+
     width = int(w);
     height = int(h);
-    cellSize = cs;
+    cellSize = std::clamp(cs, 0.1f, 64.f);
     heights = std::move(newH);
     splats = std::move(newS);
     holes = std::move(newHoles);
     ++layoutVersion;
     ++splatVersion;
+    physicsDirtyRect = {0, 0, width - 1, height - 1, true};
     rebuildPatchTable();
     return true;
 }
