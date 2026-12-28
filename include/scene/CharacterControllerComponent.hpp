@@ -1,5 +1,7 @@
 #pragma once
 #include "core/Math.hpp"
+#include "scene/ColliderComponent.hpp"
+#include <cstdint>
 
 namespace sos {
 
@@ -17,6 +19,8 @@ struct CharacterControllerComponent {
     Vec3 velocity{};
     bool jumpRequested = false;
     bool grounded = false;
+    std::uint32_t layer = PhysicsLayer::Player;
+    std::uint32_t mask = PhysicsLayer::All;
 };
 
 } // namespace sos

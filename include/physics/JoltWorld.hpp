@@ -36,6 +36,11 @@ class JoltWorld {
     /// Clears all Jolt bodies and characters (used on Scene::clear()).
     void clear();
 
+    void setLinearVelocity(std::uint64_t entityId, Vec3 velocity);
+    void addForce(std::uint64_t entityId, Vec3 force);
+    void addImpulse(std::uint64_t entityId, Vec3 impulse);
+    void moveKinematic(std::uint64_t entityId, Vec3 targetPos, Quat targetRot, double dt);
+
     std::optional<RayHit> raycast(const Scene &scene, const Ray &ray, double maxDistance,
                                   std::uint32_t layerMask = PhysicsLayer::All,
                                   std::uint64_t ignoreEntity = 0) const;

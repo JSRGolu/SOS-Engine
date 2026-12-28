@@ -56,7 +56,7 @@ struct TerrainAsset {
     int height = 128;       // vertex rows
     float cellSize = 1.0f;  // world meters per cell
 
-    std::vector<float> heights;        // width * height (kNoCollisionHeight = hole)
+    std::vector<float> heights;        // width * height (real vertex elevations; holes stored in holes[])
     std::vector<std::uint8_t> splats;  // width * height * 4 (RGBA8 weights summing to 255)
     std::vector<std::uint8_t> holes;   // (width - 1) * (height - 1) (0 = solid, 1 = hole)
     std::array<TerrainLayer, 4> layers{};
