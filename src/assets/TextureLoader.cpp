@@ -115,7 +115,7 @@ LoadResult<HdrImagePtr> TextureLoader::loadHdr(const std::filesystem::path &path
         return LoadResult<HdrImagePtr>::failure("Could not open HDR image: " +
                                                 AssetPaths::pathToUtf8(path));
     auto fsz = std::filesystem::file_size(path, ec);
-    if (ec || fsz == 0 || fsz > kMaxImageFileBytes)
+    if (ec || fsz == 0 || fsz > kMaxImageFileBytes || fsz > std::size_t(INT_MAX))
         return LoadResult<HdrImagePtr>::failure("Invalid HDR file size: " +
                                                 AssetPaths::pathToUtf8(path));
     std::ifstream in(path, std::ios::binary);
@@ -127,6 +127,14 @@ LoadResult<HdrImagePtr> TextureLoader::loadHdr(const std::filesystem::path &path
         if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(fsz)))
             return LoadResult<HdrImagePtr>::failure("Could not read HDR image: " +
                                                     AssetPaths::pathToUtf8(path));
+        int infoW = 0, infoH = 0, infoComp = 0;
+        if (stbi_info_from_memory(bytes.data(), int(bytes.size()), &infoW, &infoH, &infoComp)) {
+            if (infoW <= 0 || infoH <= 0 || infoW > STBI_MAX_DIMENSIONS ||
+                infoH > STBI_MAX_DIMENSIONS ||
+                std::uint64_t(infoW) * std::uint64_t(infoH) > kMaxImagePixels) {
+                return LoadResult<HdrImagePtr>::failure("HDR image dimensions exceed safety budget");
+            }
+        }
         stbi_set_flip_vertically_on_load_thread(0);
         int w = 0, h = 0, comp = 0;
         std::unique_ptr<float, decltype(&stbi_image_free)> raw(
@@ -155,6 +163,7 @@ TextureImagePtr TextureLoader::swizzleGltfMetallicRoughness(const TextureImagePt
     out->height = src->height;
     out->srgb = false;
     out->topDown = src->topDown;
+    out->sourcePath = src->sourcePath;
     out->pixels.resize(src->pixels.size());
     for (std::size_t i = 0; i < src->pixels.size(); i += 4) {
         out->pixels[i] = src->pixels[i + 1];     // R = glTF G (roughness)

@@ -40,6 +40,23 @@ struct GltfModelComponent {
     bool loop = true;
     float speed = 1.0f;
     float time = 0.0f;
+    int previousClip = -1;
+    float previousTime = 0.0f;
+    float blendDuration = 0.2f;
+    float blendElapsed = 0.0f;
+    bool visible = true;
+    bool castsShadow = true;
+
+    void blendToClip(int clip, float duration = 0.2f) {
+        if (clip == activeClip)
+            return;
+        previousClip = activeClip;
+        previousTime = time;
+        activeClip = clip;
+        time = 0.0f;
+        blendDuration = duration > 0.0f ? duration : 0.0f;
+        blendElapsed = 0.0f;
+    }
 };
 
 struct CameraComponent {
