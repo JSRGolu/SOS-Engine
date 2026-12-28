@@ -68,6 +68,18 @@ void DebugRenderer::destroyBatches() {
     destroyBatch(xrayTriBatch_);
 }
 
+void DebugRenderer::clearLines() {
+    auto hideBatch = [&](Batch &b) {
+        if (b.inScene && scene_ && !b.entity.isNull()) {
+            scene_->remove(b.entity);
+            b.inScene = false;
+        }
+    };
+    hideBatch(depthLineBatch_);
+    hideBatch(xrayLineBatch_);
+    hideBatch(xrayTriBatch_);
+}
+
 void DebugRenderer::clear() {
     destroyBatches();
     if (engine_ && matInst_) {

@@ -13,6 +13,7 @@
 
 namespace filament {
 class Engine;
+class Material;
 class Renderer;
 class SwapChain;
 class Texture;
@@ -33,6 +34,11 @@ enum class ViewportShadingMode : std::uint8_t {
 struct RenderStats {
     std::uint32_t drawCalls = 0;
     std::uint32_t triangles = 0;
+    std::uint32_t rebuildCount = 0;
+    std::uint32_t cachedRenderables = 0;
+    std::uint32_t activeInstances = 0;
+    std::uint32_t activeParticles = 0;
+    std::uint32_t activeTrails = 0;
 };
 
 struct FilamentRendererConfig {
@@ -82,6 +88,16 @@ class FilamentRenderer {
     bool presentOverlay(const FrameSize &frame,
                         const std::function<void(filament::View &, FilamentHudRenderer &)> &hudCb,
                         const std::function<void()> &afterRender = {});
+
+    /// Configures anti-aliasing on the primary scene view (FXAA, MSAA, and/or TAA).
+    void setAntialiasing(bool fxaa, bool msaa = false, int msaaSamples = 4, bool taa = false);
+
+    /// Configures dynamic resolution render scale [0.25..2.0] on the primary scene view.
+    void setRenderScale(float scale);
+
+    /// Registers a compiled .filamat material blob by name for runtime custom material lookup.
+    bool registerCustomMaterial(const std::string &name, const void *data, std::size_t size);
+    filament::Material *findCustomMaterial(const std::string &name) const;
 
     /// Triggers GPU picking at (x, y) inside the scene view; returns last resolved UUID.
     std::uint64_t pickEntity(std::uint32_t x, std::uint32_t y);

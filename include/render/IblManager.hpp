@@ -31,6 +31,7 @@ class IblManager {
     void buildProceduralSky(const SceneLighting &lighting, bool studioLookDev);
 
     filament::Engine *engine_ = nullptr;
+    filament::Scene *attachedScene_ = nullptr;
     filament::Texture *equirectTex_ = nullptr;
     filament::Texture *skyboxCube_ = nullptr;
     filament::Texture *iblCube_ = nullptr;
@@ -41,8 +42,9 @@ class IblManager {
     bool cachedStudio_ = false;
     Vec3 cachedHorizon_{};
     Vec3 cachedZenith_{};
+    Vec3 cachedGround_{};
     Vec3 cachedSunDir_{};
-    float cachedIntensity_ = -1.0f;
+    float cachedEffectiveIntensity_ = -1.0f;
     float cachedRotationDeg_ = 0.0f;
 };
 

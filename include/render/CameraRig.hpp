@@ -23,6 +23,18 @@ class CameraRig {
     Vec3 followOffset{0, 4, 7}, overheadOffset{0, 17, 10};
     double eyeHeight = .67;
 
+    // Third-person orbit mode controls (opt-in via orbitEnabled = true).
+    bool orbitEnabled = false;
+    double orbitYaw = 0.0;
+    double orbitPitch = 0.35;
+    double orbitDistance = 7.0;
+    double orbitMinPitch = -1.2;
+    double orbitMaxPitch = 1.2;
+    double orbitMinDistance = 1.5;
+    double orbitMaxDistance = 25.0;
+    double followSmoothness = 10.0;
+    Vec3 orbitTargetOffset{0, 1.0, 0};
+
     // Milestone 5: opt-in third-person sphereCast wall collision avoidance.
     bool avoidCollisions = false;
     double collisionRadius = 0.30;
@@ -32,6 +44,7 @@ class CameraRig {
     std::uint32_t collisionMask = (1u << 0) | (1u << 1) | (1u << 6); // Default | World | CameraBlock
     Vec3 pivotOffset{0, 1.0, 0};
 
+    void orbit(double dYaw, double dPitch, double dZoom = 0.0);
     void follow(Vec3 position, double dt);
     void follow(Vec3 position, double dt, const Scene *scene, const Entity *ignore = nullptr);
     void resetFollowState() {

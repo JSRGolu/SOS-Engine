@@ -15,6 +15,74 @@
 #include <vector>
 
 namespace sos {
+namespace {
+
+void computeEquirectSh3(const float *rgb32f, unsigned width, unsigned height,
+                        filament::math::float3 outSh[9]) {
+    for (int i = 0; i < 9; ++i)
+        outSh[i] = {0.0f, 0.0f, 0.0f};
+    if (!rgb32f || width == 0 || height == 0)
+        return;
+
+    // Downsample very large HDRIs when integrating low-frequency 3-band diffuse SH.
+    const unsigned stepX = std::max(1u, width / 256u);
+    const unsigned stepY = std::max(1u, height / 128u);
+    const float dTheta = (float(pi) * float(stepY)) / float(height);
+    const float dPhi = (float(2.0 * pi) * float(stepX)) / float(width);
+
+    for (unsigned y = 0; y < height; y += stepY) {
+        const float v = (float(y) + 0.5f) / float(height);
+        const float theta = v * float(pi);
+        const float sinT = std::sin(theta);
+        const float cosT = std::cos(theta);
+        const float dOmega = sinT * dTheta * dPhi;
+
+        for (unsigned x = 0; x < width; x += stepX) {
+            const float u = (float(x) + 0.5f) / float(width);
+            const float phi = u * float(2.0 * pi);
+            const filament::math::float3 dir{sinT * std::cos(phi), cosT, sinT * std::sin(phi)};
+
+            const std::size_t idx = (std::size_t(y) * std::size_t(width) + std::size_t(x)) * 3;
+            const filament::math::float3 rad{
+                std::clamp(rgb32f[idx + 0], 0.0f, 64.0f),
+                std::clamp(rgb32f[idx + 1], 0.0f, 64.0f),
+                std::clamp(rgb32f[idx + 2], 0.0f, 64.0f),
+            };
+
+            const float b[9] = {
+                0.282095f,
+                -0.488602f * dir.y,
+                0.488602f * dir.z,
+                -0.488602f * dir.x,
+                1.092548f * dir.x * dir.y,
+                -1.092548f * dir.y * dir.z,
+                0.315392f * (3.0f * dir.z * dir.z - 1.0f),
+                -1.092548f * dir.x * dir.z,
+                0.546274f * (dir.x * dir.x - dir.y * dir.y),
+            };
+            const filament::math::float3 w = rad * dOmega;
+            for (int k = 0; k < 9; ++k)
+                outSh[k] += w * b[k];
+        }
+    }
+
+    // Pre-convolve with clamped-cosine lobe and Lambertian 1/pi scaling per Filament IndirectLight.h
+    constexpr float kConv[9] = {
+        0.282095f,
+        -0.325735f,
+        0.325735f,
+        -0.325735f,
+        0.273137f,
+        -0.273137f,
+        0.078848f,
+        -0.273137f,
+        0.136569f,
+    };
+    for (int k = 0; k < 9; ++k)
+        outSh[k] *= kConv[k];
+}
+
+} // namespace
 
 void IblManager::init(filament::Engine *engine) {
     engine_ = engine;
@@ -23,13 +91,18 @@ void IblManager::init(filament::Engine *engine) {
 void IblManager::clear() {
     destroyResources();
     cachedHdriPath_.clear();
-    cachedIntensity_ = -1.0f;
+    cachedEffectiveIntensity_ = -1.0f;
+    attachedScene_ = nullptr;
     engine_ = nullptr;
 }
 
 void IblManager::destroyResources() {
     if (!engine_)
         return;
+    if (attachedScene_) {
+        attachedScene_->setIndirectLight(nullptr);
+        attachedScene_->setSkybox(nullptr);
+    }
     if (indirectLight_) {
         engine_->destroy(indirectLight_);
         indirectLight_ = nullptr;
@@ -57,6 +130,9 @@ void IblManager::buildFromEquirect(const float *rgb32f, unsigned width, unsigned
     if (!engine_ || !rgb32f || width == 0 || height == 0)
         return;
     destroyResources();
+
+    filament::math::float3 sh3[9];
+    computeEquirectSh3(rgb32f, width, height, sh3);
 
     const std::size_t pxCount = std::size_t(width) * std::size_t(height);
     const std::size_t byteCount = pxCount * 4 * sizeof(float);
@@ -93,21 +169,26 @@ void IblManager::buildFromEquirect(const float *rgb32f, unsigned width, unsigned
     IBLPrefilterContext::SpecularFilter specFilter(ctx);
 
     skyboxCube_ = eqToCube(equirectTex_);
+    engine_->destroy(equirectTex_);
+    equirectTex_ = nullptr;
     iblCube_ = specFilter(skyboxCube_);
 
     const float rad = rotationDeg * float(pi / 180.0);
-    const filament::math::mat3f rot = filament::math::mat3f::rotation(rad, filament::math::float3{0, 1, 0});
+    const filament::math::mat3f rot =
+        filament::math::mat3f::rotation(rad, filament::math::float3{0, 1, 0});
+    const float scaledIntensity = std::max(0.0f, intensity) * 30000.0f;
 
     indirectLight_ = filament::IndirectLight::Builder()
                          .reflections(iblCube_)
-                         .intensity(std::max(0.0f, intensity) * 30000.0f)
+                         .irradiance(3, sh3)
+                         .intensity(scaledIntensity)
                          .rotation(rot)
                          .build(*engine_);
 
     skybox_ = filament::Skybox::Builder()
                   .environment(skyboxCube_)
                   .showSun(true)
-                  .intensity(std::max(0.0f, intensity) * 30000.0f)
+                  .intensity(scaledIntensity)
                   .build(*engine_);
 }
 
@@ -149,7 +230,9 @@ void IblManager::buildProceduralSky(const SceneLighting &lighting, bool studioLo
         }
     }
 
-    float intensity = studioLookDev ? 1.1f : (lighting.iblIntensity * std::max(0.1f, lighting.environmentReflections));
+    float intensity = studioLookDev
+                          ? 1.1f
+                          : (lighting.iblIntensity * std::max(0.1f, lighting.environmentReflections));
     buildFromEquirect(buf.data(), kW, kH, intensity, lighting.iblRotationDeg);
 }
 
@@ -157,14 +240,19 @@ void IblManager::sync(filament::Scene *scene, const SceneLighting &lighting, boo
     if (!engine_ || !scene)
         return;
 
+    attachedScene_ = scene;
+
     const std::string targetHdri = studioLookDev ? std::string{} : lighting.hdriPath;
+    const float targetEffectiveIntensity =
+        studioLookDev ? 1.1f
+                      : (lighting.iblIntensity * std::max(0.1f, lighting.environmentReflections));
+
     const bool needsRebuild =
         !indirectLight_ || cachedStudio_ != studioLookDev || cachedHdriPath_ != targetHdri ||
-        std::abs(cachedIntensity_ - lighting.iblIntensity) > 1e-3f ||
-        std::abs(cachedRotationDeg_ - lighting.iblRotationDeg) > 1e-2f ||
         (targetHdri.empty() && !studioLookDev &&
          (length(cachedHorizon_ - lighting.horizonColor) > 1e-3f ||
           length(cachedZenith_ - lighting.zenithColor) > 1e-3f ||
+          length(cachedGround_ - lighting.groundFill) > 1e-3f ||
           length(cachedSunDir_ - lighting.sunDirection) > 1e-3f));
 
     if (needsRebuild) {
@@ -173,7 +261,7 @@ void IblManager::sync(filament::Scene *scene, const SceneLighting &lighting, boo
             auto hdrRes = TextureLoader::loadHdr(AssetPaths::utf8ToPath(targetHdri));
             if (hdrRes && hdrRes.value && hdrRes.value->valid()) {
                 buildFromEquirect(hdrRes.value->pixels.data(), hdrRes.value->width,
-                                  hdrRes.value->height, lighting.iblIntensity,
+                                  hdrRes.value->height, targetEffectiveIntensity,
                                   lighting.iblRotationDeg);
                 loadedHdr = true;
             } else {
@@ -187,9 +275,21 @@ void IblManager::sync(filament::Scene *scene, const SceneLighting &lighting, boo
         cachedStudio_ = studioLookDev;
         cachedHorizon_ = lighting.horizonColor;
         cachedZenith_ = lighting.zenithColor;
+        cachedGround_ = lighting.groundFill;
         cachedSunDir_ = lighting.sunDirection;
-        cachedIntensity_ = lighting.iblIntensity;
+        cachedEffectiveIntensity_ = targetEffectiveIntensity;
         cachedRotationDeg_ = lighting.iblRotationDeg;
+    } else {
+        if (std::abs(cachedEffectiveIntensity_ - targetEffectiveIntensity) > 1e-4f) {
+            indirectLight_->setIntensity(std::max(0.0f, targetEffectiveIntensity) * 30000.0f);
+            cachedEffectiveIntensity_ = targetEffectiveIntensity;
+        }
+        if (std::abs(cachedRotationDeg_ - lighting.iblRotationDeg) > 1e-3f) {
+            const float rad = lighting.iblRotationDeg * float(pi / 180.0);
+            indirectLight_->setRotation(
+                filament::math::mat3f::rotation(rad, filament::math::float3{0, 1, 0}));
+            cachedRotationDeg_ = lighting.iblRotationDeg;
+        }
     }
 
     scene->setIndirectLight(indirectLight_);

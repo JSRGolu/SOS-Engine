@@ -22,6 +22,7 @@ class DebugRenderer {
     void clear();
 
     void uploadAndSync(const DebugDraw &dbg);
+    void clearLines();
 
   private:
     void destroyBatches();

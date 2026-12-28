@@ -52,6 +52,12 @@ class TerrainRenderer {
         filament::Texture *splatTex = nullptr;
         filament::MaterialInstance *matInst = nullptr;
         filament::MaterialInstance *wireMatInst = nullptr;
+        bool hasBoundMatParams = false;
+        filament::Texture *boundSplatTex = nullptr;
+        filament::Texture *boundLayers[4] = {};
+        float boundScales[4] = {};
+        float boundRoughness[4] = {};
+        Vec3 boundTints[4] = {};
         std::vector<GpuPatch> patches;
     };
 

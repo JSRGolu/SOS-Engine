@@ -140,8 +140,17 @@ fragment {
                 if (bw > 0.0 && vBorder.a > 0.0) {
                     float innerMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d + bw);
                     float borderWeight = clamp(1.0 - innerMask, 0.0, 1.0);
-                    col.rgb = mix(vFill.rgb, vBorder.rgb, borderWeight * vBorder.a);
-                    col.a = mix(vFill.a, max(vFill.a, vBorder.a), borderWeight);
+                    if (vFill.a <= 0.001) {
+                        col.rgb = vBorder.rgb;
+                        col.a = vBorder.a * borderWeight;
+                    } else {
+                        float outA = vBorder.a + vFill.a * (1.0 - vBorder.a);
+                        vec3 borderComp = outA > 0.001
+                            ? (vBorder.rgb * vBorder.a + vFill.rgb * vFill.a * (1.0 - vBorder.a)) / outA
+                            : vBorder.rgb;
+                        col.rgb = mix(vFill.rgb, borderComp, borderWeight);
+                        col.a = mix(vFill.a, outA, borderWeight);
+                    }
                 }
                 outCol = vec4(col.rgb, col.a * outerA);
             }
