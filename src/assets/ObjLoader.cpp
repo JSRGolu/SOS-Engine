@@ -237,6 +237,108 @@ void parseMtlText(std::string_view mtlText, const std::filesystem::path &baseDir
         return {};
     };
 
+    auto invertShininessToRoughness = [](const TextureImagePtr &src) -> TextureImagePtr {
+        if (!src || !src->valid())
+            return {};
+        auto out = std::make_shared<TextureImage>();
+        out->width = src->width;
+        out->height = src->height;
+        out->srgb = false;
+        out->topDown = src->topDown;
+        out->sourcePath = src->sourcePath;
+        out->pixels.resize(src->pixels.size());
+        for (std::size_t i = 0; i < src->pixels.size(); i += 4) {
+            const float gloss =
+                (0.299f * float(src->pixels[i + 0]) + 0.587f * float(src->pixels[i + 1]) +
+                 0.114f * float(src->pixels[i + 2])) /
+                255.0f;
+            const auto rough = static_cast<std::uint8_t>(
+                std::clamp(std::lround((1.0f - gloss) * 255.0f), 0l, 255l));
+            out->pixels[i + 0] = rough;
+            out->pixels[i + 1] = rough;
+            out->pixels[i + 2] = rough;
+            out->pixels[i + 3] = src->pixels[i + 3];
+        }
+        return out;
+    };
+
+    auto bumpHeightToNormalMap = [](const TextureImagePtr &src,
+                                    float bumpMultiplier) -> TextureImagePtr {
+        if (!src || !src->valid())
+            return {};
+        // Preserve authored RGB tangent-space normal maps if image is not grayscale.
+        bool isGrayscale = true;
+        for (std::size_t i = 0; i < src->pixels.size(); i += 4) {
+            const int r = src->pixels[i + 0];
+            const int g = src->pixels[i + 1];
+            const int b = src->pixels[i + 2];
+            if (std::abs(r - g) > 4 || std::abs(g - b) > 4) {
+                isGrayscale = false;
+                break;
+            }
+        }
+        if (!isGrayscale)
+            return src;
+
+        const int w = int(src->width);
+        const int h = int(src->height);
+        auto sampleH = [&](int x, int y) -> float {
+            const int cx = std::clamp(x, 0, w - 1);
+            const int cy = std::clamp(y, 0, h - 1);
+            const std::size_t off = (std::size_t(cy) * std::size_t(w) + std::size_t(cx)) * 4;
+            return (0.299f * float(src->pixels[off + 0]) + 0.587f * float(src->pixels[off + 1]) +
+                    0.114f * float(src->pixels[off + 2])) /
+                   255.0f;
+        };
+
+        auto out = std::make_shared<TextureImage>();
+        out->width = src->width;
+        out->height = src->height;
+        out->srgb = false;
+        out->topDown = src->topDown;
+        out->sourcePath = src->sourcePath;
+        out->pixels.resize(src->pixels.size());
+
+        const float mul = std::isfinite(bumpMultiplier) ? std::clamp(bumpMultiplier, 0.1f, 4.0f)
+                                                        : 1.0f;
+        const float scale = 0.25f * mul;
+        auto encode = [](float v) -> std::uint8_t {
+            return static_cast<std::uint8_t>(
+                std::clamp(std::lround((v * 0.5f + 0.5f) * 255.0f), 0l, 255l));
+        };
+
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const float hTL = sampleH(x - 1, y - 1);
+                const float hT = sampleH(x, y - 1);
+                const float hTR = sampleH(x + 1, y - 1);
+                const float hL = sampleH(x - 1, y);
+                const float hR = sampleH(x + 1, y);
+                const float hBL = sampleH(x - 1, y + 1);
+                const float hB = sampleH(x, y + 1);
+                const float hBR = sampleH(x + 1, y + 1);
+
+                const float dX = (hTR + 2.0f * hR + hBR) - (hTL + 2.0f * hL + hBL);
+                const float dY = (hBL + 2.0f * hB + hBR) - (hTL + 2.0f * hT + hTR);
+
+                float nx = -dX * scale;
+                float ny = (src->topDown ? dY : -dY) * scale;
+                float nz = 1.0f;
+                const float invLen = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+                nx *= invLen;
+                ny *= invLen;
+                nz *= invLen;
+
+                const std::size_t off = (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
+                out->pixels[off + 0] = encode(nx);
+                out->pixels[off + 1] = encode(ny);
+                out->pixels[off + 2] = encode(nz);
+                out->pixels[off + 3] = 255;
+            }
+        }
+        return out;
+    };
+
     std::shared_ptr<MaterialAsset> cur;
     std::istringstream in{std::string(stripUtf8Bom(mtlText))};
     std::string line;
@@ -297,11 +399,43 @@ void parseMtlText(std::string_view mtlText, const std::filesystem::path &baseDir
             auto arg = parseMtlTextureLine(rest);
             if (auto img = loadTex(arg.filename, true))
                 cur->customAlbedo = img;
-        } else if (cmdLow == "map_pr" || cmdLow == "map_ns") {
+        } else if (cmdLow == "map_pr") {
             auto arg = parseMtlTextureLine(rest);
             if (auto img = loadTex(arg.filename, false))
                 cur->customRoughness = img;
-        } else if (cmdLow == "map_bump" || cmdLow == "bump" || cmdLow == "norm") {
+        } else if (cmdLow == "map_ns") {
+            auto arg = parseMtlTextureLine(rest);
+            if (!arg.filename.empty()) {
+                const std::string invKey = arg.filename + "|ns_inv";
+                if (auto it = texMemo.find(invKey); it != texMemo.end()) {
+                    cur->customRoughness = it->second;
+                } else if (auto img = loadTex(arg.filename, false)) {
+                    auto converted = invertShininessToRoughness(img);
+                    if (converted) {
+                        texMemo[invKey] = converted;
+                        cur->customRoughness = converted;
+                    }
+                }
+            }
+        } else if (cmdLow == "map_bump" || cmdLow == "bump") {
+            auto arg = parseMtlTextureLine(rest);
+            if (!arg.filename.empty()) {
+                const std::string bumpKey =
+                    arg.filename + "|bump|" +
+                    std::to_string(int(std::lround(arg.bumpMultiplier * 100.0f)));
+                if (auto it = texMemo.find(bumpKey); it != texMemo.end()) {
+                    cur->customNormal = it->second;
+                    cur->normalStrength = arg.bumpMultiplier;
+                } else if (auto img = loadTex(arg.filename, false)) {
+                    auto converted = bumpHeightToNormalMap(img, arg.bumpMultiplier);
+                    if (converted) {
+                        texMemo[bumpKey] = converted;
+                        cur->customNormal = converted;
+                        cur->normalStrength = arg.bumpMultiplier;
+                    }
+                }
+            }
+        } else if (cmdLow == "norm") {
             auto arg = parseMtlTextureLine(rest);
             if (auto img = loadTex(arg.filename, false)) {
                 cur->customNormal = img;
