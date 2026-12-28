@@ -4,6 +4,7 @@
 #include "assets/FontAsset.hpp"
 #include "audio/AudioEngine.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
 #include "editor/DebugVisualizer.hpp"
@@ -24,6 +25,7 @@
 #include "render/DebugDraw.hpp"
 #include "render/FilamentHudRenderer.hpp"
 #include "render/FilamentRenderer.hpp"
+#include "render/FrameStats.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
 #include <backend/PixelBufferDescriptor.h>
@@ -388,8 +390,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
     FrameSize prevVpFrame = FrameSize::make({840, 580}, {840, 580}, 1.f);
     unsigned smokeFrame = 0;
     bool dumpIssued = false;
+    FrameStatsTracker frameStatsTracker;
 
     while (running && window.isOpen()) {
+        SOS_PROFILE_FRAME();
+        SOS_PROFILE_SCOPE_N("EditorApp::frame");
         auto nowClock = std::chrono::steady_clock::now();
         double rawDt = std::chrono::duration<double>(nowClock - prevClock).count();
         prevClock = nowClock;
@@ -697,10 +702,14 @@ int runEditorApp(const EditorLaunchOptions &options) {
         // --- Pass 1: Native SOS UI v2 Layout ---
         state.toasts.update(float(dt));
         HudCanvas canvas;
-        ui.beginFrame(canvas, uiIn);
-        auto actions = panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb,
+        auto actions = [&]() {
+            SOS_PROFILE_SCOPE_N("EditorApp::ui");
+            ui.beginFrame(canvas, uiIn);
+            auto res = panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb,
                                    &assetCache, &terrainBrush);
-        ui.endFrame();
+            ui.endFrame();
+            return res;
+        }();
 
         // Dispatch shortcuts
         auto serOpt = workspace.serializeOptions(&assetCache);
@@ -1164,10 +1173,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
                      : std::function<void()>{});
 
         auto rStats = renderer.lastStats();
+        auto fStats = frameStatsTracker.sample(rawDt * 1000.0);
         state.drawCalls = rStats.drawCalls;
         state.triangles = rStats.triangles;
-        state.frameMs = float(rawDt * 1000.0);
-        state.fps = state.frameMs > 0.1f ? (1000.f / state.frameMs) : 60.f;
+        state.frameMs = float(fStats.avgFrameMs > 0.0 ? fStats.avgFrameMs : fStats.frameMs);
+        state.fps = float(fStats.fps > 0.0 ? fStats.fps : 60.0);
 
         if (options.smokeTest) {
             ++smokeFrame;

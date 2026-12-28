@@ -1,4 +1,5 @@
 #include "render/TerrainRenderer.hpp"
+#include "core/Profile.hpp"
 #include "render/FilamentMath.hpp"
 #include "scene/TerrainAsset.hpp"
 #include <filament/Engine.h>
@@ -100,6 +101,7 @@ void TerrainRenderer::clear() {
 
 void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLayerTex,
                            bool wireframe) {
+    SOS_PROFILE_SCOPE_N("TerrainRenderer::sync");
     if (!engine_ || !scene_ || !mat_)
         return;
 

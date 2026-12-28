@@ -4,6 +4,7 @@
 #include "assets/ModelAsset.hpp"
 #include "assets/ModelLoader.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "scene/CharacterControllerComponent.hpp"
 #include "scene/ColliderComponent.hpp"
 #include "scene/Components.hpp"
@@ -394,6 +395,7 @@ std::uint64_t NavMesh::id() const { return impl_ ? impl_->id : 0; }
 
 std::shared_ptr<NavMesh> NavMesh::bakeFromScene(const Scene &scene,
                                                 const NavMeshSettings &settings) {
+    SOS_PROFILE_SCOPE_N("NavMesh::bakeFromScene");
     if (!validSettings(settings)) {
         Log::warn("NavMesh::bakeFromScene rejected invalid NavMeshSettings");
         return nullptr;
@@ -700,6 +702,7 @@ std::vector<Vec3> NavMesh::findPath(const Vec3 &start, const Vec3 &end) const {
 }
 
 void NavMesh::updateCrowd(double dt, Scene &scene) {
+    SOS_PROFILE_SCOPE_N("NavMesh::updateCrowd");
     if (!valid() || !impl_->crowd || !impl_->navQuery || dt <= 0.0)
         return;
 

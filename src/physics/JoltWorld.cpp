@@ -1,6 +1,7 @@
 #include "physics/JoltWorld.hpp"
 #include "assets/ModelLoader.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "physics/JoltDebugDraw.hpp"
 #include "physics/JoltMath.hpp"
 #include "scene/CharacterControllerComponent.hpp"
@@ -1283,6 +1284,7 @@ void JoltWorld::clear() {
 }
 
 void JoltWorld::syncBodies(Scene &scene) {
+    SOS_PROFILE_SCOPE_N("JoltWorld::syncBodies");
     if (impl_)
         impl_->syncEntities(scene, false);
 }
@@ -1336,6 +1338,7 @@ void JoltWorld::moveKinematic(std::uint64_t entityId, Vec3 targetPos, Quat targe
 }
 
 void JoltWorld::step(double fixedDt, Scene &scene) {
+    SOS_PROFILE_SCOPE_N("JoltWorld::step");
     if (!impl_ || !impl_->physics || fixedDt <= 0.0)
         return;
 

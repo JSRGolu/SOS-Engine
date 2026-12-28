@@ -2,6 +2,7 @@
 #include "assets/AssetPaths.hpp"
 #include "assets/ModelLoader.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "render/FilamentMath.hpp"
 #include "scene/Components.hpp"
 #include <filament/Engine.h>
@@ -366,6 +367,7 @@ GltfManager::InstanceEntry *GltfManager::acquireEntityInstance(std::uint64_t uui
 }
 
 void GltfManager::syncAndAnimate(const Scene &scene, float dt) {
+    SOS_PROFILE_SCOPE_N("GltfManager::syncAndAnimate");
     if (!engine_ || !scene_)
         return;
 

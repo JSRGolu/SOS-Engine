@@ -1,6 +1,7 @@
 #include "assets/AssetPaths.hpp"
 #include "audio/AudioEngine.hpp"
 #include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "scene/AudioSourceComponent.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
@@ -456,6 +457,7 @@ void AudioEngine::stopAll(float fadeOutSec, bool includeUi) {
 
 void AudioEngine::sync(Scene &scene, double dt, bool allowPlayOnStart, const Vec3 &listenerPos,
                        const Vec3 &listenerFwd, const Vec3 &listenerUp) {
+    SOS_PROFILE_SCOPE_N("AudioEngine::update");
     if (!impl_->initialized)
         return;
 

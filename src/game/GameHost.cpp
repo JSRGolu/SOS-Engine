@@ -1,5 +1,6 @@
 #include "assets/AssetPaths.hpp"
 #include "audio/AudioEngine.hpp"
+#include "core/Profile.hpp"
 #include "game/GameHost.hpp"
 #include "game/SettingsCodec.hpp"
 #include "game/SettingsMenu.hpp"
@@ -8,6 +9,7 @@
 #include "platform/SdlWindow.hpp"
 #include "render/FilamentHudRenderer.hpp"
 #include "render/FilamentRenderer.hpp"
+#include "render/FrameStats.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -31,21 +33,31 @@ std::string fixed(double value, int digits) {
 
 std::string pixels(PixelSize s) { return std::to_string(s.x) + "x" + std::to_string(s.y); }
 
-void drawStats(HudCanvas &canvas, const FrameSize &f, double frameMs, const std::string &backend,
-               Antialiasing activeAa, bool vsync, const AudioTelemetry &audioStats,
-               bool audioOpen) {
+void drawStats(HudCanvas &canvas, const FrameSize &f, const FrameStats &st,
+               const std::string &backend, Antialiasing activeAa, bool vsync, bool audioOpen) {
     std::string lines[] = {
         "Filament (" + backend + ")  Scene " +
             std::to_string(int(std::lround(f.renderScale * 100))) + "%  " + pixels(f.scene) +
             "   Drawable " + pixels(f.drawable) + "   Window " + pixels(f.window) + "  x" +
             fixed(f.contentScale, 1),
-        "Frame " + fixed(frameMs, 1) + " ms   AA " + name(activeAa) + (vsync ? "  VSync" : ""),
+        fixed(st.fps, 1) + " FPS   Frame " + fixed(st.frameMs, 2) + " ms (avg " +
+            fixed(st.avgFrameMs, 2) + " ms)   AA " + name(activeAa) + (vsync ? "  VSync" : ""),
+        "CPU  Sim " + fixed(st.simMs, 2) + " ms   Phys " + fixed(st.physicsMs, 2) +
+            " ms   Nav " + fixed(st.navMs, 2) + " ms   Render " + fixed(st.renderCpuMs, 2) +
+            " ms   UI " + fixed(st.uiMs, 2) + " ms",
+        "GPU  Draws " + std::to_string(st.drawCalls) + "   Tris " +
+            std::to_string(st.triangles) + "   Entities " + std::to_string(st.entityCount) +
+            "   Rebuilds " + std::to_string(st.renderRebuilds) + "   Inst " +
+            std::to_string(st.activeInstances) + "   VFX " + std::to_string(st.activeParticles) +
+            "/" + std::to_string(st.activeTrails),
         "Audio " + std::string(audioOpen ? "miniaudio" : "HEADLESS") + "  Voices " +
-            std::to_string(audioStats.activeVoices) + "  Peak " +
-            fixed(audioStats.peakDb, 1) + " dB   F1 Settings  Shift+F3 Scale  F4 AA",
+            std::to_string(st.activeAudioVoices) + "  Peak " + fixed(st.audioPeakDb, 1) +
+            " dB   F1 Settings  Shift+F3 Scale  F4 AA",
     };
-    float y = float(f.window.y) - 86.f;
-    canvas.roundedRect(16, y - 8.f, 700, 62, {.05f, .065f, .075f}, 0.84f, 6.f, 1.f,
+    const float boxH = 96.f;
+    const float boxW = std::min(760.f, std::max(420.f, float(f.window.x) - 32.f));
+    float y = std::max(16.f, float(f.window.y) - 122.f);
+    canvas.roundedRect(16, y - 8.f, boxW, boxH, {.05f, .065f, .075f}, 0.86f, 6.f, 1.f,
                        {.78f, .86f, .92f}, 0.18f);
     for (auto &line : lines) {
         canvas.text(24, y, line, 1.f, {.86f, .93f, .82f}, 1.f);
@@ -193,8 +205,11 @@ int GameHost::run(SceneManager &games, bool smoke) {
     Antialiasing chosenAa = settings.antialiasing;
     float lastMouseX = 0.f, lastMouseY = 0.f;
     double lastFrameMs = 16.6;
+    FrameStatsTracker statsTracker;
+    RenderStats lastRenderStats{};
 
     for (;;) {
+        SOS_PROFILE_FRAME();
         auto now = clock::now();
         double dt = std::chrono::duration<double>(now - prevTime).count();
         prevTime = now;
@@ -202,73 +217,78 @@ int GameHost::run(SceneManager &games, bool smoke) {
         lastFrameMs = dt * 1000.0;
         double stepDt = smoke ? (1.0 / 60.0) : dt;
 
-        bool uiMouse = settingsMenu.open || ui.wantsMouseAt(lastMouseX, lastMouseY);
-        bool uiKey = settingsMenu.open || ui.wantCaptureKeyboard();
-        bool captureMouse = (games.scene().rig.mode == CameraMode::FirstPerson) && !uiMouse;
-        const bool wasListening = settingsMenu.open && settingsMenu.isListening();
-
-        auto ev =
-            input.poll(float(stepDt), captureMouse, uiMouse, uiKey, &bindings, wasListening);
-        lastMouseX = float(ev.game.mouseX);
-        lastMouseY = float(ev.game.mouseY);
-
-        if (ev.quitRequested)
-            break;
-        if (ev.focusLost)
-            input.releaseMouse();
-        if (ev.resized) {
-            PixelSize drawSz = window.drawableSize();
-            renderer.resizeSwapChain(drawSz.x, drawSz.y);
-        }
-
         bool deliverEscapeToUi = false;
-        if (wasListening) {
-            if (ev.escapePressed)
-                settingsMenu.cancelListening();
-            else if (ev.capturedBinding)
-                settingsMenu.applyCapturedBinding(bindings, *ev.capturedBinding);
-        } else if (ev.toggleMenu && settings.settingsMenu && !smoke) {
-            settingsMenu.open = !settingsMenu.open;
-            if (settingsMenu.open)
-                input.releaseMouse();
-        } else if (ev.escapePressed) {
-            if (settingsMenu.open) {
-                settingsMenu.open = false;
-            } else if (ui.wantsEscape()) {
-                deliverEscapeToUi = true;
-            } else if (settings.settingsMenu && !smoke) {
-                settingsMenu.open = true;
-                input.releaseMouse();
-            }
-        }
+        SdlFrameEvents ev{};
+        {
+            SOS_PROFILE_SCOPE_N("GameHost::input");
+            bool uiMouse = settingsMenu.open || ui.wantsMouseAt(lastMouseX, lastMouseY);
+            bool uiKey = settingsMenu.open || ui.wantCaptureKeyboard();
+            bool captureMouse = (games.scene().rig.mode == CameraMode::FirstPerson) && !uiMouse;
+            const bool wasListening = settingsMenu.open && settingsMenu.isListening();
 
-        if (settings.debugOverlay) {
-            overlay ^= ev.toggleStats;
-            if (ev.cycleScale) {
-                float current =
-                    chosenScale.value_or(settings.resolvedScale(window.contentScale()));
-                std::size_t k = 0;
-                while (k < GraphicsSettings::scales.size() && GraphicsSettings::scales[k] != current)
-                    ++k;
-                chosenScale = GraphicsSettings::scales[(k + 1) % GraphicsSettings::scales.size()];
-                settings.renderScale = *chosenScale;
-                overlay = true;
+            ev = input.poll(float(stepDt), captureMouse, uiMouse, uiKey, &bindings, wasListening);
+            lastMouseX = float(ev.game.mouseX);
+            lastMouseY = float(ev.game.mouseY);
+
+            if (ev.quitRequested)
+                break;
+            if (ev.focusLost)
+                input.releaseMouse();
+            if (ev.resized) {
+                PixelSize drawSz = window.drawableSize();
+                renderer.resizeSwapChain(drawSz.x, drawSz.y);
             }
-            if (ev.cycleAa) {
-                chosenAa = Antialiasing((int(chosenAa) + 1) % 4);
-                settings.antialiasing = chosenAa;
-                overlay = true;
+
+            if (wasListening) {
+                if (ev.escapePressed)
+                    settingsMenu.cancelListening();
+                else if (ev.capturedBinding)
+                    settingsMenu.applyCapturedBinding(bindings, *ev.capturedBinding);
+            } else if (ev.toggleMenu && settings.settingsMenu && !smoke) {
+                settingsMenu.open = !settingsMenu.open;
+                if (settingsMenu.open)
+                    input.releaseMouse();
+            } else if (ev.escapePressed) {
+                if (settingsMenu.open) {
+                    settingsMenu.open = false;
+                } else if (ui.wantsEscape()) {
+                    deliverEscapeToUi = true;
+                } else if (settings.settingsMenu && !smoke) {
+                    settingsMenu.open = true;
+                    input.releaseMouse();
+                }
             }
-        }
-        if (settings.enableHostHotkeys && ev.selection && *ev.selection < games.count()) {
-            load(*ev.selection);
-            prevTime = clock::now();
-            continue;
-        }
-        if (settings.enableHostHotkeys && ev.restart) {
-            load(games.index());
-            prevTime = clock::now();
-            continue;
+
+            if (settings.debugOverlay) {
+                overlay ^= ev.toggleStats;
+                if (ev.cycleScale) {
+                    float current =
+                        chosenScale.value_or(settings.resolvedScale(window.contentScale()));
+                    std::size_t k = 0;
+                    while (k < GraphicsSettings::scales.size() &&
+                           GraphicsSettings::scales[k] != current)
+                        ++k;
+                    chosenScale =
+                        GraphicsSettings::scales[(k + 1) % GraphicsSettings::scales.size()];
+                    settings.renderScale = *chosenScale;
+                    overlay = true;
+                }
+                if (ev.cycleAa) {
+                    chosenAa = Antialiasing((int(chosenAa) + 1) % 4);
+                    settings.antialiasing = chosenAa;
+                    overlay = true;
+                }
+            }
+            if (settings.enableHostHotkeys && ev.selection && *ev.selection < games.count()) {
+                load(*ev.selection);
+                prevTime = clock::now();
+                continue;
+            }
+            if (settings.enableHostHotkeys && ev.restart) {
+                load(games.index());
+                prevTime = clock::now();
+                continue;
+            }
         }
 
         auto &s = games.scene();
@@ -309,69 +329,94 @@ int GameHost::run(SceneManager &games, bool smoke) {
             renderer.setRenderScale(scale);
         }
 
+        FrameStats frameStats = statsTracker.sample(lastFrameMs);
+        frameStats.drawCalls = lastRenderStats.drawCalls;
+        frameStats.triangles = lastRenderStats.triangles;
+        frameStats.renderRebuilds = lastRenderStats.rebuildCount;
+        frameStats.activeInstances = lastRenderStats.activeInstances;
+        frameStats.activeParticles = lastRenderStats.activeParticles;
+        frameStats.activeTrails = lastRenderStats.activeTrails;
+        {
+            std::uint32_t activeEnts = 0;
+            for (auto h : s.registry().view<IdComponent>(entt::exclude<PendingDestroyComponent>)) {
+                (void)h;
+                ++activeEnts;
+            }
+            frameStats.entityCount = activeEnts;
+        }
+        const auto audioStats = audioEngine.telemetry();
+        frameStats.activeAudioVoices = audioStats.activeVoices;
+        frameStats.audioPeakDb = audioStats.peakDb;
+
         HudCanvas canvas;
-        UiInput uiIn = ev.ui;
-        uiIn.windowWidth = float(winSz.x);
-        uiIn.windowHeight = float(winSz.y);
-        uiIn.dt = float(stepDt);
-        uiIn.keyEscape = deliverEscapeToUi;
-        if (uiIn.keyPaste)
-            uiIn.clipboardText = window.clipboardText();
-        uiIn.onSetClipboard = [&](std::string_view text) { window.setClipboardText(text); };
-
-        ui.beginFrame(canvas, uiIn);
-        s.drawHud(canvas);
-        ui.setHostBlocked(settingsMenu.open);
-        s.drawUi(ui);
-        ui.setHostBlocked(false);
-        if (settings.showHostBar)
-            canvas.text(24, float(winSz.y) - 16, selector, 1.f, {.94f, .95f, .86f}, 0.92f);
-        if (overlay)
-            drawStats(canvas, frameSize, lastFrameMs, renderer.backendName(), chosenAa,
-                      !smoke && settings.vsync, audioEngine.telemetry(),
-                      audioEngine.isDeviceOpen());
-
         bool quitRequested = false;
         bool restartRequested = false;
-        if (settingsMenu.open) {
-            canvas.pushLayer(300);
-            auto actions = settingsMenu.draw(ui, settings, chosenScale, chosenAa, overlay,
-                                             s.lighting, audioState, bindings,
-                                             ev.game.gamepadConnected, ev.game.gamepadName);
-            canvas.popLayer();
-            if (actions.graphicsChanged)
-                settings.renderScale = chosenScale.value_or(GraphicsSettings::AutomaticScale);
-            if (actions.audioChanged) {
-                audioUserCustomized = true;
-                applyAudioSettings(s.audio, audioState);
-            }
-            if (actions.playTestChime) {
-                std::string_view chime = !resolvedUiClips.testChime.empty()
-                                             ? std::string_view(resolvedUiClips.testChime)
-                                             : std::string_view(resolvedUiClips.click);
-                if (!chime.empty())
-                    audioEngine.playOneShot(chime, 0.75f, 1.0f, AudioBus::Ui);
-            }
-            if (actions.resetSceneLook)
-                s.lighting.post = sceneDefaultPost;
-            if (actions.saveConfig && !settings.settingsPath.empty())
-                SettingsCodec::saveFile(settings.settingsPath, settings, audioState, bindings);
-            if (actions.resume)
-                settingsMenu.open = false;
-            if (actions.restartScene) {
-                settingsMenu.open = false;
-                restartRequested = true;
-            }
-            if (actions.quitApp)
-                quitRequested = true;
-        }
-        ui.endFrame();
+        {
+            SOS_PROFILE_SCOPE_N("GameHost::uiAndHud");
+            UiInput uiIn = ev.ui;
+            uiIn.windowWidth = float(winSz.x);
+            uiIn.windowHeight = float(winSz.y);
+            uiIn.dt = float(stepDt);
+            uiIn.keyEscape = deliverEscapeToUi;
+            if (uiIn.keyPaste)
+                uiIn.clipboardText = window.clipboardText();
+            uiIn.onSetClipboard = [&](std::string_view text) { window.setClipboardText(text); };
 
-        renderer.renderScene(s, s.rig.camera, s.rig.projection, frameSize, float(stepDt),
-                             ViewportShadingMode::Rendered, nullptr,
-                             [&](filament::View &ov, FilamentHudRenderer &hud) {
-                                 hud.draw(ov, canvas, frameSize);
-                             });
+            ui.beginFrame(canvas, uiIn);
+            s.drawHud(canvas);
+            ui.setHostBlocked(settingsMenu.open);
+            s.drawUi(ui);
+            ui.setHostBlocked(false);
+            if (settings.showHostBar)
+                canvas.text(24, float(winSz.y) - 16, selector, 1.f, {.94f, .95f, .86f}, 0.92f);
+            if (overlay)
+                drawStats(canvas, frameSize, frameStats, renderer.backendName(), chosenAa,
+                          !smoke && settings.vsync, audioEngine.isDeviceOpen());
+
+            if (settingsMenu.open) {
+                canvas.pushLayer(300);
+                auto actions = settingsMenu.draw(ui, settings, chosenScale, chosenAa, overlay,
+                                                 s.lighting, audioState, bindings,
+                                                 ev.game.gamepadConnected, ev.game.gamepadName);
+                canvas.popLayer();
+                if (actions.graphicsChanged)
+                    settings.renderScale = chosenScale.value_or(GraphicsSettings::AutomaticScale);
+                if (actions.audioChanged) {
+                    audioUserCustomized = true;
+                    applyAudioSettings(s.audio, audioState);
+                }
+                if (actions.playTestChime) {
+                    std::string_view chime = !resolvedUiClips.testChime.empty()
+                                                 ? std::string_view(resolvedUiClips.testChime)
+                                                 : std::string_view(resolvedUiClips.click);
+                    if (!chime.empty())
+                        audioEngine.playOneShot(chime, 0.75f, 1.0f, AudioBus::Ui);
+                }
+                if (actions.resetSceneLook)
+                    s.lighting.post = sceneDefaultPost;
+                if (actions.saveConfig && !settings.settingsPath.empty())
+                    SettingsCodec::saveFile(settings.settingsPath, settings, audioState, bindings);
+                if (actions.resume)
+                    settingsMenu.open = false;
+                if (actions.restartScene) {
+                    settingsMenu.open = false;
+                    restartRequested = true;
+                }
+                if (actions.quitApp)
+                    quitRequested = true;
+            }
+            ui.endFrame();
+        }
+
+        {
+            SOS_PROFILE_SCOPE_N("GameHost::render");
+            renderer.renderScene(s, s.rig.camera, s.rig.projection, frameSize, float(stepDt),
+                                 ViewportShadingMode::Rendered, nullptr,
+                                 [&](filament::View &ov, FilamentHudRenderer &hud) {
+                                     hud.draw(ov, canvas, frameSize);
+                                 });
+        }
+        lastRenderStats = renderer.lastStats();
 
         if (quitRequested)
             break;

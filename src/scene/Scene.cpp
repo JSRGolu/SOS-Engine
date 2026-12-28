@@ -532,6 +532,7 @@ void Scene::tick(double dt, const GameInput &frame) {
 
         // Post-physics onLateUpdate pass (camera rigs, bone-attached objects, HUD sync).
         {
+            SOS_PROFILE_SCOPE_N("Scene::lateUpdate");
             std::vector<entt::entity> lateSnap;
             for (auto h : registry_.view<BehaviorComponent>(entt::exclude<PendingDestroyComponent>))
                 lateSnap.push_back(h);
