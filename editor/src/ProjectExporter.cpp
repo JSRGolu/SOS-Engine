@@ -152,11 +152,14 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
         return res;
     }
 
-    // 1. Copy workspace folders (Assets, Scenes, Prefabs, UI, Scripts)
+    // 1. Copy workspace content folders (standard TitleCase and lowercase asset trees)
+    static constexpr const char *kContentDirs[] = {
+        "Assets", "Scenes", "Prefabs", "UI", "Scripts",
+        "assets", "scenes", "prefabs", "ui", "scripts",
+        "terrain", "models", "audio", "nav", "textures"};
     if (workspace.isOpen()) {
         fs::path wsRoot = AssetPaths::utf8ToPath(workspace.rootDir());
-        static constexpr const char *kDirs[5] = {"Assets", "Scenes", "Prefabs", "UI", "Scripts"};
-        for (const char *d : kDirs) {
+        for (const char *d : kContentDirs) {
             copyDirectoryTree(wsRoot / d, pkgRoot / d, res.filesCopied);
         }
     }
@@ -169,9 +172,42 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
     if (activeScene && (!fs::exists(startupFull, ec) ||
                         (!activeSceneRelPath.empty() && activeSceneRelPath == startupRel))) {
         fs::create_directories(startupFull.parent_path(), ec);
-        if (SceneSerializer::saveFile(AssetPaths::pathToUtf8(startupFull), *activeScene,
-                                      AssetPaths::pathToUtf8(pkgRoot))) {
-            ++res.filesCopied;
+        const std::string relRoot =
+            workspace.isOpen() ? workspace.rootDir() : AssetPaths::pathToUtf8(pkgRoot);
+        const std::string sceneJson = SceneSerializer::serialize(*activeScene, relRoot);
+        {
+            std::ofstream sf(startupFull, std::ios::binary | std::ios::trunc);
+            if (sf) {
+                sf.write(sceneJson.data(), std::streamsize(sceneJson.size()));
+                if (sf.good())
+                    ++res.filesCopied;
+            }
+        }
+        // Persist any in-memory terrain binaries into pkgRoot cleanly without mutating workspace.
+        for (const auto &e : activeScene->entities()) {
+            const auto *tc = e.tryGet<TerrainComponent>();
+            if (!tc || !tc->asset || !tc->asset->valid())
+                continue;
+            std::string binRel = tc->terrainPath.empty()
+                                     ? ("terrain/terrain_" + std::to_string(e.id()) + ".sosterrain")
+                                     : tc->terrainPath;
+            std::replace(binRel.begin(), binRel.end(), '\\', '/');
+            if (workspace.isOpen()) {
+                fs::path wsRoot = AssetPaths::utf8ToPath(workspace.rootDir());
+                fs::path srcBin = AssetPaths::utf8ToPath(binRel);
+                std::error_code relEc;
+                if (srcBin.is_absolute()) {
+                    auto rel = fs::relative(srcBin, wsRoot, relEc);
+                    if (!relEc && !rel.empty() && rel.native().find(fs::path::value_type('.')) != 0)
+                        binRel = AssetPaths::pathToUtf8(rel);
+                }
+            }
+            if (auto dstBin = AssetPaths::resolveWithin(pkgRoot, binRel);
+                dstBin && !fs::exists(*dstBin, ec)) {
+                fs::create_directories(dstBin->parent_path(), ec);
+                if (tc->asset->saveBinary(AssetPaths::pathToUtf8(*dstBin)))
+                    ++res.filesCopied;
+            }
         }
     }
 
@@ -295,6 +331,7 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "set(SOS_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n"
                << "set(SOS_BUILD_EDITOR OFF CACHE BOOL \"\" FORCE)\n"
                << "set(SOS_BUILD_RUNTIME OFF CACHE BOOL \"\" FORCE)\n"
+               << "set(SOS_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\n"
                << "set(SOS_ENGINE_CORE_DIR \"" << corePath
                << "\" CACHE PATH \"Path to SOS-Engine\")\n"
                << "add_subdirectory(${SOS_ENGINE_CORE_DIR} sos_engine_build)\n\n"
@@ -309,7 +346,7 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "        \"${CMAKE_CURRENT_SOURCE_DIR}/game.sos.json\"\n"
                << "        \"$<TARGET_FILE_DIR:" << safeName << ">/game.sos.json\"\n"
                << ")\n"
-               << "foreach(_sos_dir Assets Scenes Prefabs UI Scripts)\n"
+               << "foreach(_sos_dir Assets Scenes Prefabs UI Scripts assets scenes prefabs ui scripts terrain models audio nav textures)\n"
                << "    if(EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/${_sos_dir}\")\n"
                << "        add_custom_command(TARGET " << safeName << " POST_BUILD\n"
                << "            COMMAND ${CMAKE_COMMAND} -E copy_directory\n"

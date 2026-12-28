@@ -279,7 +279,12 @@ Pass `--smoke-test` to run an automated 90-frame GPU verification pass (cycling 
 
 ### Vertical-Slice Reference Game (`examples/vertical_slice/`)
 
-`examples/vertical_slice/` demonstrates a complete end-to-end SOS Engine v2 game combining sculpted terrain, instanced foliage, `.glb` props and rigged/animated character models, Jolt `CharacterControllerComponent` + triggers, Recast/Detour `PatrolAgent` AI, spatial `.ogg` audio, `.ui.json` HUD bindings, `.sos.json` serialization, Studio PIE (`add_sos_game_editor`), and standalone C++20 export.
+`examples/vertical_slice/` (*Outpost Dawn*) demonstrates a complete end-to-end SOS Engine v2 game combining sculpted terrain (`outpost.sosterrain`), GPU-instanced foliage (`InstancedMeshComponent`), static `.glb` props + rigged 2-clip `.glb` player character (`hero_rigged.glb` with `"Idle"`/`"Run"` crossfade and `"Hand_R"` socket), Jolt `CharacterControllerComponent` + triggers (`JumpPad`), Recast/Detour `PatrolAgent` & `SentinelAiBehavior` (`outpost.sosnav`), raycast beacon interaction, spatial `.ogg` audio, `.ui.json` HUD bindings, `.sos.json` serialization, Studio PIE (`VerticalSliceEditor` via `add_sos_game_editor`), and standalone C++20 CMake export.
+
+```sh
+./build/examples/vertical_slice/VerticalSliceGame --smoke-test
+./build/examples/vertical_slice/VerticalSliceEditor --project examples/vertical_slice/assets/game.sosproj.json --open examples/vertical_slice/assets/Scenes/Main.sos.json
+```
 
 ---
 
@@ -686,9 +691,10 @@ Preset configurations in [`CMakePresets.json`](CMakePresets.json): `linux-clang-
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `SOS_BUILD_TESTS` | `ON` (top-level) | Build the 7 headless CTest suites and `SosGpuTests` target |
+| `SOS_BUILD_TESTS` | `ON` (top-level) | Build the 8 headless CTest suites and `SosGpuTests` target |
 | `SOS_BUILD_EDITOR` | `ON` (top-level) | Build `SosEditorLib` and `SosEditor` (SOS Studio) |
 | `SOS_BUILD_RUNTIME` | `ON` (top-level) | Build standalone `SosRuntime` player |
+| `SOS_BUILD_EXAMPLES` | `ON` (top-level) | Build `examples/vertical_slice/` (`VerticalSliceGame`, `VerticalSliceEditor`, `VerticalSliceTests`) |
 | `SOS_ENABLE_WARNINGS` | `ON` (top-level) | `/W4 /permissive- /Zc:__cplusplus /utf-8` (MSVC) or `-Wall -Wextra` (Clang/GCC) |
 | `SOS_ENABLE_IPO` | `OFF` | Enable LTO/IPO on `Release` / `RelWithDebInfo` |
 | `SOS_ENABLE_TRACY` | `OFF` | Fetch and link Tracy Profiler `v0.11.1` |
@@ -700,7 +706,7 @@ Preset configurations in [`CMakePresets.json`](CMakePresets.json): `linux-clang-
 
 ### Running Test Suites
 
-**Headless CTest suites (7/7, no GPU required):**
+**Headless CTest suites (8/8, no GPU required):**
 ```sh
 ctest --test-dir build --output-on-failure
 ```
@@ -712,8 +718,9 @@ ctest --test-dir build --output-on-failure
 | **`SosScenes`** | `SosSceneTests` | EnTT lifecycle, O(1) UUID lookup, hierarchies, OBJ/glTF/texture/font loaders, `AssetPaths` sandboxing, `NavMesh`, particles/trails, `UiContext`/`UiDocument`, `SceneSerializer` |
 | **`SosPhysics`** | `SosPhysicsTests` | Jolt rigid bodies, shapes, 32-bit layer masks, `CharacterVirtual`, 1:1 `TerrainAsset` `HeightFieldShape` + holes, raycasts/sweeps/overlaps, `NavMesh` crowd/serialization |
 | **`SosAudio`** | `SosAudioTests` | `miniaudio` + `stb_vorbis` headless `noDevice` backend, `.ogg`/`.wav` playback, 3D spatialization, 5 mix buses, `ma_lpf_node`, PCM metering |
-| **`SosEngineLink`** | `SosEngineLinkTests` | `SosEngineLib` link/ABI hygiene, `GameHost`/`FrameSize` sanity, `NOMINMAX` & stack bounds |
+| **`SosEngineLink`** | `SosEngineLinkTests` | `SosEngineLib` link/ABI hygiene, `GltfManager` instancing/crossfade/sockets, `ModelLoader::extractGltfGeometry`, `AssetCache`, `ObjLoader` |
 | **`SosEditor`** | `SosEditorTests` | Undo/Redo, gizmos, PIE snapshot round-trip, `.sosproj`/Assets/Prefabs/Materials, Effects, Terrain brushes, Visual UI Designer, `BehaviorRegistry`, `DataDrivenScene`, `ProjectExporter` |
+| **`SosVerticalSlice`** | `VerticalSliceTests` | 48 end-to-end checks exercising all 15 vertical-slice features (terrain, foliage, static/rigged `.glb`, `CharacterController`, Jolt, `JumpPad`, `NavMesh`/`.sosnav`, raycasts, `.ogg` audio, `.ui.json`, C++20 scripts, save/load, Studio PIE, `ProjectExporter`) |
 
 **GPU verification suite (`SosGpuTests`, requires Vulkan/Metal/OpenGL driver or `xvfb-run` + Mesa):**
 ```sh
@@ -723,7 +730,7 @@ xvfb-run -a ./build/SosGpuTests --gl   # OpenGL parity check
 ```
 `SosGpuTests` runs 90+ frames across PBR, Toon, Wireframe, Solid, LookDev, Terrain, InstancedMesh, Particles, Trails, IBL, DebugDraw, Offscreen RenderTarget, and TrueType HUD text, validating GPU pixel readbacks and zero steady-state renderable rebuilds.
 
-**CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Release builds + all 7 CTest suites across **macOS Apple Silicon (`macos-15`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 Clang (`ubuntu-24.04`)**, plus `SosGpuTests` on Linux (`xvfb-run` + Mesa) and dedicated **Linux Clang ASan+UBSan** and **macOS ASan+UBSan & TSan** jobs.
+**CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Release builds + all 8 CTest suites across **macOS Apple Silicon (`macos-latest`)**, **Windows x64 MSVC (`windows-2022`)**, and **Linux x64 Clang (`ubuntu-24.04`)**, plus `SosGpuTests` & `VerticalSliceGame --smoke-test` on Linux (`xvfb-run` + Mesa) and dedicated **Linux Clang ASan+UBSan** and **macOS ASan+UBSan & TSan** jobs.
 
 ---
 

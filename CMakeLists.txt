@@ -102,7 +102,7 @@ function(sos_apply_build_options target)
         if(_san_flags)
             string(JOIN "," _san_csv ${_san_flags})
             set(_san_extra "")
-            if(SOS_ENABLE_UBSAN AND (APPLE OR target MATCHES "^(SosEngineLib|SosEngineLinkTests|SosGpuTests|SosEditor|SosRuntime|SosAudioTests)$"))
+            if(SOS_ENABLE_UBSAN AND (APPLE OR target MATCHES "^(SosEngineLib|SosEngineLinkTests|SosGpuTests|SosEditor|SosRuntime|SosAudioTests|VerticalSliceTests|VerticalSliceGame|VerticalSliceEditor)$"))
                 # Prebuilt Filament archives (Linux & macOS) are compiled with -fno-rtti,
                 # so virtual calls/destructors across the Filament ABI (e.g. gltfio::TextureProvider
                 # and macOS weak libc++ stream vtables) lack RTTI slots checked by -fsanitize=vptr.
