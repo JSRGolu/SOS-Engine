@@ -1,4 +1,5 @@
 #include "scene/ScriptBehavior.hpp"
+#include "scene/CharacterControllerComponent.hpp"
 #include "scene/Entity.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
@@ -49,15 +50,33 @@ bool ScriptBehavior::checkKeyPressed(std::string_view keyName) const {
     if (in.actionPressed(keyName))
         return true;
     if (iequals(keyName, "Space") || iequals(keyName, "Jump"))
-        return in.jump;
+        return in.jump || in.keyPressed(KeyCode::Space);
     if (iequals(keyName, "E") || iequals(keyName, "Interact"))
-        return in.interact;
+        return in.interact || in.keyPressed(KeyCode::E);
     if (iequals(keyName, "Fire") || iequals(keyName, "MouseLeft") || iequals(keyName, "Click"))
         return in.fire || in.mouseLeft.pressed;
-    if (iequals(keyName, "Camera") || iequals(keyName, "C"))
+    if (iequals(keyName, "MouseRight"))
+        return in.mouseRight.pressed;
+    if (iequals(keyName, "MouseMiddle"))
+        return in.mouseMiddle.pressed;
+    if (iequals(keyName, "Camera"))
         return in.cameraToggle;
+    if (iequals(keyName, "C"))
+        return in.cameraToggle || in.keyPressed(KeyCode::C);
     if (iequals(keyName, "Epoch") || iequals(keyName, "T"))
-        return in.epoch;
+        return in.epoch || in.keyPressed(KeyCode::T);
+    if (iequals(keyName, "Enter") || iequals(keyName, "Return"))
+        return in.keyPressed(KeyCode::Enter);
+    if (iequals(keyName, "Escape") || iequals(keyName, "Esc"))
+        return in.keyPressed(KeyCode::Escape);
+    if (iequals(keyName, "Shift"))
+        return in.keyPressed(KeyCode::LShift) || in.keyPressed(KeyCode::RShift);
+    if (iequals(keyName, "LeftShift") || iequals(keyName, "LShift"))
+        return in.keyPressed(KeyCode::LShift);
+    if (iequals(keyName, "RightShift") || iequals(keyName, "RShift"))
+        return in.keyPressed(KeyCode::RShift);
+    if (KeyCode kc = parseKeyCode(keyName); kc != KeyCode::Unknown)
+        return in.keyPressed(kc);
     return false;
 }
 
@@ -84,6 +103,16 @@ void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double
     case ScriptAction::SetVelocity:
         if (auto *rb = e.tryGet<RigidBodyComponent>())
             rb->velocity = rule.vecParam;
+        if (auto *cc = e.tryGet<CharacterControllerComponent>()) {
+            cc->wishVelocity = rule.vecParam;
+            if (rule.vecParam.y > 0.f) {
+                cc->velocity.y = rule.vecParam.y;
+                cc->jumpSpeed = rule.vecParam.y;
+                cc->jumpRequested = true;
+            } else if (rule.vecParam.y < 0.f) {
+                cc->velocity.y = rule.vecParam.y;
+            }
+        }
         break;
     case ScriptAction::ToggleLight:
         if (auto *pl = e.tryGet<PointLightComponent>()) {
@@ -97,10 +126,14 @@ void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double
             }
         }
         break;
-    case ScriptAction::SetVisible:
+    case ScriptAction::SetVisible: {
+        const bool vis = (rule.floatParam > 0.5f);
         if (auto *mc = e.tryGet<MeshComponent>())
-            mc->visible = (rule.floatParam > 0.5f);
+            mc->visible = vis;
+        if (auto *im = e.tryGet<InstancedMeshComponent>())
+            im->visible = vis;
         break;
+    }
     case ScriptAction::EmitParticles:
         if (auto *pt = e.tryGet<ParticleEmitterComponent>())
             pt->emitBurst(unsigned(std::max(1, int(std::lround(rule.floatParam)))));

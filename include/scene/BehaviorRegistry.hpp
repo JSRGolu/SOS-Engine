@@ -37,9 +37,10 @@ class BehaviorRegistry {
     /// Process-wide default registry pre-populated with built-in engine behaviors.
     static BehaviorRegistry &global();
 
-    void registerBehavior(std::string id, Factory factory);
+    void registerBehavior(std::string id, Factory factory, PropertyMap defaultProps = {});
     bool has(std::string_view id) const;
     std::vector<std::string> registeredIds() const;
+    PropertyMap defaultProperties(std::string_view id) const;
 
     std::unique_ptr<Behavior> create(std::string_view id, const PropertyMap &props = {}) const;
 
@@ -47,24 +48,34 @@ class BehaviorRegistry {
     bool attachToEntity(Entity &entity, ScriptComponent &comp) const;
 
   private:
-    std::map<std::string, Factory, std::less<>> factories_;
+    struct Entry {
+        Factory factory;
+        PropertyMap defaultProps;
+    };
+    std::map<std::string, Entry, std::less<>> entries_;
     void registerBuiltins();
 };
 
 namespace detail {
 struct BehaviorAutoRegistrar {
-    BehaviorAutoRegistrar(const char *id, BehaviorRegistry::Factory factory) {
-        BehaviorRegistry::global().registerBehavior(id, std::move(factory));
+    BehaviorAutoRegistrar(const char *id, BehaviorRegistry::Factory factory,
+                          BehaviorRegistry::PropertyMap defaultProps = {}) {
+        BehaviorRegistry::global().registerBehavior(id, std::move(factory),
+                                                    std::move(defaultProps));
     }
 };
 } // namespace detail
 
 } // namespace sos
 
+#define SOS_DETAIL_CONCAT_IMPL(a, b) a##b
+#define SOS_DETAIL_CONCAT(a, b) SOS_DETAIL_CONCAT_IMPL(a, b)
+
 /// Self-registers a C++ Behavior subclass at static initialization time.
-/// ClassName may accept `const sos::BehaviorRegistry::PropertyMap&` or be default-constructible.
+/// ClassName may be namespaced and may accept `const sos::BehaviorRegistry::PropertyMap&` or be
+/// default-constructible.
 #define SOS_REGISTER_BEHAVIOR(Name, ClassName)                                                     \
-    static const ::sos::detail::BehaviorAutoRegistrar _sos_reg_##ClassName(                        \
+    static const ::sos::detail::BehaviorAutoRegistrar SOS_DETAIL_CONCAT(_sos_reg_, __COUNTER__)(   \
         Name, [](const ::sos::BehaviorRegistry::PropertyMap &props)                                \
                   -> std::unique_ptr<::sos::Behavior> {                                            \
             if constexpr (std::is_constructible_v<ClassName,                                       \
@@ -75,3 +86,18 @@ struct BehaviorAutoRegistrar {
                 return std::make_unique<ClassName>();                                              \
             }                                                                                      \
         })
+
+/// Self-registers a C++ Behavior subclass with default Inspector property metadata.
+#define SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS(Name, ClassName, ...)                                  \
+    static const ::sos::detail::BehaviorAutoRegistrar SOS_DETAIL_CONCAT(_sos_reg_, __COUNTER__)(   \
+        Name,                                                                                      \
+        [](const ::sos::BehaviorRegistry::PropertyMap &props)                                      \
+            -> std::unique_ptr<::sos::Behavior> {                                                  \
+            if constexpr (std::is_constructible_v<ClassName,                                       \
+                                                  const ::sos::BehaviorRegistry::PropertyMap &>) { \
+                return std::make_unique<ClassName>(props);                                         \
+            } else {                                                                               \
+                (void)props;                                                                       \
+                return std::make_unique<ClassName>();                                              \
+            }                                                                                      \
+        } __VA_OPT__(, ) __VA_ARGS__)
