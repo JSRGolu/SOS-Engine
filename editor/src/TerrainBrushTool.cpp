@@ -60,7 +60,74 @@ std::unique_ptr<TerrainStrokeCommand> makeFullTerrainCommand(std::string label,
         after.holes);
 }
 
+bool foliageInstancesEqual(const std::vector<MeshInstance> &a,
+                           const std::vector<MeshInstance> &b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].position != b[i].position || a[i].rotation != b[i].rotation ||
+            a[i].scale != b[i].scale || a[i].tint != b[i].tint ||
+            a[i].emission != b[i].emission)
+            return false;
+    }
+    return true;
+}
+
+Entity findFoliageEntity(const Scene &scene, std::uint64_t preferredId = 0) {
+    if (preferredId != 0) {
+        Entity e = scene.find(preferredId);
+        if (e && e.active() && e.has<InstancedMeshComponent>())
+            return e;
+    }
+    for (const auto &ep : scene.entities()) {
+        if (ep.active() && ep.name() == "Terrain Foliage" && ep.has<InstancedMeshComponent>())
+            return ep;
+    }
+    return Entity{};
+}
+
 } // namespace
+
+FoliageStrokeCommand::FoliageStrokeCommand(std::string label, std::uint64_t entityId,
+                                           bool createdEntity, std::string createdEntityJson,
+                                           std::vector<MeshInstance> beforeInstances,
+                                           std::vector<MeshInstance> afterInstances)
+    : label_(std::move(label)), entityId_(entityId), createdEntity_(createdEntity),
+      createdEntityJson_(std::move(createdEntityJson)),
+      beforeInstances_(std::move(beforeInstances)),
+      afterInstances_(std::move(afterInstances)) {}
+
+void FoliageStrokeCommand::execute(Scene &scene) {
+    if (createdEntity_) {
+        if (!scene.find(entityId_) && !createdEntityJson_.empty()) {
+            SceneSerializeOptions opt;
+            opt.preserveIds = true;
+            SceneSerializer::deserializeEntitySubtree(createdEntityJson_, scene, 0, opt);
+        }
+    }
+    if (Entity e = scene.find(entityId_)) {
+        if (auto *im = e.tryGet<InstancedMeshComponent>()) {
+            im->instances = afterInstances_;
+            im->dirty = true;
+        }
+    }
+}
+
+void FoliageStrokeCommand::undo(Scene &scene) {
+    if (createdEntity_) {
+        if (Entity e = scene.find(entityId_)) {
+            e.destroy();
+            scene.flushDestroyed();
+        }
+        return;
+    }
+    if (Entity e = scene.find(entityId_)) {
+        if (auto *im = e.tryGet<InstancedMeshComponent>()) {
+            im->instances = beforeInstances_;
+            im->dirty = true;
+        }
+    }
+}
 
 TerrainStrokeCommand::TerrainStrokeCommand(std::string label, std::uint64_t entityId, int x0,
                                            int z0, int x1, int z1, int cx0, int cz0, int cx1,
@@ -198,12 +265,32 @@ bool TerrainBrushTool::beginStroke(Scene &scene, std::uint64_t terrainEntityId,
         return false;
     const auto &ta = *tc->asset;
     stroking_ = true;
+    foliageMode_ = (cfg.mode == TerrainBrushMode::FoliageScatter);
     strokeEntityId_ = terrainEntityId;
-    snapW_ = ta.width;
-    snapH_ = ta.height;
-    snapshotH_ = ta.heights;
-    snapshotS_ = ta.splats;
-    snapshotHoles_ = ta.holes;
+    if (foliageMode_) {
+        Entity folEnt = findFoliageEntity(scene);
+        if (folEnt) {
+            foliageExistedBefore_ = true;
+            foliageEntityId_ = folEnt.uuid();
+            snapshotFoliage_ = folEnt.get<InstancedMeshComponent>().instances;
+        } else {
+            foliageExistedBefore_ = false;
+            foliageEntityId_ = 0;
+            snapshotFoliage_.clear();
+        }
+        snapshotH_.clear();
+        snapshotS_.clear();
+        snapshotHoles_.clear();
+    } else {
+        foliageExistedBefore_ = false;
+        foliageEntityId_ = 0;
+        snapshotFoliage_.clear();
+        snapW_ = ta.width;
+        snapH_ = ta.height;
+        snapshotH_ = ta.heights;
+        snapshotS_ = ta.splats;
+        snapshotHoles_ = ta.holes;
+    }
     dirtyX0_ = 0;
     dirtyZ0_ = 0;
     dirtyX1_ = -1;
@@ -425,6 +512,26 @@ void TerrainBrushTool::endStroke(Scene &scene, UndoStack &undo) {
     if (!stroking_)
         return;
     stroking_ = false;
+    if (foliageMode_) {
+        foliageMode_ = false;
+        Entity folEnt = findFoliageEntity(scene, foliageEntityId_);
+        const auto *folInst = folEnt ? folEnt.tryGet<InstancedMeshComponent>() : nullptr;
+        if (folEnt && folInst) {
+            const bool createdNow = !foliageExistedBefore_;
+            if (createdNow || !foliageInstancesEqual(snapshotFoliage_, folInst->instances)) {
+                std::string createdJson =
+                    createdNow ? SceneSerializer::serializeEntitySubtree(scene, folEnt.uuid())
+                               : std::string{};
+                undo.pushAlreadyExecuted(std::make_unique<FoliageStrokeCommand>(
+                    strokeLabel_, folEnt.uuid(), createdNow, std::move(createdJson),
+                    std::move(snapshotFoliage_), folInst->instances));
+            }
+        }
+        snapshotFoliage_.clear();
+        foliageEntityId_ = 0;
+        foliageExistedBefore_ = false;
+        return;
+    }
     if (dirtyX1_ < dirtyX0_)
         return;
     Entity e = scene.find(strokeEntityId_);

@@ -270,25 +270,25 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
                 double stepRad = double(state.snapRotateDeg) * (pi / 180.0);
                 dTheta = snapValue(dTheta, stepRad);
             }
-            if (beforeTransform_.orientation) {
-                Vec3 localAxis = dragAxes_[idx];
+            Quat qBefore = beforeTransform_.localRotationQuat();
+            Quat qAfter = qBefore;
+            if (state.space == GizmoSpace::Local) {
+                const Vec3 localUnit =
+                    (idx == 0) ? Vec3{1, 0, 0} : (idx == 1 ? Vec3{0, 1, 0} : Vec3{0, 0, 1});
+                qAfter = safeNormalize(qBefore * quatFromAxisAngle(localUnit, float(dTheta)));
+            } else {
+                Vec3 axisInParent = dragAxes_[idx];
                 if (e.parentId() != 0) {
                     if (Entity p = scene.find(e.parentId())) {
-                        Mat4 invP = inverseAffine(scene.worldTransform(p, false).toMat4());
-                        localAxis = unit(transformVector(invP, dragAxes_[idx]), dragAxes_[idx]);
+                        Quat pRot = scene.worldTransform(p, false).extractRotation();
+                        axisInParent =
+                            unit(rotateVec(glm::inverse(pRot), dragAxes_[idx]), dragAxes_[idx]);
                     }
                 }
-                next.orientation = glm::normalize(
-                    quatFromAxisAngle(localAxis, float(dTheta)) * (*beforeTransform_.orientation));
-            } else {
-                // Direct Euler delta on selected axis
-                if (idx == 0)
-                    next.rotation.x = beforeTransform_.rotation.x + float(dTheta);
-                else if (idx == 1)
-                    next.rotation.y = beforeTransform_.rotation.y - float(dTheta);
-                else
-                    next.rotation.z = beforeTransform_.rotation.z + float(dTheta);
+                qAfter = safeNormalize(quatFromAxisAngle(axisInParent, float(dTheta)) * qBefore);
             }
+            next.orientation = qAfter;
+            next.rotation = quatToEuler(qAfter);
         }
     } else if (state.tool == GizmoTool::Scale) {
         auto clampAxis = [](double v) {
@@ -312,12 +312,28 @@ void GizmoController::updateDrag(Scene &scene, const EditorState &state, const E
                 double delta = (curT - dragStartAxisT_) / std::max(0.25, s);
                 if (state.snapEnabled)
                     delta = snapValue(delta, double(state.snapScale));
-                if (idx == 0)
-                    next.scale.x = clampAxis(beforeTransform_.scale.x + delta);
-                else if (idx == 1)
-                    next.scale.y = clampAxis(beforeTransform_.scale.y + delta);
-                else
-                    next.scale.z = clampAxis(beforeTransform_.scale.z + delta);
+                if (state.space == GizmoSpace::Local) {
+                    if (idx == 0)
+                        next.scale.x = clampAxis(beforeTransform_.scale.x + delta);
+                    else if (idx == 1)
+                        next.scale.y = clampAxis(beforeTransform_.scale.y + delta);
+                    else
+                        next.scale.z = clampAxis(beforeTransform_.scale.z + delta);
+                } else {
+                    WorldTransform wt = scene.worldTransform(e, false);
+                    Vec3 localUnit[3] = {
+                        unit(wt.col0, {1, 0, 0}),
+                        unit(wt.col1, {0, 1, 0}),
+                        unit(wt.col2, {0, 0, 1}),
+                    };
+                    Vec3 wDir = dragAxes_[idx];
+                    double wx = dot(wDir, localUnit[0]);
+                    double wy = dot(wDir, localUnit[1]);
+                    double wz = dot(wDir, localUnit[2]);
+                    next.scale.x = clampAxis(beforeTransform_.scale.x + delta * (wx * wx));
+                    next.scale.y = clampAxis(beforeTransform_.scale.y + delta * (wy * wy));
+                    next.scale.z = clampAxis(beforeTransform_.scale.z + delta * (wz * wz));
+                }
             }
         }
     }

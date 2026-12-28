@@ -481,6 +481,19 @@ std::size_t countNodesRec(const std::vector<UiNode> &list) {
     return n;
 }
 
+thread_local std::vector<std::string> gDrawPathStack;
+
+struct DrawPathGuard {
+    explicit DrawPathGuard(std::string key) { gDrawPathStack.push_back(std::move(key)); }
+    ~DrawPathGuard() { gDrawPathStack.pop_back(); }
+};
+
+struct DrawTreeResetGuard {
+    std::vector<std::string> prev;
+    DrawTreeResetGuard() { std::swap(prev, gDrawPathStack); }
+    ~DrawTreeResetGuard() { std::swap(prev, gDrawPathStack); }
+};
+
 } // namespace
 
 UiDocumentLoadResult UiDocument::parse(std::string_view json, const std::filesystem::path &baseDir,
@@ -704,6 +717,7 @@ TextureImagePtr UiDocument::texture(std::string_view name) const {
 std::size_t UiDocument::nodeCount() const { return countNodesRec(nodes); }
 
 void UiDocument::draw(UiContext &ui, const UiBindings &bindings) {
+    DrawTreeResetGuard pathGuard;
     UiTheme base = resolveThemePreset(themeName);
     if (auto defaultFont = font("default"))
         base.font = defaultFont;
@@ -715,9 +729,15 @@ void UiDocument::draw(UiContext &ui, const UiBindings &bindings) {
 
 void UiDocument::drawNode(UiContext &ui, const UiNode &node, const UiBindings &bindings,
                           int siblingIndex) {
+    const std::string parentPath =
+        gDrawPathStack.empty() ? std::string{} : gDrawPathStack.back();
     const std::string nodeKey =
-        node.id.empty() ? (std::string(nodeTypeName(node.type)) + "_" + std::to_string(siblingIndex))
-                        : node.id;
+        node.id.empty()
+            ? (parentPath.empty()
+                   ? (std::string(nodeTypeName(node.type)) + "#" + std::to_string(siblingIndex))
+                   : (parentPath + "#" + std::to_string(siblingIndex)))
+            : node.id;
+    DrawPathGuard nodePathGuard(nodeKey);
 
     // Visibility check (static + dynamic bindVisible):
     bool isVisible = node.visible;
