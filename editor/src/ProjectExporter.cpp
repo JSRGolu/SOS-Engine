@@ -1,5 +1,6 @@
 #include "editor/ProjectExporter.hpp"
 #include "assets/AssetPaths.hpp"
+#include "core/Log.hpp"
 #include "game/DataDrivenScene.hpp"
 #include "scene/SceneSerializer.hpp"
 #include <algorithm>
@@ -232,6 +233,35 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                 copyDirectoryTree(resRoot / "assets" / "fonts", pkgRoot / "assets" / "fonts",
                                   res.filesCopied);
 
+            bool hasFilamat = false;
+            if (fs::exists(pkgRoot / "materials", ec) && fs::is_directory(pkgRoot / "materials", ec)) {
+                for (auto it = fs::directory_iterator(pkgRoot / "materials", ec);
+                     !ec && it != fs::directory_iterator(); it.increment(ec)) {
+                    if (it->is_regular_file(ec) && it->path().extension() == ".filamat") {
+                        hasFilamat = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasFilamat) {
+                SOS_LOG_WARN("StandaloneApp export: no compiled .filamat shaders found under materials/; ensure SosMaterials was built alongside SosRuntime.");
+            }
+
+            bool hasFonts = false;
+            if (fs::exists(pkgRoot / "assets" / "fonts", ec) &&
+                fs::is_directory(pkgRoot / "assets" / "fonts", ec)) {
+                for (auto it = fs::directory_iterator(pkgRoot / "assets" / "fonts", ec);
+                     !ec && it != fs::directory_iterator(); it.increment(ec)) {
+                    if (it->is_regular_file(ec)) {
+                        hasFonts = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasFonts) {
+                SOS_LOG_WARN("StandaloneApp export: no font files copied under assets/fonts/.");
+            }
+
             if (fs::exists(resRoot / "THIRD_PARTY_NOTICES.md", ec)) {
                 fs::copy_file(resRoot / "THIRD_PARTY_NOTICES.md",
                               pkgRoot / "THIRD_PARTY_NOTICES.md",
@@ -241,6 +271,8 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
         } else if (options.requireRuntimeBinary) {
             res.error = "SosRuntime binary not found (build SosRuntime target first)";
             return res;
+        } else {
+            SOS_LOG_WARN("SosRuntime binary not found; StandaloneApp export contains assets and manifest only.");
         }
     } else {
         // Mode 2: Standalone C++20 CMake project
@@ -249,7 +281,7 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
 
         std::string corePath = options.engineCorePath;
         if (corePath.empty())
-            corePath = "../Starta-Engine-Core";
+            corePath = "../SOS-Engine";
         std::replace(corePath.begin(), corePath.end(), '\\', '/');
 
         // CMakeLists.txt
@@ -262,14 +294,30 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "set(CMAKE_CXX_EXTENSIONS OFF)\n\n"
                << "set(SOS_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n"
                << "set(SOS_BUILD_EDITOR OFF CACHE BOOL \"\" FORCE)\n"
+               << "set(SOS_BUILD_RUNTIME OFF CACHE BOOL \"\" FORCE)\n"
                << "set(SOS_ENGINE_CORE_DIR \"" << corePath
-               << "\" CACHE PATH \"Path to Starta-Engine-Core\")\n"
+               << "\" CACHE PATH \"Path to SOS-Engine\")\n"
                << "add_subdirectory(${SOS_ENGINE_CORE_DIR} sos_engine_build)\n\n"
-               << "add_executable(" << safeName << " src/main.cpp)\n"
+               << "file(GLOB SOS_GAME_SCRIPT_SOURCES CONFIGURE_DEPENDS \"${CMAKE_CURRENT_SOURCE_DIR}/Scripts/*.cpp\")\n"
+               << "add_executable(" << safeName << " src/main.cpp ${SOS_GAME_SCRIPT_SOURCES})\n"
                << "target_include_directories(" << safeName
                << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})\n"
                << "target_link_libraries(" << safeName << " PRIVATE SosEngineLib)\n"
-               << "sos_deploy_runtime_assets(" << safeName << " \"${SOS_ALL_FILAMAT}\")\n";
+               << "sos_deploy_runtime_assets(" << safeName << " \"${SOS_ALL_FILAMAT}\")\n"
+               << "add_custom_command(TARGET " << safeName << " POST_BUILD\n"
+               << "    COMMAND ${CMAKE_COMMAND} -E copy_if_different\n"
+               << "        \"${CMAKE_CURRENT_SOURCE_DIR}/game.sos.json\"\n"
+               << "        \"$<TARGET_FILE_DIR:" << safeName << ">/game.sos.json\"\n"
+               << ")\n"
+               << "foreach(_sos_dir Assets Scenes Prefabs UI Scripts)\n"
+               << "    if(EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/${_sos_dir}\")\n"
+               << "        add_custom_command(TARGET " << safeName << " POST_BUILD\n"
+               << "            COMMAND ${CMAKE_COMMAND} -E copy_directory\n"
+               << "                \"${CMAKE_CURRENT_SOURCE_DIR}/${_sos_dir}\"\n"
+               << "                \"$<TARGET_FILE_DIR:" << safeName << ">/${_sos_dir}\"\n"
+               << "        )\n"
+               << "    endif()\n"
+               << "endforeach()\n";
             ++res.filesCopied;
         }
 
@@ -310,9 +358,8 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "#include <filesystem>\n"
                << "#include <iostream>\n\n"
                << "int main(int argc, char **argv) {\n"
-               << "    (void)argc; (void)argv;\n"
                << "    registerCustomBehaviors();\n"
-               << "    auto root = sos::AssetPaths::resourceRoot();\n"
+               << "    auto root = sos::AssetPaths::resourceRoot(argc > 0 && argv && argv[0] ? argv[0] : \"\");\n"
                << "    auto manifestPath = root / \"game.sos.json\";\n"
                << "    if (!std::filesystem::exists(manifestPath))\n"
                << "        manifestPath = std::filesystem::current_path() / \"game.sos.json\";\n"
