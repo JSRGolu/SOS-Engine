@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,9 @@ class FilamentRenderer {
     std::uint64_t pickEntity(std::uint32_t x, std::uint32_t y);
 
     std::vector<std::string> gltfAnimationNames(const std::string &path) const;
+    std::optional<WorldTransform> gltfBoneWorldTransform(std::uint64_t entityUuid,
+                                                         const std::string &boneName) const;
+    std::vector<std::string> gltfBoneNames(std::uint64_t entityUuid) const;
     RenderStats lastStats() const;
 
     void resizeSwapChain(std::uint32_t width, std::uint32_t height);

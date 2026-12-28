@@ -300,6 +300,14 @@ int GameHost::run(SceneManager &games, bool smoke) {
         if (smoke)
             scale = GraphicsSettings::scales[(frameNumber / 10) % GraphicsSettings::scales.size()];
         auto frameSize = window.frameSize(scale);
+        {
+            const bool useFxaa = (chosenAa == Antialiasing::Fxaa);
+            const bool useMsaa =
+                (chosenAa == Antialiasing::Msaa2 || chosenAa == Antialiasing::Msaa4);
+            renderer.setAntialiasing(useFxaa, useMsaa, msaaSamples(chosenAa),
+                                     s.lighting.post.taaEnabled);
+            renderer.setRenderScale(scale);
+        }
 
         HudCanvas canvas;
         UiInput uiIn = ev.ui;

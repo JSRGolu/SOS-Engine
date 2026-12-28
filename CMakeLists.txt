@@ -102,9 +102,10 @@ function(sos_apply_build_options target)
         if(_san_flags)
             string(JOIN "," _san_csv ${_san_flags})
             set(_san_extra "")
-            if(APPLE AND SOS_ENABLE_UBSAN)
-                # Filament macOS prebuilt archives are compiled with -fno-rtti, emitting weak
-                # libc++ stream vtables without RTTI slots that fail Apple Clang's vptr check.
+            if(SOS_ENABLE_UBSAN AND (APPLE OR target MATCHES "^(SosEngineLib|SosEngineLinkTests|SosGpuTests|SosEditor|SosRuntime|SosAudioTests)$"))
+                # Prebuilt Filament archives (Linux & macOS) are compiled with -fno-rtti,
+                # so virtual calls/destructors across the Filament ABI (e.g. gltfio::TextureProvider
+                # and macOS weak libc++ stream vtables) lack RTTI slots checked by -fsanitize=vptr.
                 list(APPEND _san_extra -fno-sanitize=vptr)
             endif()
             target_compile_options(${target} PRIVATE -fsanitize=${_san_csv} ${_san_extra} -fno-omit-frame-pointer -fno-sanitize-recover=all)

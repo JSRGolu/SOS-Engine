@@ -132,6 +132,8 @@ void ScriptBehavior::executeAction(const ScriptRule &rule, RuleState &st, double
             mc->visible = vis;
         if (auto *im = e.tryGet<InstancedMeshComponent>())
             im->visible = vis;
+        if (auto *gm = e.tryGet<GltfModelComponent>())
+            gm->visible = vis;
         break;
     }
     case ScriptAction::EmitParticles:

@@ -2450,7 +2450,106 @@ void waveB1bScriptingAndInputTests() {
               "Overriding 2-arg onCollisionEnter/Stay receives exact ContactInfo");
     }
 }
+
+void waveB2IntegrationTests() {
+    struct LifecycleProbe : Behavior {
+        int starts = 0;
+        int updates = 0;
+        int lateUpdates = 0;
+        int enables = 0;
+        int disables = 0;
+        int destroys = 0;
+        int fixedFPresses = 0;
+        void onStart() override { ++starts; }
+        void onUpdate(double) override { ++updates; }
+        void onFixedUpdate(double) override {
+            if (scene().input.keyPressed(KeyCode::F))
+                ++fixedFPresses;
+        }
+        void onLateUpdate(double) override { ++lateUpdates; }
+        void onEnable() override { ++enables; }
+        void onDisable() override { ++disables; }
+        void onDestroy() override { ++destroys; }
+    };
+
+    Blank s;
+    Entity e = s.spawn("Probe");
+    auto &probe = e.attach<LifecycleProbe>();
+
+    // Sub-step key latching at >60 FPS: frame 1 presses F (0 fixed steps), frame 2 releases (1 fixed step)
+    GameInput gi1{};
+    gi1.keys[KeyCode::F] = {true, true, false};
+    s.tick(0.008, gi1); // < 1/60s -> 0 fixed steps, but latches KeyCode::F pressed
+    GameInput gi2{};
+    s.tick(0.012, gi2); // accumulates >= 1/60s -> fires fixed step with latched KeyCode::F
+
+    check(probe.starts == 1, "WaveB2: onStart fires once");
+    check(probe.updates == 2 && probe.lateUpdates == 2, "WaveB2: onLateUpdate runs once per tick");
+    check(probe.fixedFPresses == 1, "WaveB2: GameInput::keys edge latches into fixedUpdate");
+
+    // onDisable / onEnable transitions
+    e.get<TagComponent>().active = false;
+    s.tick(0.016, gi2);
+    check(probe.disables == 1 && probe.enables == 0, "WaveB2: onDisable fires when deactivated");
+    check(probe.lateUpdates == 2, "WaveB2: inactive entity skips onLateUpdate");
+
+    e.get<TagComponent>().active = true;
+    s.tick(0.016, gi2);
+    check(probe.enables == 1, "WaveB2: onEnable fires when reactivated");
+    check(probe.lateUpdates == 3, "WaveB2: reactivated entity resumes onLateUpdate");
+
+    // onDestroy fires on entity destruction flush
+    int destroyedObserved = 0;
+    struct DestroyCounter : Behavior {
+        int *out = nullptr;
+        explicit DestroyCounter(int *p) : out(p) {}
+        void onDestroy() override {
+            if (out)
+                ++(*out);
+        }
+    };
+    Entity temp = s.spawn("TempDestroy");
+    temp.attach<DestroyCounter>(&destroyedObserved);
+    s.tick(0.016, gi2); // starts behavior
+    temp.destroy();
+    s.tick(0.016, gi2); // flushes PendingDestroyComponent
+    check(destroyedObserved == 1, "WaveB2: onDestroy fires on entity destroy flush");
+
+    // Serialization round-trip for new Phase B fields
+    Blank serSrc;
+    Entity agent = serSrc.spawn("Agent");
+    auto &cc = agent.emplace<CharacterControllerComponent>();
+    cc.layer = PhysicsLayer::Player;
+    cc.mask = PhysicsLayer::World | PhysicsLayer::Trigger;
+    auto &na = agent.emplace<NavAgentComponent>();
+    na.stoppingDistance = 0.85f;
+    na.autoBrake = false;
+    auto &gm = agent.emplace<GltfModelComponent>();
+    gm.path = "Assets/Models/hero.glb";
+    gm.blendDuration = 0.35f;
+    gm.visible = false;
+    gm.castsShadow = false;
+
+    const std::string json = SceneSerializer::serialize(serSrc);
+    Blank serDst;
+    check(SceneSerializer::deserialize(json, serDst).ok, "WaveB2: deserialize Phase B fields");
+    Entity loaded = serDst.findByName("Agent");
+    check(loaded.valid(), "WaveB2: loaded Agent entity found");
+    check(loaded.get<CharacterControllerComponent>().layer == PhysicsLayer::Player &&
+              loaded.get<CharacterControllerComponent>().mask ==
+                  (PhysicsLayer::World | PhysicsLayer::Trigger),
+          "WaveB2: CharacterControllerComponent layer/mask round-trips");
+    check(std::abs(loaded.get<NavAgentComponent>().stoppingDistance - 0.85f) < 1e-4f &&
+              loaded.get<NavAgentComponent>().autoBrake == false,
+          "WaveB2: NavAgentComponent stoppingDistance/autoBrake round-trips");
+    check(std::abs(loaded.get<GltfModelComponent>().blendDuration - 0.35f) < 1e-4f &&
+              loaded.get<GltfModelComponent>().visible == false &&
+              loaded.get<GltfModelComponent>().castsShadow == false,
+          "WaveB2: GltfModelComponent visible/castsShadow/blendDuration round-trips");
+}
+
 } // namespace
+
 int main() {
     try {
         lifecycle();
@@ -2465,10 +2564,12 @@ int main() {
         phase1EnTTAndJsonTests();
         waveA1SerializationAndSecurityTests();
         waveB1bScriptingAndInputTests();
+        waveB2IntegrationTests();
         std::cout << "PASS scene lifecycle, contacts, camera, raycasts, stream disposal, "
                      "v0.3 M2 asset loaders/skinning, v0.3 M3 transparency/particles/trails/ToD, "
                      "v0.3 M4 UI/InputMap/Gamepad/Settings, v0.3 M5 OBB/Sweeps/NavGrid/JSON, "
-                     "Phase 1 security/hardening, UI v2 autonomy/TTF/JSON, Wave A1, and Wave B1b checks\n";
+                     "Phase 1 security/hardening, UI v2 autonomy/TTF/JSON, Wave A1, Wave B1b, "
+                     "and Wave B2 integration checks\n";
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << '\n';
         return 1;

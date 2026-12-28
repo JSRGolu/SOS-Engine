@@ -254,6 +254,7 @@ struct DynamicVfxBatch {
 struct PickState {
     std::mutex mtx;
     std::unordered_map<std::uint32_t, std::uint64_t> filIdToUuid;
+    std::unordered_map<std::uint32_t, std::uint64_t> gltfFilIdToUuid;
     std::atomic<std::uint64_t> lastPickedUuid{0};
     std::atomic<bool> alive{true};
 };
@@ -989,6 +990,8 @@ struct FilamentRenderer::Impl {
             s.clearCoat = mat ? mat->clearCoat : 0.0f;
             s.clearCoatRoughness = mat ? mat->clearCoatRoughness : 0.1f;
             s.emissiveStrength = mat ? std::max(mat->emission, entityEmission) : entityEmission;
+            if (s.hasEmissiveMap && s.emissiveStrength <= 1e-4f)
+                s.emissiveStrength = 1.0f;
             s.emissiveColor = mat ? mat->emissiveColor : Vec3{1, 1, 1};
             s.normalScale = mat ? mat->normalStrength : 1.0f;
             s.aoStrength = mat ? mat->aoStrength : 1.0f;
@@ -1787,6 +1790,7 @@ struct FilamentRenderer::Impl {
         {
             std::lock_guard<std::mutex> lock(pickState->mtx);
             pickState->filIdToUuid.clear();
+            pickState->gltfFilIdToUuid.clear();
         }
 
         if (gltf) {
@@ -2128,17 +2132,37 @@ bool FilamentRenderer::renderScene(
     impl_->view->setViewport({0, 0, w, h});
     impl_->overlayView->setViewport({0, 0, w, h});
 
+    auto resolveLighting = [&](const Scene &sc) -> SceneLighting {
+        SceneLighting eff = sc.lighting;
+        for (const auto &e : sc.entities()) {
+            if (!e.active())
+                continue;
+            if (const auto *sb = e.tryGet<SkyboxComponent>(); sb && !sb->hdriPath.empty()) {
+                eff.hdriPath = sb->hdriPath;
+                eff.iblIntensity = sb->intensity;
+                eff.iblRotationDeg = sb->rotationDeg;
+                break;
+            }
+        }
+        return eff;
+    };
+
+    const SceneLighting effLighting = resolveLighting(scene);
     impl_->stats = {};
     const bool isWireframe = (shading == ViewportShadingMode::Wireframe);
     impl_->syncCamera(cam, proj, w, h);
-    impl_->ibl->sync(impl_->scene, scene.lighting, studioLookDev);
-    impl_->syncSun(scene.lighting, studioLookDev);
-    impl_->updatePostAndColorGrading(scene.lighting);
+    impl_->ibl->sync(impl_->scene, effLighting, studioLookDev);
+    impl_->syncSun(effLighting, studioLookDev);
+    impl_->updatePostAndColorGrading(effLighting);
     impl_->syncEntities(scene, shading);
     impl_->syncInstancedMeshes(scene, shading);
     impl_->syncParticles(scene, cam);
     impl_->syncTrails(scene, cam);
     impl_->gltf->syncAndAnimate(scene, dt);
+    {
+        std::lock_guard<std::mutex> lock(impl_->pickState->mtx);
+        impl_->pickState->gltfFilIdToUuid = impl_->gltf->renderableToUuidMap();
+    }
     impl_->terrain->sync(
         scene,
         [&](const TerrainLayer &ly) {
@@ -2185,17 +2209,33 @@ filament::Texture *FilamentRenderer::renderSceneToTexture(const Scene &scene, co
     impl_->view->setRenderTarget(impl_->renderTarget);
     impl_->view->setViewport({0, 0, width, height});
 
+    SceneLighting effLighting = scene.lighting;
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
+            continue;
+        if (const auto *sb = e.tryGet<SkyboxComponent>(); sb && !sb->hdriPath.empty()) {
+            effLighting.hdriPath = sb->hdriPath;
+            effLighting.iblIntensity = sb->intensity;
+            effLighting.iblRotationDeg = sb->rotationDeg;
+            break;
+        }
+    }
+
     impl_->stats = {};
     const bool isWireframe = (shading == ViewportShadingMode::Wireframe);
     impl_->syncCamera(cam, proj, width, height);
-    impl_->ibl->sync(impl_->scene, scene.lighting, studioLookDev);
-    impl_->syncSun(scene.lighting, studioLookDev);
-    impl_->updatePostAndColorGrading(scene.lighting);
+    impl_->ibl->sync(impl_->scene, effLighting, studioLookDev);
+    impl_->syncSun(effLighting, studioLookDev);
+    impl_->updatePostAndColorGrading(effLighting);
     impl_->syncEntities(scene, shading);
     impl_->syncInstancedMeshes(scene, shading);
     impl_->syncParticles(scene, cam);
     impl_->syncTrails(scene, cam);
     impl_->gltf->syncAndAnimate(scene, dt);
+    {
+        std::lock_guard<std::mutex> lock(impl_->pickState->mtx);
+        impl_->pickState->gltfFilIdToUuid = impl_->gltf->renderableToUuidMap();
+    }
     impl_->terrain->sync(
         scene,
         [&](const TerrainLayer &ly) {
@@ -2248,9 +2288,11 @@ std::uint64_t FilamentRenderer::pickEntity(std::uint32_t x, std::uint32_t y) {
         std::uint64_t uuid = 0;
         {
             std::lock_guard<std::mutex> lock(ps->mtx);
-            auto it = ps->filIdToUuid.find(res.renderable.getId());
-            if (it != ps->filIdToUuid.end())
+            const std::uint32_t id = res.renderable.getId();
+            if (auto it = ps->filIdToUuid.find(id); it != ps->filIdToUuid.end())
                 uuid = it->second;
+            else if (auto git = ps->gltfFilIdToUuid.find(id); git != ps->gltfFilIdToUuid.end())
+                uuid = git->second;
         }
         ps->lastPickedUuid.store(uuid, std::memory_order_release);
     });
@@ -2259,6 +2301,16 @@ std::uint64_t FilamentRenderer::pickEntity(std::uint32_t x, std::uint32_t y) {
 
 std::vector<std::string> FilamentRenderer::gltfAnimationNames(const std::string &path) const {
     return impl_ && impl_->gltf ? impl_->gltf->animationNames(path) : std::vector<std::string>{};
+}
+
+std::optional<WorldTransform> FilamentRenderer::gltfBoneWorldTransform(
+    std::uint64_t entityUuid, const std::string &boneName) const {
+    return impl_ && impl_->gltf ? impl_->gltf->getBoneWorldTransform(entityUuid, boneName)
+                                : std::nullopt;
+}
+
+std::vector<std::string> FilamentRenderer::gltfBoneNames(std::uint64_t entityUuid) const {
+    return impl_ && impl_->gltf ? impl_->gltf->boneNames(entityUuid) : std::vector<std::string>{};
 }
 
 RenderStats FilamentRenderer::lastStats() const {

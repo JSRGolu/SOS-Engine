@@ -20,6 +20,21 @@ Scene::~Scene() {
 
 void Scene::clear() {
     ++sceneGeneration;
+    {
+        std::vector<entt::entity> allBeh;
+        for (auto h : registry_.view<BehaviorComponent>())
+            allBeh.push_back(h);
+        for (auto h : allBeh) {
+            if (!registry_.valid(h))
+                continue;
+            if (auto *bc = registry_.try_get<BehaviorComponent>(h)) {
+                for (auto &b : bc->instances) {
+                    if (b && b->started)
+                        b->onDestroy();
+                }
+            }
+        }
+    }
     if (physics)
         physics->clear();
     navMesh.reset();
@@ -182,9 +197,18 @@ void Scene::compactDead() {
     for (auto h : registry_.view<PendingDestroyComponent>())
         dead.push_back(h);
     for (auto h : dead) {
+        if (!registry_.valid(h))
+            continue;
+        if (auto *bc = registry_.try_get<BehaviorComponent>(h)) {
+            for (auto &b : bc->instances) {
+                if (b && b->started)
+                    b->onDestroy();
+            }
+        }
         if (const auto *idComp = registry_.try_get<IdComponent>(h))
             uuidMap_.erase(idComp->id);
-        registry_.destroy(h);
+        if (registry_.valid(h))
+            registry_.destroy(h);
     }
 }
 
@@ -362,10 +386,53 @@ void Scene::tick(double dt, const GameInput &frame) {
             hasLatchedEdges_ = true;
         }
     }
+    for (const auto &[keyCode, state] : frame.keys) {
+        if (state.pressed || state.released) {
+            auto &dst = latchedFixedInput_.keys[keyCode];
+            dst.pressed |= state.pressed;
+            dst.released |= state.released;
+            hasLatchedEdges_ = true;
+        }
+    }
 
     {
         DispatchScope scope(*this);
         const std::uint64_t gen = sceneGeneration;
+
+        // Dispatch onEnable/onDisable transitions for started behaviors when TagComponent::active flips.
+        {
+            std::vector<entt::entity> activeSnap;
+            for (auto h : registry_.view<BehaviorComponent>(entt::exclude<PendingDestroyComponent>))
+                activeSnap.push_back(h);
+            for (auto h : activeSnap) {
+                if (sceneGeneration != gen)
+                    return;
+                if (!registry_.valid(h))
+                    continue;
+                Entity e{h, this};
+                const bool nowActive = e.active();
+                for (std::size_t k = 0;; ++k) {
+                    if (sceneGeneration != gen)
+                        return;
+                    if (!registry_.valid(h))
+                        break;
+                    auto *bc = e.tryGet<BehaviorComponent>();
+                    if (!bc || k >= bc->instances.size())
+                        break;
+                    auto *b = bc->instances[k].get();
+                    if (b && b->started && b->wasActive_ != nowActive) {
+                        b->wasActive_ = nowActive;
+                        if (nowActive)
+                            b->onEnable();
+                        else
+                            b->onDisable();
+                        if (sceneGeneration != gen)
+                            return;
+                    }
+                }
+            }
+        }
+
         startScripts();
         if (sceneGeneration != gen)
             return;
@@ -427,6 +494,11 @@ void Scene::tick(double dt, const GameInput &frame) {
                         dst.pressed |= state.pressed;
                         dst.released |= state.released;
                     }
+                    for (const auto &[keyCode, state] : latchedFixedInput_.keys) {
+                        auto &dst = input.keys[keyCode];
+                        dst.pressed |= state.pressed;
+                        dst.released |= state.released;
+                    }
                     latchedFixedInput_ = {};
                     hasLatchedEdges_ = false;
                 }
@@ -447,11 +519,47 @@ void Scene::tick(double dt, const GameInput &frame) {
                     state.pressed = false;
                     state.released = false;
                 }
+                for (auto &[keyCode, state] : input.keys) {
+                    (void)keyCode;
+                    state.pressed = false;
+                    state.released = false;
+                }
             }
             fixed(step);
         });
         if (sceneGeneration != gen)
             return;
+
+        // Post-physics onLateUpdate pass (camera rigs, bone-attached objects, HUD sync).
+        {
+            std::vector<entt::entity> lateSnap;
+            for (auto h : registry_.view<BehaviorComponent>(entt::exclude<PendingDestroyComponent>))
+                lateSnap.push_back(h);
+            for (auto h : lateSnap) {
+                if (sceneGeneration != gen)
+                    return;
+                if (!registry_.valid(h))
+                    continue;
+                Entity e{h, this};
+                if (!e.active())
+                    continue;
+                for (std::size_t k = 0;; ++k) {
+                    if (sceneGeneration != gen)
+                        return;
+                    if (!e.active())
+                        break;
+                    auto *bc = e.tryGet<BehaviorComponent>();
+                    if (!bc || k >= bc->instances.size())
+                        break;
+                    auto *b = bc->instances[k].get();
+                    if (b && b->started) {
+                        b->onLateUpdate(dt);
+                        if (sceneGeneration != gen)
+                            return;
+                    }
+                }
+            }
+        }
 
         // Advance deterministic particle emitters and 3D ribbon trails at latest world poses.
         for (auto h : registry_.view<TransformComponent>(entt::exclude<PendingDestroyComponent>)) {

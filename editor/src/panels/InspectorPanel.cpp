@@ -503,12 +503,18 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             if (ui.lastItemEditFinished()) finishContinuous("Edit glTF Clip");
         }
 
+        checkboxWithUndo("Visible", gm.visible, "Toggle glTF Visible");
+        checkboxWithUndo("Casts Shadow", gm.castsShadow, "Toggle glTF Shadow");
         checkboxWithUndo("Playing", gm.playing, "Toggle glTF Playing");
         checkboxWithUndo("Loop", gm.loop, "Toggle glTF Loop");
 
         ui.dragFloat("gm_spd", "Speed", gm.speed, 0.05f, 0.f, 5.f, "%.2f");
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Edit glTF Speed");
+
+        ui.dragFloat("gm_blend", "Blend (s)", gm.blendDuration, 0.02f, 0.f, 5.f, "%.2f");
+        if (ui.lastItemEditStarted()) beginContinuous();
+        if (ui.lastItemEditFinished()) finishContinuous("Edit glTF Blend");
 
         ui.slider("Time (s)", gm.time, 0.f, 30.f, "%.2f");
         if (ui.lastItemEditStarted()) beginContinuous();

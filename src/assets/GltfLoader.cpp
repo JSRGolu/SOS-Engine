@@ -637,8 +637,12 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
             if (const Json *et = mj.get("emissiveTexture")) {
                 if (const Json *idx = et->get("index")) {
                     m->customEmissive = doc.loadTexture(idx->asInt(-1), true);
-                    if (m->emissiveColor.x + m->emissiveColor.y + m->emissiveColor.z < 1e-4)
-                        m->emissiveColor = {1, 1, 1};
+                    if (m->customEmissive) {
+                        if (m->emissiveColor.x + m->emissiveColor.y + m->emissiveColor.z < 1e-4)
+                            m->emissiveColor = {1, 1, 1};
+                        if (m->emission <= 1e-4f)
+                            m->emission = 1.0f;
+                    }
                 }
             }
             if (const Json *ds = mj.get("doubleSided"))

@@ -103,10 +103,9 @@ std::pair<Vec3, Vec3> ViewportPicker::gltfLocalBounds(const std::string &path) c
         return it->second;
 
     std::pair<Vec3, Vec3> bounds = kFallback;
-    // Note: Wave B2 can swap in extractGltfGeometry bounds here directly.
-    if (auto res = ModelLoader::loadGltf(AssetPaths::utf8ToPath(path)); res && res.value) {
-        const Vec3 &bMin = res.value->boundsMin;
-        const Vec3 &bMax = res.value->boundsMax;
+    if (auto geo = ModelLoader::extractGltfGeometry(path); geo && geo->valid) {
+        const Vec3 &bMin = geo->boundsMin;
+        const Vec3 &bMax = geo->boundsMax;
         if (bMax.x > bMin.x || bMax.y > bMin.y || bMax.z > bMin.z)
             bounds = padLocalAabb(bMin, bMax);
     }

@@ -1,4 +1,5 @@
 #include "physics/JoltWorld.hpp"
+#include "assets/ModelLoader.hpp"
 #include "core/Log.hpp"
 #include "physics/JoltDebugDraw.hpp"
 #include "physics/JoltMath.hpp"
@@ -208,6 +209,8 @@ struct RawContactEvent {
     std::uint64_t uuidA;
     std::uint64_t uuidB;
     Vec3 normalOnA{0.0, 1.0, 0.0};
+    Vec3 point{0.0, 0.0, 0.0};
+    float impulse = 0.0f;
 };
 
 class SosContactListener final : public JPH::ContactListener {
@@ -297,7 +300,8 @@ class SosContactListener final : public JPH::ContactListener {
             if (!trig && (itA->second.isCharInnerBody || itB->second.isCharInnerBody))
                 return;
             events_.push_back({RawContactEvent::Kind::Exit, trig, itA->second.uuid,
-                               itB->second.uuid, Vec3{0.0f, 1.0f, 0.0f}});
+                               itB->second.uuid, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 0.0f},
+                               0.0f});
         }
     }
 
@@ -314,6 +318,25 @@ class SosContactListener final : public JPH::ContactListener {
             }
         }
         return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+
+    static Vec3 manifoldPoint(const JPH::ContactManifold &m, const JPH::Body &b1) {
+        if (!m.mRelativeContactPointsOn1.empty())
+            return fromJph(m.GetWorldSpaceContactPointOn1(0));
+        return fromJph(b1.GetCenterOfMassPosition());
+    }
+
+    static float estimateImpactImpulse(const JPH::Body &b1, const JPH::Body &b2,
+                                       const JPH::ContactManifold &m) {
+        const JPH::Vec3 relVel = b1.GetLinearVelocity() - b2.GetLinearVelocity();
+        const float normalSpeed = std::abs(relVel.Dot(m.mWorldSpaceNormal));
+        float invMassSum = 0.0f;
+        if (!b1.IsStatic() && b1.GetMotionPropertiesUnchecked())
+            invMassSum += b1.GetMotionPropertiesUnchecked()->GetInverseMass();
+        if (!b2.IsStatic() && b2.GetMotionPropertiesUnchecked())
+            invMassSum += b2.GetMotionPropertiesUnchecked()->GetInverseMass();
+        const float effMass = invMassSum > 1e-6f ? (1.0f / invMassSum) : 1.0f;
+        return normalSpeed * effMass;
     }
 
     void OnContactAdded(const JPH::Body &inBody1, const JPH::Body &inBody2,
@@ -333,9 +356,11 @@ class SosContactListener final : public JPH::ContactListener {
         const std::uint64_t a = inBody1.GetUserData();
         const std::uint64_t b = inBody2.GetUserData();
         const Vec3 nA = -fromJph(inManifold.mWorldSpaceNormal);
+        const Vec3 pt = manifoldPoint(inManifold, inBody1);
+        const float imp = estimateImpactImpulse(inBody1, inBody2, inManifold);
         events_.push_back(
             {count == 1 ? RawContactEvent::Kind::Enter : RawContactEvent::Kind::Stay, trig, a, b,
-             nA});
+             nA, pt, imp});
     }
 
     void OnContactPersisted(const JPH::Body &inBody1, const JPH::Body &inBody2,
@@ -354,7 +379,9 @@ class SosContactListener final : public JPH::ContactListener {
         const std::uint64_t a = inBody1.GetUserData();
         const std::uint64_t b = inBody2.GetUserData();
         const Vec3 nA = -fromJph(inManifold.mWorldSpaceNormal);
-        events_.push_back({RawContactEvent::Kind::Stay, trig, a, b, nA});
+        const Vec3 pt = manifoldPoint(inManifold, inBody1);
+        const float imp = estimateImpactImpulse(inBody1, inBody2, inManifold);
+        events_.push_back({RawContactEvent::Kind::Stay, trig, a, b, nA, pt, imp});
     }
 
     std::vector<RawContactEvent> drainEvents() {
@@ -525,6 +552,7 @@ struct BodyEntry {
     double segment = 0.0;
     Vec3 scale{1.f, 1.f, 1.f};
     const void *meshAssetPtr = nullptr;
+    std::string gltfPath;
     Vec3 lastJoltPos{};
     Quat lastJoltRot{1.f, 0.f, 0.f, 0.f};
     Vec3 lastJoltVel{};
@@ -677,34 +705,69 @@ struct JoltWorld::Impl {
             float rad = std::max(0.02f, float(col.radius) * std::max(absS.x, absS.z));
             float halfSeg = std::max(0.01f, float(col.segment) * absS.y);
             base = new JPH::CapsuleShape(halfSeg, rad);
-        } else if ((col.shape == Shape::ConvexHull || col.shape == Shape::Mesh) &&
-                   e.has<MeshComponent>()) {
-            const auto &mc = e.get<MeshComponent>();
-            if (mc.asset && mc.asset->size() >= 3) {
-                if (col.shape == Shape::ConvexHull) {
-                    JPH::Array<JPH::Vec3> pts;
-                    pts.reserve(mc.asset->size());
-                    for (const auto &v : *mc.asset)
-                        pts.push_back(JPH::Vec3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
-                    JPH::ConvexHullShapeSettings hullSettings(pts);
-                    auto res = hullSettings.Create();
-                    if (res.IsValid())
-                        base = res.Get();
-                } else {
-                    JPH::VertexList verts;
-                    JPH::IndexedTriangleList tris;
-                    verts.reserve(mc.asset->size());
-                    tris.reserve(mc.asset->size() / 3);
-                    for (const auto &v : *mc.asset)
-                        verts.push_back(JPH::Float3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
-                    for (std::size_t i = 0; i + 2 < mc.asset->size(); i += 3) {
-                        tris.push_back(JPH::IndexedTriangle(JPH::uint32(i), JPH::uint32(i + 1),
-                                                            JPH::uint32(i + 2)));
+        } else if (col.shape == Shape::ConvexHull || col.shape == Shape::Mesh) {
+            if (e.has<MeshComponent>()) {
+                const auto &mc = e.get<MeshComponent>();
+                if (mc.asset && mc.asset->size() >= 3) {
+                    if (col.shape == Shape::ConvexHull) {
+                        JPH::Array<JPH::Vec3> pts;
+                        pts.reserve(mc.asset->size());
+                        for (const auto &v : *mc.asset)
+                            pts.push_back(JPH::Vec3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
+                        JPH::ConvexHullShapeSettings hullSettings(pts);
+                        auto res = hullSettings.Create();
+                        if (res.IsValid())
+                            base = res.Get();
+                    } else {
+                        JPH::VertexList verts;
+                        JPH::IndexedTriangleList tris;
+                        verts.reserve(mc.asset->size());
+                        tris.reserve(mc.asset->size() / 3);
+                        for (const auto &v : *mc.asset)
+                            verts.push_back(JPH::Float3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
+                        for (std::size_t i = 0; i + 2 < mc.asset->size(); i += 3) {
+                            tris.push_back(JPH::IndexedTriangle(JPH::uint32(i), JPH::uint32(i + 1),
+                                                                JPH::uint32(i + 2)));
+                        }
+                        JPH::MeshShapeSettings meshSettings(verts, tris);
+                        auto res = meshSettings.Create();
+                        if (res.IsValid())
+                            base = res.Get();
                     }
-                    JPH::MeshShapeSettings meshSettings(verts, tris);
-                    auto res = meshSettings.Create();
-                    if (res.IsValid())
-                        base = res.Get();
+                }
+            } else if (const auto *gm = e.tryGet<GltfModelComponent>(); gm && !gm->path.empty()) {
+                auto geo = ModelLoader::extractGltfGeometry(gm->path);
+                if (geo && geo->valid && geo->positions.size() >= 3) {
+                    if (col.shape == Shape::ConvexHull) {
+                        JPH::Array<JPH::Vec3> pts;
+                        pts.reserve(geo->positions.size());
+                        for (const auto &v : geo->positions)
+                            pts.push_back(JPH::Vec3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
+                        JPH::ConvexHullShapeSettings hullSettings(pts);
+                        auto res = hullSettings.Create();
+                        if (res.IsValid())
+                            base = res.Get();
+                    } else if (geo->indices.size() >= 3) {
+                        JPH::VertexList verts;
+                        JPH::IndexedTriangleList tris;
+                        verts.reserve(geo->positions.size());
+                        tris.reserve(geo->indices.size() / 3);
+                        for (const auto &v : geo->positions)
+                            verts.push_back(JPH::Float3(v.x * absS.x, v.y * absS.y, v.z * absS.z));
+                        for (std::size_t i = 0; i + 2 < geo->indices.size(); i += 3) {
+                            const auto i0 = geo->indices[i];
+                            const auto i1 = geo->indices[i + 1];
+                            const auto i2 = geo->indices[i + 2];
+                            if (i0 < verts.size() && i1 < verts.size() && i2 < verts.size())
+                                tris.push_back(JPH::IndexedTriangle(i0, i1, i2));
+                        }
+                        if (!tris.empty()) {
+                            JPH::MeshShapeSettings meshSettings(verts, tris);
+                            auto res = meshSettings.Create();
+                            if (res.IsValid())
+                                base = res.Get();
+                        }
+                    }
                 }
             }
         }
@@ -766,6 +829,11 @@ struct JoltWorld::Impl {
                     (c.shape == Shape::ConvexHull || c.shape == Shape::Mesh) ? e.tryGet<MeshComponent>()
                                                                              : nullptr;
                 const void *meshPtr = (mc && mc->asset) ? mc->asset.get() : nullptr;
+                const auto *gm =
+                    (!meshPtr && (c.shape == Shape::ConvexHull || c.shape == Shape::Mesh))
+                        ? e.tryGet<GltfModelComponent>()
+                        : nullptr;
+                const std::string gltfPath = gm ? gm->path : std::string{};
 
                 auto it = bodies.find(uuid);
                 bool recreate = (it == bodies.end());
@@ -778,7 +846,7 @@ struct JoltWorld::Impl {
                         length(be.scale - scl) > 1e-4f || be.isTrigger != c.isTrigger ||
                         be.isStatic != isStatic || be.lastMotion != desiredMotion ||
                         be.lockRotX != lockX || be.lockRotY != lockY || be.lockRotZ != lockZ ||
-                        be.meshAssetPtr != meshPtr) {
+                        be.meshAssetPtr != meshPtr || be.gltfPath != gltfPath) {
                         recreate = true;
                     }
                 }
@@ -839,6 +907,7 @@ struct JoltWorld::Impl {
                     entry.segment = c.segment;
                     entry.scale = scl;
                     entry.meshAssetPtr = meshPtr;
+                    entry.gltfPath = gltfPath;
                     entry.lastJoltPos = wt.position;
                     entry.lastJoltRot = wq;
                     entry.lastJoltVel =
@@ -1467,7 +1536,7 @@ void JoltWorld::step(double fixedDt, Scene &scene) {
 
     std::unordered_set<UuidPair, UuidPairHash> dispatchedStays;
     auto dispatchPair = [&](std::uint64_t selfId, std::uint64_t otherId,
-                            RawContactEvent::Kind kind, bool isTrigger) {
+                            RawContactEvent::Kind kind, bool isTrigger, const ContactInfo &info) {
         Entity self = scene.find(selfId);
         Entity other = scene.find(otherId);
         if (!self)
@@ -1488,8 +1557,8 @@ void JoltWorld::step(double fixedDt, Scene &scene) {
                 else if (kind == RawContactEvent::Kind::Stay) beh->onTriggerStay(otherPtr);
                 else beh->onTriggerExit(otherPtr);
             } else {
-                if (kind == RawContactEvent::Kind::Enter) beh->onCollisionEnter(otherPtr);
-                else if (kind == RawContactEvent::Kind::Stay) beh->onCollisionStay(otherPtr);
+                if (kind == RawContactEvent::Kind::Enter) beh->onCollisionEnter(otherPtr, info);
+                else if (kind == RawContactEvent::Kind::Stay) beh->onCollisionStay(otherPtr, info);
                 else beh->onCollisionExit(otherPtr);
             }
         }
@@ -1501,8 +1570,10 @@ void JoltWorld::step(double fixedDt, Scene &scene) {
             if (!dispatchedStays.insert(pk).second)
                 continue;
         }
-        dispatchPair(ev.uuidA, ev.uuidB, ev.kind, ev.isTrigger);
-        dispatchPair(ev.uuidB, ev.uuidA, ev.kind, ev.isTrigger);
+        const ContactInfo infoA{ev.point, ev.normalOnA, ev.impulse};
+        const ContactInfo infoB{ev.point, -ev.normalOnA, ev.impulse};
+        dispatchPair(ev.uuidA, ev.uuidB, ev.kind, ev.isTrigger, infoA);
+        dispatchPair(ev.uuidB, ev.uuidA, ev.kind, ev.isTrigger, infoB);
     }
 }
 

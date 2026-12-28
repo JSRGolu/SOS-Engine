@@ -1005,6 +1005,58 @@ void runNavMeshWaveB1Tests() {
         check(ai::AiPerception::hasLineOfSight(sPerc, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, -10.0f}),
               "WaveB1: AiPerception::hasLineOfSight falls back cleanly when physics is null");
     }
+
+    // 9. Wave B2 Cross-Subsystem: Jolt ContactInfo payload & GltfModelComponent Shape::Mesh collider
+    {
+        struct ContactRecorder : Behavior {
+            int enterCount = 0;
+            Vec3 lastPoint{};
+            Vec3 lastNormal{};
+            float lastImpulse = 0.f;
+            using Behavior::onCollisionEnter;
+            void onCollisionEnter(Entity *, const ContactInfo &info) override {
+                ++enterCount;
+                lastPoint = info.point;
+                lastNormal = info.normal;
+                lastImpulse = info.impulse;
+            }
+        };
+
+        const std::filesystem::path gltfFloor =
+            std::filesystem::temp_directory_path() / "sos_wave_b2_jolt_floor.glb";
+        check(writeMinimalFloorGlb(gltfFloor, 8.0f), "WaveB2: synthesize .glb floor for Jolt Mesh");
+
+        PhysTestScene s;
+        Entity floor = s.spawn("GltfFloor", {0.f, 0.f, 0.f});
+        auto &gm = floor.emplace<GltfModelComponent>();
+        gm.path = gltfFloor.string();
+        auto &fc = floor.emplace<ColliderComponent>();
+        fc.shape = Shape::Mesh;
+
+        Entity ball = s.spawn("DropBall", {100.f, 2.5f, 0.f}); // GLB floor node is translated +100 X
+        ball.emplace<ColliderComponent>(Shape::Sphere, Vec3{0.5f, 0.5f, 0.5f});
+        ball.get<ColliderComponent>().radius = 0.5;
+        auto &rb = ball.emplace<RigidBodyComponent>();
+        rb.mass = 2.0f;
+        rb.inverseMass = 0.5;
+        rb.velocity = {0.f, -5.f, 0.f};
+        auto &rec = ball.attach<ContactRecorder>();
+
+        GameInput gi{};
+        for (int i = 0; i < 90; ++i)
+            s.tick(1.0 / 60.0, gi);
+
+        std::error_code ec;
+        std::filesystem::remove(gltfFloor, ec);
+
+        check(rec.enterCount >= 1, "WaveB2: dynamic body collides with GltfModelComponent Shape::Mesh");
+        check(rec.lastNormal.y > 0.7f, "WaveB2: ContactInfo reports upward floor normal");
+        check(rec.lastImpulse > 1.0f, "WaveB2: ContactInfo reports positive impact impulse");
+        check(std::abs(rec.lastPoint.x - 100.f) < 1.5f && std::abs(rec.lastPoint.y) < 1.0f,
+              "WaveB2: ContactInfo reports world contact point near glTF floor surface");
+        check(ball.transform().position.y > 0.2f && ball.transform().position.y < 1.2f,
+              "WaveB2: ball rests on GltfModelComponent Mesh collider instead of falling through");
+    }
 }
 
 } // namespace

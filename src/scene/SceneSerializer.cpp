@@ -608,6 +608,8 @@ nlohmann::json entityToJson(const Entity &e, std::string_view assetRoot = {}) {
             {"walkSpeed", sf(cc.walkSpeed, 6.f)},
             {"jumpSpeed", sf(cc.jumpSpeed, 7.5f)},
             {"gravityScale", sf(cc.gravityScale, 1.f)},
+            {"layer", cc.layer},
+            {"mask", cc.mask},
         };
     }
 
@@ -618,6 +620,8 @@ nlohmann::json entityToJson(const Entity &e, std::string_view assetRoot = {}) {
             {"height", sf(na.height, 2.0f)},
             {"maxSpeed", sf(na.maxSpeed, 3.5f)},
             {"maxAcceleration", sf(na.maxAcceleration, 8.0f)},
+            {"stoppingDistance", sf(na.stoppingDistance, 0.25f)},
+            {"autoBrake", na.autoBrake},
             {"target", jVec3(na.target)},
             {"hasTarget", na.hasTarget},
         };
@@ -643,6 +647,9 @@ nlohmann::json entityToJson(const Entity &e, std::string_view assetRoot = {}) {
             {"playing", gmp->playing},
             {"loop", gmp->loop},
             {"speed", sf(gmp->speed, 1.f)},
+            {"blendDuration", sf(gmp->blendDuration, 0.2f)},
+            {"visible", gmp->visible},
+            {"castsShadow", gmp->castsShadow},
         };
     }
 
@@ -979,6 +986,8 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
         cc.walkSpeed = jFloat(*ccj, "walkSpeed", 6.0f);
         cc.jumpSpeed = jFloat(*ccj, "jumpSpeed", 7.5f);
         cc.gravityScale = jFloat(*ccj, "gravityScale", 1.0f);
+        cc.layer = jU32(*ccj, "layer", cc.layer);
+        cc.mask = jU32(*ccj, "mask", cc.mask);
         e.emplace<CharacterControllerComponent>(cc);
     } else {
         e.remove<CharacterControllerComponent>();
@@ -990,6 +999,8 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
         na.height = std::clamp(jFloat(*naj, "height", na.height), 0.1f, 50.f);
         na.maxSpeed = std::clamp(jFloat(*naj, "maxSpeed", na.maxSpeed), 0.f, 500.f);
         na.maxAcceleration = std::clamp(jFloat(*naj, "maxAcceleration", na.maxAcceleration), 0.f, 1000.f);
+        na.stoppingDistance = std::clamp(jFloat(*naj, "stoppingDistance", na.stoppingDistance), 0.01f, 50.f);
+        na.autoBrake = jBool(*naj, "autoBrake", na.autoBrake);
         na.target = jReadVec3(*naj, "target", na.target);
         na.hasTarget = jBool(*naj, "hasTarget", na.hasTarget);
         e.emplace<NavAgentComponent>(na);
@@ -1027,6 +1038,9 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
         gm.playing = jBool(*gmj, "playing", true);
         gm.loop = jBool(*gmj, "loop", true);
         gm.speed = jFloat(*gmj, "speed", 1.0f);
+        gm.blendDuration = std::clamp(jFloat(*gmj, "blendDuration", 0.2f), 0.f, 10.f);
+        gm.visible = jBool(*gmj, "visible", true);
+        gm.castsShadow = jBool(*gmj, "castsShadow", true);
         e.emplace<GltfModelComponent>(std::move(gm));
     } else {
         e.remove<GltfModelComponent>();

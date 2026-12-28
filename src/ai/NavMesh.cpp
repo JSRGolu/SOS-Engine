@@ -280,86 +280,36 @@ void appendCapsuleCollider(BakeGeometry &geo, const WorldTransform &wt,
 }
 
 void appendGltfGeometry(const std::string &path, const WorldTransform &entityWt,
-                        std::unordered_map<std::string, ModelAssetPtr> &cache, BakeGeometry &geo) {
+                        BakeGeometry &geo) {
     if (path.empty())
         return;
 
-    ModelAssetPtr model;
-    if (auto it = cache.find(path); it != cache.end()) {
-        model = it->second;
-    } else {
-        auto res = ModelLoader::loadGltf(AssetPaths::utf8ToPath(path));
-        if (!res.ok()) {
-            Log::warn("NavMesh: failed to load glTF '" + path + "': " + res.error);
-            cache.emplace(path, nullptr);
-            return;
-        }
-        model = res.value;
-        cache.emplace(path, model);
-    }
-    if (!model || model->subMeshes.empty())
-        return;
-
-    if (model->nodes.empty()) {
-        for (const auto &sm : model->subMeshes) {
-            if (sm.mesh)
-                geo.appendMesh(*sm.mesh, entityWt);
-        }
+    auto extracted = ModelLoader::extractGltfGeometry(path);
+    if (!extracted || !extracted->valid || extracted->positions.empty() ||
+        extracted->indices.size() < 3) {
+        Log::warn("NavMesh: failed to extract glTF geometry for '" + path + "'");
         return;
     }
 
-    const std::size_t n = model->nodes.size();
-    std::vector<WorldTransform> nodeWorld(n);
-    std::vector<std::uint8_t> state(n, 0); // 0=unvisited, 1=visiting, 2=done
-    std::vector<std::size_t> chain;
-    auto localOf = [&](std::size_t idx) -> WorldTransform {
-        const auto &node = model->nodes[idx];
-        TransformComponent tc;
-        tc.position = node.position;
-        tc.orientation = node.rotation;
-        tc.scale = node.scale;
-        return tc.toWorld();
-    };
-    for (std::size_t start = 0; start < n; ++start) {
-        if (state[start] == 2)
-            continue;
-        chain.clear();
-        std::size_t cur = start;
-        bool cycle = false;
-        while (true) {
-            if (state[cur] == 2)
-                break;
-            if (state[cur] == 1) {
-                cycle = true;
-                break;
-            }
-            state[cur] = 1;
-            chain.push_back(cur);
-            const int p = model->nodes[cur].parentIndex;
-            if (p < 0 || std::size_t(p) >= n)
-                break;
-            cur = std::size_t(p);
-        }
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            const std::size_t idx = *it;
-            const WorldTransform local = localOf(idx);
-            const int p = model->nodes[idx].parentIndex;
-            if (!cycle && p >= 0 && std::size_t(p) < n && state[std::size_t(p)] == 2)
-                nodeWorld[idx] = WorldTransform::compose(nodeWorld[std::size_t(p)], local);
-            else
-                nodeWorld[idx] = local;
-            state[idx] = 2;
-        }
+    const int base = int(geo.verts.size() / 3);
+    geo.verts.reserve(geo.verts.size() + extracted->positions.size() * 3);
+    std::vector<bool> validVert(extracted->positions.size(), false);
+    for (std::size_t i = 0; i < extracted->positions.size(); ++i) {
+        const Vec3 wp = entityWt.transformPoint(extracted->positions[i]);
+        const bool ok = BakeGeometry::isFiniteVec(wp);
+        validVert[i] = ok;
+        geo.pushVert(ok ? wp : Vec3{0.f, 0.f, 0.f});
     }
-
-    for (std::size_t i = 0; i < n; ++i) {
-        const WorldTransform worldXf = WorldTransform::compose(entityWt, nodeWorld[i]);
-        for (int smIdx : model->nodes[i].subMeshes) {
-            if (smIdx < 0 || std::size_t(smIdx) >= model->subMeshes.size())
-                continue;
-            const auto &sm = model->subMeshes[std::size_t(smIdx)];
-            if (sm.mesh)
-                geo.appendMesh(*sm.mesh, worldXf);
+    geo.tris.reserve(geo.tris.size() + extracted->indices.size());
+    for (std::size_t i = 0; i + 2 < extracted->indices.size(); i += 3) {
+        const std::uint32_t i0 = extracted->indices[i];
+        const std::uint32_t i1 = extracted->indices[i + 1];
+        const std::uint32_t i2 = extracted->indices[i + 2];
+        if (i0 < validVert.size() && i1 < validVert.size() && i2 < validVert.size() &&
+            validVert[i0] && validVert[i1] && validVert[i2]) {
+            geo.tris.push_back(base + int(i0));
+            geo.tris.push_back(base + int(i1));
+            geo.tris.push_back(base + int(i2));
         }
     }
 }
@@ -450,7 +400,6 @@ std::shared_ptr<NavMesh> NavMesh::bakeFromScene(const Scene &scene,
     }
 
     BakeGeometry geo;
-    std::unordered_map<std::string, ModelAssetPtr> gltfCache;
 
     for (const auto &ce : scene.entities()) {
         if (!ce.active())
@@ -544,8 +493,9 @@ std::shared_ptr<NavMesh> NavMesh::bakeFromScene(const Scene &scene,
             }
         }
 
-        if (const auto *gm = ce.tryGet<GltfModelComponent>(); gm && !gm->path.empty())
-            appendGltfGeometry(gm->path, wt, gltfCache, geo);
+        if (const auto *gm = ce.tryGet<GltfModelComponent>();
+            gm && gm->visible && !gm->path.empty())
+            appendGltfGeometry(gm->path, wt, geo);
     }
 
     if (geo.verts.empty() || geo.tris.empty())

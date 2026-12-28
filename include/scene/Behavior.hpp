@@ -18,6 +18,7 @@ class Behavior {
     entt::entity ownerHandle_{entt::null};
     Scene *ownerScene_ = nullptr;
     bool started = false;
+    bool wasActive_ = true;
 
   protected:
     bool hasOwner() const { return ownerHandle_ != entt::null && ownerScene_ != nullptr; }

@@ -65,6 +65,9 @@ class GltfManager {
 
     /// Maps a Filament renderable/node entity id back to its owning SOS entity UUID (0 if unknown).
     std::uint64_t entityUuidForRenderable(std::uint32_t filEntityId) const;
+    const std::unordered_map<std::uint32_t, std::uint64_t> &renderableToUuidMap() const {
+        return filEntityToUuid_;
+    }
 
   private:
     struct TemplateAsset {

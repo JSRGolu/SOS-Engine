@@ -1,6 +1,7 @@
 #include "PanelCommon.hpp"
 #include "assets/AssetPaths.hpp"
 #include "editor/AssetActions.hpp"
+#include "scene/BehaviorRegistry.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -307,6 +308,11 @@ void EditorPanels::drawEntityPhysicsAndAiInspector(UiContext &ui, Scene &scene, 
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Edit NavAgent Accel");
 
+        ui.dragFloat("na_stop", "Stop Dist", na.stoppingDistance, 0.02f, 0.02f, 20.f, "%.2f");
+        if (ui.lastItemEditStarted()) beginContinuous();
+        if (ui.lastItemEditFinished()) finishContinuous("Edit NavAgent Stop Dist");
+
+        checkboxWithUndo("Auto Brake", na.autoBrake, "Toggle NavAgent Auto Brake");
         checkboxWithUndo("Has Target", na.hasTarget, "Toggle NavAgent Target");
         ui.vec3Field("na_tgt", "Target", na.target, 0.1f, 0.f);
         if (ui.lastItemEditStarted()) beginContinuous();
@@ -565,17 +571,24 @@ void EditorPanels::drawEntityMediaAndScriptInspector(UiContext &ui, Scene &scene
         scPtr && ui.collapsingHeader("ins_script", "Script / Behavior", openScript_)) {
         auto &sc = *scPtr;
         checkboxWithUndo("Enabled", sc.enabled, "Toggle Script Enabled");
-        static constexpr std::array<std::string_view, 7> kBehPresets{
-            "ScriptRules", "Spinner", "Floater", "ThirdPersonMover", "CharacterMover", "PatrolAgent",
-            "Custom"};
-        int presetIdx = 6;
-        for (int i = 0; i < 6; ++i)
-            if (sc.behaviorId == kBehPresets[std::size_t(i)])
-                presetIdx = i;
-        if (ui.dropdown("sc_beh", "Behavior", presetIdx, kBehPresets)) {
-            if (presetIdx < 6) {
+        std::vector<std::string> regIds = BehaviorRegistry::global().registeredIds();
+        std::vector<std::string_view> behOptions;
+        behOptions.reserve(regIds.size() + 1);
+        int presetIdx = int(regIds.size());
+        for (std::size_t i = 0; i < regIds.size(); ++i) {
+            behOptions.push_back(regIds[i]);
+            if (sc.behaviorId == regIds[i])
+                presetIdx = int(i);
+        }
+        behOptions.push_back("Custom");
+        if (ui.dropdown("sc_beh", "Behavior", presetIdx, behOptions)) {
+            if (presetIdx >= 0 && std::size_t(presetIdx) < regIds.size()) {
                 std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                sc.behaviorId = std::string(kBehPresets[std::size_t(presetIdx)]);
+                sc.behaviorId = regIds[std::size_t(presetIdx)];
+                for (const auto &[k, defV] : BehaviorRegistry::global().defaultProperties(sc.behaviorId)) {
+                    if (sc.properties.find(k) == sc.properties.end())
+                        sc.properties[k] = defV;
+                }
                 commitDiscrete("Change Script Behavior", before);
             }
         }
