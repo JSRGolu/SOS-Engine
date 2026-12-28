@@ -26,8 +26,10 @@ struct SceneSerializeOptions {
     bool preserveIds = false;    // When true, preserves exact entity IDs & allocator watermark
 };
 
-/// Zero-dependency human-readable JSON snapshot serializer for SOS Scenes, Prefabs & Materials (pure SosCore).
+/// Human-readable JSON snapshot serializer for SOS Scenes, Prefabs & Materials (pure SosCore).
 namespace SceneSerializer {
+
+inline constexpr int kCurrentSceneVersion = 2;
 
 std::string serialize(const Scene &scene);
 std::string serialize(const Scene &scene, std::string_view assetRoot);

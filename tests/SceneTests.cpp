@@ -5,6 +5,7 @@
 #include "assets/FontAsset.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
+#include "game/DataDrivenScene.hpp"
 #include "game/SettingsCodec.hpp"
 #include "game/SettingsMenu.hpp"
 #include "game/UiContext.hpp"
@@ -16,6 +17,8 @@
 #include "render/GraphicsSettings.hpp"
 #include "scene/AnimationPlayer.hpp"
 #include "scene/Animator.hpp"
+#include "scene/CharacterControllerComponent.hpp"
+#include "scene/InstancedMeshComponent.hpp"
 #include "scene/SceneManager.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
@@ -23,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <nlohmann/json.hpp>
 using namespace sos;
 namespace {
 void check(bool ok, const char *message) {
@@ -742,27 +746,36 @@ void milestone4UiInputAndSettings() {
         ui.cycleAt("cyc", {20, 145, 220, 28}, "Quality", modeIdx, opts);
         ui.endFrame();
     };
+    auto makeMouseUi = [](float mx, float my, bool down, bool pressed, bool released) {
+        UiInput in;
+        in.mouseX = mx;
+        in.mouseY = my;
+        in.mouseDown = down;
+        in.mousePressed = pressed;
+        in.mouseReleased = released;
+        return in;
+    };
     // Press inside button, release inside -> triggers once
-    runUi({60, 35, true, true, false});
+    runUi(makeMouseUi(60, 35, true, true, false));
     check(clicks == 0 && ui.wantCaptureMouse(), "Button does not fire on press alone and captures mouse");
-    runUi({60, 35, false, false, true});
+    runUi(makeMouseUi(60, 35, false, false, true));
     check(clicks == 1, "Button triggers cleanly on click-release inside bounds");
     // Press inside button, drag outside before release -> cancels
-    runUi({60, 35, true, true, false});
-    runUi({300, 300, false, false, true});
+    runUi(makeMouseUi(60, 35, true, true, false));
+    runUi(makeMouseUi(300, 300, false, false, true));
     check(clicks == 1, "Button cancels when released outside bounds");
     // Toggle flip
-    runUi({80, 74, true, true, false});
-    runUi({80, 74, false, false, true});
+    runUi(makeMouseUi(80, 74, true, true, false));
+    runUi(makeMouseUi(80, 74, false, false, true));
     check(flag, "Toggle flips boolean on click");
     // Slider drag continues even with vertical drift outside slider bounds
-    runUi({20, 120, true, true, false});
-    runUi({170, 260, true, false, false}); // 75% across [20..220] -> 1.5
+    runUi(makeMouseUi(20, 120, true, true, false));
+    runUi(makeMouseUi(170, 260, true, false, false)); // 75% across [20..220] -> 1.5
     check(std::abs(speed - 1.5f) < 0.05f, "Slider tracks horizontal drag despite vertical drift");
-    runUi({170, 260, false, false, true});
+    runUi(makeMouseUi(170, 260, false, false, true));
     // Cycle forward
-    runUi({225, 159, true, true, false});
-    runUi({225, 159, false, false, true});
+    runUi(makeMouseUi(225, 159, true, true, false));
+    runUi(makeMouseUi(225, 159, false, false, true));
     check(modeIdx == 1, "Cycle advances option index");
     check(ui.wantsMouseAt(60, 35) && !ui.wantsMouseAt(500, 500),
           "wantsMouseAt accurately distinguishes UI bounds vs world");
@@ -860,8 +873,12 @@ void milestone4UiInputAndSettings() {
     for (int tab = 0; tab < 4; ++tab) {
         menu.activeTab = tab;
         canvas.items.clear();
-        ui.beginFrame(canvas, {590, 370, false, false, false, 0.f, false, false, false, false, false,
-                               1280.f, 760.f});
+        UiInput tabIn;
+        tabIn.mouseX = 590.f;
+        tabIn.mouseY = 370.f;
+        tabIn.windowWidth = 1280.f;
+        tabIn.windowHeight = 760.f;
+        ui.beginFrame(canvas, tabIn);
         menu.draw(ui, gfx2, chosenScale, chosenAa, statsOverlay, lighting, aud2, map2, true,
                   "Test Pad");
         ui.endFrame();
@@ -1796,6 +1813,376 @@ void phase1EnTTAndJsonTests() {
               reloaded.find(77).parentId() == 42,
           "Phase 1 BOM-safe JSON load & UUID preservation");
 }
+
+void waveA1SerializationAndSecurityTests() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path baseTmp = fs::temp_directory_path() / "sos_wave_a1_dev8_tests";
+    fs::remove_all(baseTmp, ec);
+    const fs::path assetRoot = baseTmp / "Project";
+    const fs::path outsideDir = baseTmp / "Outside";
+    fs::create_directories(assetRoot / "Scenes", ec);
+    fs::create_directories(assetRoot / "Terrain", ec);
+    fs::create_directories(assetRoot / "Prefabs", ec);
+    fs::create_directories(assetRoot / "Assets", ec);
+    fs::create_directories(outsideDir, ec);
+    const std::string assetRootStr = AssetPaths::pathToUtf8(assetRoot);
+
+    // 1. B03: const serialize* must perform ZERO disk writes, while saveFile/savePrefabFile DO write terrain binary
+    {
+        Blank sc;
+        auto terrEnt = sc.spawn("MainTerrain");
+        TerrainComponent tc;
+        tc.terrainPath = "Terrain/main.sosterrain";
+        tc.asset = TerrainAsset::createFlat(64, 1.f);
+        tc.asset->setHeightAt(10, 10, 5.5f);
+        terrEnt.emplace<TerrainComponent>(std::move(tc));
+
+        const fs::path terrainBin = assetRoot / "Terrain" / "main.sosterrain";
+        (void)SceneSerializer::serialize(sc, assetRootStr);
+        (void)SceneSerializer::serializeEntity(terrEnt, assetRootStr);
+        (void)SceneSerializer::serializeEntitySubtree(sc, terrEnt.uuid(), assetRootStr);
+        check(!fs::exists(terrainBin),
+              "B03: serialize(), serializeEntity(), and serializeEntitySubtree() do NOT write .sosterrain to disk");
+
+        const fs::path sceneFile = assetRoot / "Scenes" / "Main.sos.json";
+        check(SceneSerializer::saveFile(AssetPaths::pathToUtf8(sceneFile), sc, assetRootStr),
+              "saveFile succeeds and writes scene + terrain binary");
+        check(fs::exists(terrainBin), "saveFile writes .sosterrain binary inside assetRoot");
+        check(!fs::exists(fs::path(sceneFile.string() + ".tmp")),
+              "Atomic saveFile leaves no .tmp file behind");
+
+        Blank reloaded;
+        SceneSerializeOptions opt;
+        opt.assetRoot = assetRootStr;
+        auto lr = SceneSerializer::loadFile(AssetPaths::pathToUtf8(sceneFile), reloaded, true, opt);
+        check(lr.ok, "loadFile reloads saved scene cleanly");
+        Entity rTerr = reloaded.findByName("MainTerrain");
+        check(rTerr && rTerr.has<TerrainComponent>() &&
+                  std::abs(rTerr.get<TerrainComponent>().asset->heightAt(10, 10) - 5.5f) < 1e-4f,
+              "Terrain heightfield round-trips via saveFile/loadFile");
+
+        // savePrefabFile also writes terrain binary via resolveWithin
+        terrEnt.get<TerrainComponent>().terrainPath = "Terrain/prefab_terr.sosterrain";
+        const fs::path prefabTerrain = assetRoot / "Terrain" / "prefab_terr.sosterrain";
+        const fs::path prefabFile = assetRoot / "Prefabs" / "Island.sosprefab.json";
+        check(SceneSerializer::savePrefabFile(AssetPaths::pathToUtf8(prefabFile), sc,
+                                              terrEnt.uuid(), assetRootStr),
+              "savePrefabFile saves terrain prefab");
+        check(fs::exists(prefabTerrain), "savePrefabFile writes .sosterrain binary inside assetRoot");
+    }
+
+    // 2. Path-traversal rejection when assetRoot is set
+    {
+        auto evilTerrain = TerrainAsset::createFlat(64, 1.f);
+        evilTerrain->setHeightAt(3, 3, 99.0f);
+        const fs::path outsideTerr = outsideDir / "evil.sosterrain";
+        check(evilTerrain->saveBinary(AssetPaths::pathToUtf8(outsideTerr)), "Create outside terrain");
+
+        auto tga = makeTestTga2x2({{{{255, 0, 0, 255}}, {{0, 255, 0, 255}},
+                                    {{0, 0, 255, 255}}, {{255, 255, 255, 255}}}});
+        const fs::path outsideTex = outsideDir / "evil.tga";
+        {
+            std::ofstream out(outsideTex, std::ios::binary);
+            out.write(reinterpret_cast<const char *>(tga.data()), std::streamsize(tga.size()));
+        }
+
+        const std::string traversalJson = R"({
+            "version": 2,
+            "lighting": { "hdriPath": "../Outside/evil.hdr" },
+            "entities": [
+                {
+                    "id": 1,
+                    "name": "Evil",
+                    "transform": { "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] },
+                    "mesh": {
+                        "source": "asset:../Outside/evil.obj#0",
+                        "material": {
+                            "albedoPath": "../Outside/evil.tga",
+                            "sourcePath": "/etc/passwd"
+                        }
+                    },
+                    "audioSource": { "clipPath": "../Outside/evil.wav" },
+                    "gltfModel": { "path": "/etc/passwd" },
+                    "terrain": { "terrainPath": "../Outside/evil.sosterrain", "width": 64, "height": 64 }
+                }
+            ]
+        })";
+
+        Blank sc;
+        SceneSerializeOptions opt;
+        opt.assetRoot = assetRootStr;
+        auto res = SceneSerializer::deserialize(traversalJson, sc, true, opt);
+        check(res.ok, "Traversal scene deserializes safely while rejecting unsafe asset paths");
+        check(sc.lighting.hdriPath.empty(), "Traversal hdriPath rejected when assetRoot is set");
+        Entity evil = sc.findByName("Evil");
+        check(evil.valid(), "Entity created");
+        const auto &mc = evil.get<MeshComponent>();
+        check(!mc.asset && (!mc.material || (!mc.material->customAlbedo && mc.material->sourcePath.empty())),
+              "Traversal mesh source, albedoPath, and material sourcePath rejected");
+        check(evil.get<AudioSourceComponent>().clipPath.empty(),
+              "Traversal audioSource clipPath rejected");
+        check(evil.get<GltfModelComponent>().path.empty(),
+              "Absolute outside gltfModel path rejected");
+        const auto &tc = evil.get<TerrainComponent>();
+        check(tc.terrainPath.empty() && std::abs(tc.asset->heightAt(3, 3)) < 1e-5f,
+              "Traversal terrainPath rejected and outside binary NOT loaded");
+    }
+
+    // 3. NaN/Inf floats & control chars produce valid parseable JSON, plus version validation
+    {
+        Blank sc;
+        auto e = sc.spawn("Hero\x01\n\"\\");
+        e.transform().position = {std::numeric_limits<float>::quiet_NaN(), 2.0f,
+                                  std::numeric_limits<float>::infinity()};
+        PointLightComponent pl;
+        pl.intensity = std::numeric_limits<float>::infinity();
+        pl.range = -std::numeric_limits<float>::infinity();
+        e.emplace<PointLightComponent>(pl);
+
+        std::string json = SceneSerializer::serialize(sc);
+        bool parsedOk = false;
+        try {
+            auto parsed = nlohmann::json::parse(json);
+            parsedOk = parsed.is_object();
+        } catch (...) {
+            parsedOk = false;
+        }
+        check(parsedOk, "nlohmann::json::parse accepts serialized NaN/Inf and control chars");
+
+        Blank dst;
+        auto res = SceneSerializer::deserialize(json, dst);
+        check(res.ok && dst.entities().size() == 1, "Sanitized scene deserializes cleanly");
+        Entity de = dst.entities().front();
+        check(de.name() == "Hero\x01\n\"\\", "Control chars & quotes in entity name round-trip");
+        check(std::isfinite(de.transform().position.x) && std::isfinite(de.transform().position.z) &&
+                  std::isfinite(de.get<PointLightComponent>().intensity),
+              "Non-finite floats sanitized cleanly");
+
+        check(!SceneSerializer::deserialize(R"({"version": 99, "entities": []})", dst).ok,
+              "Unsupported future scene version 99 rejected cleanly");
+        check(!SceneSerializer::deserialize(R"({"version": 0, "entities": []})", dst).ok,
+              "Invalid scene version 0 rejected cleanly");
+        check(!SceneSerializer::deserialize(R"({"version": -1, "entities": []})", dst).ok,
+              "Negative scene version rejected cleanly");
+        check(SceneSerializer::deserialize(R"({"version": 1, "entities": []})", dst).ok,
+              "Legacy scene version 1 still accepted for backwards compatibility");
+    }
+
+    // 4. B11 (128x128 default) & Full V2 Component Parity
+    {
+        Blank dst;
+        auto tRes = SceneSerializer::deserialize(
+            R"({"version": 2, "entities": [{"name": "DefTerrain", "terrain": {}}]})", dst);
+        check(tRes.ok, "Default terrain JSON deserializes");
+        Entity dt = dst.findByName("DefTerrain");
+        check(dt && dt.has<TerrainComponent>() &&
+                  dt.get<TerrainComponent>().asset->width == 128 &&
+                  dt.get<TerrainComponent>().asset->height == 128,
+              "B11: Fallback terrain dimensions are 128x128 (even for Jolt)");
+
+        // PointLightComponent default cone cosines and castsShadow
+        auto lRes = SceneSerializer::deserialize(
+            R"({"version": 2, "entities": [{"name": "Lamp", "pointLight": {"color": [1, 0.5, 0.25], "castsShadow": true}}]})",
+            dst);
+        check(lRes.ok, "Lamp JSON deserializes");
+        Entity dl = dst.findByName("Lamp");
+        check(dl && dl.has<PointLightComponent>() && dl.get<PointLightComponent>().castsShadow &&
+                  !dl.get<PointLightComponent>().isSpot() &&
+                  dl.get<PointLightComponent>().innerConeCos == -1.f &&
+                  dl.get<PointLightComponent>().outerConeCos == -1.f,
+              "PointLightComponent preserves castsShadow and default -1 cone cosines");
+
+        // Inactive entity + NavAgent + InstancedMesh + AudioSource(Linear/fades) + GltfModel + CharCtrl
+        Blank src;
+        src.lighting.hdriPath = "Assets/Sky.hdr";
+
+        auto inactiveEnt = src.spawn("HiddenEnemy", {1, 2, 3});
+        inactiveEnt.get<TagComponent>().active = false;
+
+        auto actor = src.spawn("Actor", {4, 5, 6});
+        NavAgentComponent nav;
+        nav.radius = 0.8f;
+        nav.height = 2.4f;
+        nav.maxSpeed = 7.5f;
+        nav.maxAcceleration = 12.f;
+        nav.setDestination({10.f, 2.f, -5.f});
+        actor.emplace<NavAgentComponent>(nav);
+
+        AudioSourceComponent aud;
+        aud.clipPath = "Assets/footstep.wav";
+        aud.attenuation = AttenuationModel::Linear;
+        aud.fadeInSec = 0.25f;
+        aud.stopFadeSec = 0.75f;
+        actor.emplace<AudioSourceComponent>(aud);
+
+        InstancedMeshComponent im;
+        im.asset = PrimitiveFactory::createCylinder();
+        im.material = MaterialAsset::grass();
+        im.visible = false;
+        im.castsShadow = false;
+        im.doubleSided = true;
+        im.maxDrawDistance = 150.f;
+        im.shadowMaxDistance = 80.f;
+        im.add({1, 0, 2}, {1.5f, 2.f, 1.5f}, {0.1f, 0.2f, 0.3f}, {0.8f, 0.9f, 0.7f}, 0.5f);
+        im.add({-3, 1, 4}, {1.f, 1.f, 1.f}, {0.f, 1.5f, 0.f}, {1.f, 0.5f, 0.5f}, 1.2f);
+        actor.emplace<InstancedMeshComponent>(std::move(im));
+
+        CharacterControllerComponent cc;
+        cc.walkSpeed = 9.5f;
+        cc.jumpSpeed = 11.0f;
+        actor.emplace<CharacterControllerComponent>(cc);
+
+        actor.emplace<GltfModelComponent>(GltfModelComponent{"", 2, false, false, 1.5f, 0.f});
+
+        std::string parityJson = SceneSerializer::serialize(src, assetRootStr);
+        Blank parityDst;
+        SceneSerializeOptions pOpt;
+        pOpt.assetRoot = assetRootStr;
+        auto pRes = SceneSerializer::deserialize(parityJson, parityDst, true, pOpt);
+        check(pRes.ok && pRes.entitiesLoaded == 2,
+              "Inactive entity + active entity both serialized and reloaded");
+
+        bool foundInactive = false;
+        for (const auto &ent : parityDst.entities()) {
+            if (ent.name() == "HiddenEnemy") {
+                foundInactive = true;
+                check(!ent.get<TagComponent>().active && !ent.active(),
+                      "TagComponent::active == false preserved across serialize/deserialize");
+            }
+        }
+        check(foundInactive, "Inactive entity was not dropped during serialize()");
+
+        Entity dActor = parityDst.findByName("Actor");
+        check(dActor.valid(), "Active actor restored");
+        const auto &dNav = dActor.get<NavAgentComponent>();
+        check(std::abs(dNav.radius - 0.8f) < 1e-4f && std::abs(dNav.height - 2.4f) < 1e-4f &&
+                  std::abs(dNav.maxSpeed - 7.5f) < 1e-4f &&
+                  std::abs(dNav.maxAcceleration - 12.f) < 1e-4f && dNav.hasTarget &&
+                  length(dNav.target - Vec3{10.f, 2.f, -5.f}) < 1e-4f,
+              "NavAgentComponent round-trips completely");
+
+        const auto &dAud = dActor.get<AudioSourceComponent>();
+        check(dAud.attenuation == AttenuationModel::Linear &&
+                  std::abs(dAud.fadeInSec - 0.25f) < 1e-4f &&
+                  std::abs(dAud.stopFadeSec - 0.75f) < 1e-4f,
+              "AudioSourceComponent AttenuationModel::Linear, fadeInSec, stopFadeSec round-trip");
+
+        const auto &dIm = dActor.get<InstancedMeshComponent>();
+        check(dIm.asset == PrimitiveFactory::createCylinder() && dIm.material &&
+                  !dIm.visible && !dIm.castsShadow && dIm.doubleSided &&
+                  std::abs(dIm.maxDrawDistance - 150.f) < 1e-4f &&
+                  std::abs(dIm.shadowMaxDistance - 80.f) < 1e-4f &&
+                  dIm.instances.size() == 2 &&
+                  length(dIm.instances[0].position - Vec3{1, 0, 2}) < 1e-4f &&
+                  length(dIm.instances[1].tint - Vec3{1.f, 0.5f, 0.5f}) < 1e-4f &&
+                  std::abs(dIm.instances[1].emission - 1.2f) < 1e-4f,
+              "InstancedMeshComponent round-trips completely");
+
+        const auto &dCc = dActor.get<CharacterControllerComponent>();
+        check(std::abs(dCc.walkSpeed - 9.5f) < 1e-4f && std::abs(dCc.jumpSpeed - 11.0f) < 1e-4f,
+              "CharacterControllerComponent round-trips");
+
+        const auto &dGm = dActor.get<GltfModelComponent>();
+        check(dGm.path.empty() && dGm.activeClip == 2 && !dGm.playing && !dGm.loop &&
+                  std::abs(dGm.speed - 1.5f) < 1e-4f,
+              "GltfModelComponent preserves empty path without turning into assetRoot");
+
+        check(!parityDst.lighting.hdriPath.empty() &&
+                  parityDst.lighting.hdriPath.find("Assets/Sky.hdr") != std::string::npos,
+              "SceneLighting::hdriPath round-trips cleanly");
+    }
+
+    // 5. DataDrivenScene loadGameManifest & DataDrivenScene::build() security/error handling
+    {
+        const fs::path badManifest = baseTmp / "bad_game.sos.json";
+        {
+            std::ofstream out(badManifest, std::ios::binary | std::ios::trunc);
+            out << R"({"width": "not_a_number", "title": 42, "scenes": [{"name": 123, "path": "a"}]})";
+        }
+        auto mRes = loadGameManifest(badManifest);
+        check(!mRes.ok && !mRes.error.empty(),
+              "loadGameManifest catches nlohmann::json::type_error cleanly");
+
+        DataDrivenScene missingScene("Scenes/Missing.sos.json", assetRootStr);
+        missingScene.build();
+        check(!missingScene.isLoaded() && !missingScene.lastError().empty(),
+              "DataDrivenScene::build() records error cleanly on missing scene");
+
+        DataDrivenScene travScene("../Outside/evil.sos.json", assetRootStr);
+        travScene.build();
+        check(!travScene.isLoaded() && !travScene.lastError().empty(),
+              "DataDrivenScene::build() rejects traversal scenePath outside assetRoot");
+    }
+
+    // 6. Symlink escape, saveFile terrain traversal refusal, string AttenuationModel & Camera/Skybox parity
+    {
+        // Symlink inside assetRoot pointing outside
+        const fs::path symTerr = assetRoot / "Terrain" / "symlink_escape.sosterrain";
+        std::error_code symEc;
+        fs::create_symlink(outsideDir / "evil.sosterrain", symTerr, symEc);
+        if (!symEc) {
+            Blank symScene;
+            SceneSerializeOptions sOpt;
+            sOpt.assetRoot = assetRootStr;
+            auto sRes = SceneSerializer::deserialize(
+                R"({"version": 2, "entities": [{"name": "SymT", "terrain": {"terrainPath": "Terrain/symlink_escape.sosterrain", "width": 64, "height": 64}}]})",
+                symScene, true, sOpt);
+            check(sRes.ok, "Symlink test scene deserializes");
+            Entity st = symScene.findByName("SymT");
+            check(st && st.get<TerrainComponent>().terrainPath.empty() &&
+                      std::abs(st.get<TerrainComponent>().asset->heightAt(3, 3)) < 1e-5f,
+                  "Symlink escape outside assetRoot rejected");
+        }
+
+        // saveFile refuses writing terrain binary outside assetRoot
+        Blank escSc;
+        auto escEnt = escSc.spawn("EscTerr");
+        TerrainComponent escTc;
+        escTc.terrainPath = "../Outside/escaped.sosterrain";
+        escTc.asset = TerrainAsset::createFlat(64, 1.f);
+        escEnt.emplace<TerrainComponent>(std::move(escTc));
+        check(!SceneSerializer::saveFile(AssetPaths::pathToUtf8(assetRoot / "Scenes" / "Esc.sos.json"),
+                                         escSc, assetRootStr),
+              "saveFile refuses terrainPath traversing outside assetRoot");
+        check(!fs::exists(outsideDir / "escaped.sosterrain"),
+              "Refused terrain binary was NOT written outside assetRoot");
+
+        // String AttenuationModel + CameraComponent + SkyboxComponent
+        Blank strSc;
+        SceneSerializeOptions sOpt;
+        sOpt.assetRoot = assetRootStr;
+        auto sr = SceneSerializer::deserialize(
+            R"({"version": 2, "entities": [
+                {"name": "StrAudio", "audioSource": {"attenuation": "Linear"}},
+                {"name": "Cam", "cameraComponent": {"primary": true, "fovDeg": 75.0, "nearPlane": 0.2, "farPlane": 900.0}},
+                {"name": "Sky", "skybox": {"hdriPath": "Assets/Sky.hdr", "intensity": 1.8, "rotationDeg": 90.0}}
+            ]})",
+            strSc, true, sOpt);
+        check(sr.ok, "String attenuation & Camera/Skybox JSON deserializes");
+        check(strSc.findByName("StrAudio").get<AudioSourceComponent>().attenuation ==
+                  AttenuationModel::Linear,
+              "AudioSourceComponent parses string attenuation 'Linear'");
+        const auto &camC = strSc.findByName("Cam").get<CameraComponent>();
+        check(camC.primary && std::abs(camC.fovDeg - 75.f) < 1e-4f &&
+                  std::abs(camC.farPlane - 900.f) < 1e-4f,
+              "CameraComponent deserializes");
+        const auto &skyC = strSc.findByName("Sky").get<SkyboxComponent>();
+        check(skyC.hdriPath.find("Assets/Sky.hdr") != std::string::npos &&
+                  std::abs(skyC.intensity - 1.8f) < 1e-4f,
+              "SkyboxComponent deserializes");
+        std::string rtJson = SceneSerializer::serialize(strSc, assetRootStr);
+        Blank rtSc;
+        check(SceneSerializer::deserialize(rtJson, rtSc, true, sOpt).ok,
+              "CameraComponent & SkyboxComponent round-trip cleanly");
+        check(rtSc.findByName("Cam").has<CameraComponent>() &&
+                  rtSc.findByName("Sky").has<SkyboxComponent>() &&
+                  std::abs(rtSc.findByName("Sky").get<SkyboxComponent>().rotationDeg - 90.f) < 1e-4f,
+              "CameraComponent & SkyboxComponent fields preserved across round-trip");
+    }
+
+    fs::remove_all(baseTmp, ec);
+}
 } // namespace
 int main() {
     try {
@@ -1809,10 +2196,11 @@ int main() {
         phase1SecurityAndHardening();
         uiV2AutonomyAndJsonTests();
         phase1EnTTAndJsonTests();
+        waveA1SerializationAndSecurityTests();
         std::cout << "PASS scene lifecycle, contacts, camera, raycasts, stream disposal, "
                      "v0.3 M2 asset loaders/skinning, v0.3 M3 transparency/particles/trails/ToD, "
                      "v0.3 M4 UI/InputMap/Gamepad/Settings, v0.3 M5 OBB/Sweeps/NavGrid/JSON, "
-                     "Phase 1 security/hardening, and UI v2 autonomy/TTF/JSON checks\n";
+                     "Phase 1 security/hardening, UI v2 autonomy/TTF/JSON, and Wave A1 checks\n";
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << '\n';
         return 1;
