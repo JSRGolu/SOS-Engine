@@ -336,3 +336,9 @@ if(SOS_BUILD_TESTS)
         target_compile_definitions(SosGpuTests PRIVATE GL_SILENCE_DEPRECATION)
     endif()
 endif()
+
+option(SOS_BUILD_EXAMPLES "Build example games" ON)
+if(SOS_BUILD_EXAMPLES)
+    add_subdirectory(examples/vertical_slice)
+endif()
+
