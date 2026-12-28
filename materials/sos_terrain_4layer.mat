@@ -47,13 +47,28 @@ fragment {
         b = pow(max(b, vec3(0.001)), vec3(4.0));
         b /= max(b.x + b.y + b.z, 0.001);
 
-        vec3 c0 = SAMPLE_TRIPLANAR(materialParams_layer0, wp, b, materialParams.layerScales.x) * materialParams.layerTint0.rgb;
-        vec3 c1 = SAMPLE_TRIPLANAR(materialParams_layer1, wp, b, materialParams.layerScales.y) * materialParams.layerTint1.rgb;
-        vec3 c2 = SAMPLE_TRIPLANAR(materialParams_layer2, wp, b, materialParams.layerScales.z) * materialParams.layerTint2.rgb;
-        vec3 c3 = SAMPLE_TRIPLANAR(materialParams_layer3, wp, b, materialParams.layerScales.w) * materialParams.layerTint3.rgb;
+        vec3 col = vec3(0.0);
+        if (w.r > 0.001) {
+            col += SAMPLE_TRIPLANAR(materialParams_layer0, wp, b, materialParams.layerScales.x) *
+                   materialParams.layerTint0.rgb * w.r;
+        }
+        if (w.g > 0.001) {
+            col += SAMPLE_TRIPLANAR(materialParams_layer1, wp, b, materialParams.layerScales.y) *
+                   materialParams.layerTint1.rgb * w.g;
+        }
+        if (w.b > 0.001) {
+            col += SAMPLE_TRIPLANAR(materialParams_layer2, wp, b, materialParams.layerScales.z) *
+                   materialParams.layerTint2.rgb * w.b;
+        }
+        if (w.a > 0.001) {
+            col += SAMPLE_TRIPLANAR(materialParams_layer3, wp, b, materialParams.layerScales.w) *
+                   materialParams.layerTint3.rgb * w.a;
+        }
 
-        vec3 col = c0 * w.r + c1 * w.g + c2 * w.b + c3 * w.a;
         float rough = dot(w, materialParams.layerRoughness);
+        float camDist = length(getWorldCameraPosition() - wp);
+        float distFade = smoothstep(60.0, 220.0, camDist);
+        rough = mix(rough, 0.92, distFade * 0.25);
 
         material.baseColor = vec4(col, 1.0);
         material.metallic = 0.0;

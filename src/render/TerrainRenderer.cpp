@@ -156,37 +156,64 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
             gt.splatVersion = ta.splatVersion;
         }
 
-        // Bind splatmap + 4 layer textures & parameters
-        filament::TextureSampler linearClamp(filament::TextureSampler::MinFilter::LINEAR,
-                                             filament::TextureSampler::MagFilter::LINEAR,
-                                             filament::TextureSampler::WrapMode::CLAMP_TO_EDGE);
-        filament::TextureSampler linearRepeat(filament::TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
-                                              filament::TextureSampler::MagFilter::LINEAR,
-                                              filament::TextureSampler::WrapMode::REPEAT);
-        gt.matInst->setParameter("splatMap", gt.splatTex, linearClamp);
-        gt.matInst->setParameter("layer0", resolveLayerTex(ta.layers[0]), linearRepeat);
-        gt.matInst->setParameter("layer1", resolveLayerTex(ta.layers[1]), linearRepeat);
-        gt.matInst->setParameter("layer2", resolveLayerTex(ta.layers[2]), linearRepeat);
-        gt.matInst->setParameter("layer3", resolveLayerTex(ta.layers[3]), linearRepeat);
-        gt.matInst->setParameter("layerScales",
-                                 filament::math::float4{ta.layers[0].uvScale, ta.layers[1].uvScale,
-                                                        ta.layers[2].uvScale, ta.layers[3].uvScale});
-        gt.matInst->setParameter(
-            "layerRoughness",
-            filament::math::float4{ta.layers[0].roughness, ta.layers[1].roughness,
-                                   ta.layers[2].roughness, ta.layers[3].roughness});
-        gt.matInst->setParameter("layerTint0",
-                                 filament::math::float4{ta.layers[0].tint.x, ta.layers[0].tint.y,
-                                                        ta.layers[0].tint.z, 1.0f});
-        gt.matInst->setParameter("layerTint1",
-                                 filament::math::float4{ta.layers[1].tint.x, ta.layers[1].tint.y,
-                                                        ta.layers[1].tint.z, 1.0f});
-        gt.matInst->setParameter("layerTint2",
-                                 filament::math::float4{ta.layers[2].tint.x, ta.layers[2].tint.y,
-                                                        ta.layers[2].tint.z, 1.0f});
-        gt.matInst->setParameter("layerTint3",
-                                 filament::math::float4{ta.layers[3].tint.x, ta.layers[3].tint.y,
-                                                        ta.layers[3].tint.z, 1.0f});
+        // Bind splatmap + 4 layer textures & parameters only when changed
+        filament::Texture *layerTex[4] = {
+            resolveLayerTex(ta.layers[0]), resolveLayerTex(ta.layers[1]),
+            resolveLayerTex(ta.layers[2]), resolveLayerTex(ta.layers[3]),
+        };
+        bool paramsDirty = !gt.hasBoundMatParams || gt.boundSplatTex != gt.splatTex;
+        if (!paramsDirty) {
+            for (int li = 0; li < 4; ++li) {
+                if (gt.boundLayers[li] != layerTex[li] ||
+                    gt.boundScales[li] != ta.layers[li].uvScale ||
+                    gt.boundRoughness[li] != ta.layers[li].roughness ||
+                    gt.boundTints[li] != ta.layers[li].tint) {
+                    paramsDirty = true;
+                    break;
+                }
+            }
+        }
+        if (paramsDirty) {
+            filament::TextureSampler linearClamp(filament::TextureSampler::MinFilter::LINEAR,
+                                                 filament::TextureSampler::MagFilter::LINEAR,
+                                                 filament::TextureSampler::WrapMode::CLAMP_TO_EDGE);
+            filament::TextureSampler linearRepeat(
+                filament::TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
+                filament::TextureSampler::MagFilter::LINEAR,
+                filament::TextureSampler::WrapMode::REPEAT);
+            gt.matInst->setParameter("splatMap", gt.splatTex, linearClamp);
+            gt.matInst->setParameter("layer0", layerTex[0], linearRepeat);
+            gt.matInst->setParameter("layer1", layerTex[1], linearRepeat);
+            gt.matInst->setParameter("layer2", layerTex[2], linearRepeat);
+            gt.matInst->setParameter("layer3", layerTex[3], linearRepeat);
+            gt.matInst->setParameter("layerScales",
+                                     filament::math::float4{ta.layers[0].uvScale, ta.layers[1].uvScale,
+                                                            ta.layers[2].uvScale, ta.layers[3].uvScale});
+            gt.matInst->setParameter(
+                "layerRoughness",
+                filament::math::float4{ta.layers[0].roughness, ta.layers[1].roughness,
+                                       ta.layers[2].roughness, ta.layers[3].roughness});
+            gt.matInst->setParameter("layerTint0",
+                                     filament::math::float4{ta.layers[0].tint.x, ta.layers[0].tint.y,
+                                                            ta.layers[0].tint.z, 1.0f});
+            gt.matInst->setParameter("layerTint1",
+                                     filament::math::float4{ta.layers[1].tint.x, ta.layers[1].tint.y,
+                                                            ta.layers[1].tint.z, 1.0f});
+            gt.matInst->setParameter("layerTint2",
+                                     filament::math::float4{ta.layers[2].tint.x, ta.layers[2].tint.y,
+                                                            ta.layers[2].tint.z, 1.0f});
+            gt.matInst->setParameter("layerTint3",
+                                     filament::math::float4{ta.layers[3].tint.x, ta.layers[3].tint.y,
+                                                            ta.layers[3].tint.z, 1.0f});
+            gt.boundSplatTex = gt.splatTex;
+            for (int li = 0; li < 4; ++li) {
+                gt.boundLayers[li] = layerTex[li];
+                gt.boundScales[li] = ta.layers[li].uvScale;
+                gt.boundRoughness[li] = ta.layers[li].roughness;
+                gt.boundTints[li] = ta.layers[li].tint;
+            }
+            gt.hasBoundMatParams = true;
+        }
 
         WorldTransform wt = scene.worldTransform(ep, scene.interpolateTransforms);
         filament::math::mat4f modelMat = toFilMat4(wt);
@@ -205,7 +232,9 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                 const int rows = p.z1 - p.z0 + 1;
                 const std::size_t vCount = std::size_t(cols) * std::size_t(rows);
 
+                std::vector<filament::math::float3> positions(vCount);
                 std::vector<filament::math::float3> normals(vCount);
+                std::vector<filament::math::float2> uvs(vCount);
                 std::vector<filament::math::quatf> quats(vCount);
                 std::vector<TerrainVertex> verts(vCount);
 
@@ -215,27 +244,28 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                         int vx = p.x0 + rx;
                         std::size_t vi = std::size_t(rz) * std::size_t(cols) + std::size_t(rx);
                         Vec3 n = computeSmoothNormal(ta, vx, vz);
+                        const float px = float(vx) * ta.cellSize - hw;
+                        const float py = ta.heightAt(vx, vz);
+                        const float pz = float(vz) * ta.cellSize - hd;
+                        const float uu = float(vx) * invW;
+                        const float vv = float(vz) * invH;
+                        positions[vi] = {px, py, pz};
                         normals[vi] = {n.x, n.y, n.z};
-                        verts[vi].px = float(vx) * ta.cellSize - hw;
-                        verts[vi].py = ta.heightAt(vx, vz);
-                        verts[vi].pz = float(vz) * ta.cellSize - hd;
-                        verts[vi].u = float(vx) * invW;
-                        verts[vi].v = float(vz) * invH;
+                        uvs[vi] = {uu, vv};
+                        verts[vi].px = px;
+                        verts[vi].py = py;
+                        verts[vi].pz = pz;
+                        verts[vi].u = uu;
+                        verts[vi].v = vv;
                     }
                 }
 
-                auto *so = filament::geometry::SurfaceOrientation::Builder()
-                               .vertexCount(vCount)
-                               .normals(normals.data())
-                               .build();
-                so->getQuats(quats.data(), vCount);
-                delete so;
-                for (std::size_t vi = 0; vi < vCount; ++vi)
-                    verts[vi].tangent = quats[vi];
-
                 std::vector<std::uint32_t> indices;
+                std::vector<filament::math::uint3> tris;
                 indices.reserve(std::size_t(std::max(0, cols - 1)) *
                                 std::size_t(std::max(0, rows - 1)) * 6);
+                tris.reserve(std::size_t(std::max(0, cols - 1)) *
+                             std::size_t(std::max(0, rows - 1)) * 2);
                 for (int rz = 0; rz < rows - 1; ++rz) {
                     int cz = p.z0 + rz;
                     for (int rx = 0; rx < cols - 1; ++rx) {
@@ -246,14 +276,41 @@ void TerrainRenderer::sync(const Scene &scene, const LayerTextureFn &resolveLaye
                         std::uint32_t i10 = i00 + 1;
                         std::uint32_t i01 = i00 + std::uint32_t(cols);
                         std::uint32_t i11 = i01 + 1;
+                        // Matches TerrainAsset & NavMesh diagonal split: (i00, i01, i11) & (i00, i11, i10)
                         indices.push_back(i00);
                         indices.push_back(i01);
-                        indices.push_back(i10);
-                        indices.push_back(i10);
-                        indices.push_back(i01);
                         indices.push_back(i11);
+                        indices.push_back(i00);
+                        indices.push_back(i11);
+                        indices.push_back(i10);
+                        tris.push_back({i00, i01, i11});
+                        tris.push_back({i00, i11, i10});
                     }
                 }
+
+                filament::geometry::SurfaceOrientation *so = nullptr;
+                if (!tris.empty()) {
+                    so = filament::geometry::SurfaceOrientation::Builder()
+                             .vertexCount(vCount)
+                             .normals(normals.data())
+                             .uvs(uvs.data())
+                             .positions(positions.data())
+                             .triangleCount(tris.size())
+                             .triangles(tris.data())
+                             .build();
+                }
+                if (!so) {
+                    so = filament::geometry::SurfaceOrientation::Builder()
+                             .vertexCount(vCount)
+                             .normals(normals.data())
+                             .build();
+                }
+                if (so) {
+                    so->getQuats(quats.data(), vCount);
+                    delete so;
+                }
+                for (std::size_t vi = 0; vi < vCount; ++vi)
+                    verts[vi].tangent = quats[vi];
 
                 if (gp.inScene && !gp.entity.isNull()) {
                     scene_->remove(gp.entity);

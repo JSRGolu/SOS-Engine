@@ -1,8 +1,9 @@
 material {
     name : sos_stylized_toon,
-    shadingModel : unlit,
+    shadingModel : lit,
     blending : opaque,
     flipUV : false,
+    specularAmbientOcclusion : simple,
     requires : [
         uv0,
         tangents,
@@ -47,24 +48,21 @@ fragment {
         float sm = clamp(materialParams.toonSmoothness, 0.005, 0.45);
         float ramp = (idx + smoothstep(0.5 - sm, 0.5 + sm, frac)) / steps;
 
-        vec3 lit = mix(materialParams.shadowTint, materialParams.sunColor, ramp);
-        vec3 col = albedo.rgb * lit;
+        vec3 shadedAlbedo = mix(albedo.rgb * mix(vec3(0.45), materialParams.shadowTint, 0.65),
+                                albedo.rgb, ramp);
+        material.baseColor = vec4(shadedAlbedo, albedo.a);
+        material.metallic = 0.0;
+        material.roughness = clamp(mix(0.68, 0.24, materialParams.clearCoat), 0.12, 0.90);
+        material.reflectance = 0.45;
+        material.clearCoat = clamp(materialParams.clearCoat, 0.0, 1.0);
+        material.clearCoatRoughness = 0.10;
 
-        // Crisp stylized specular highlight (Fall Guys plastic sheen)
-        if (materialParams.clearCoat > 0.001) {
-            vec3 H = normalize(L + V);
-            float spec = pow(max(dot(N, H), 0.0), 48.0);
-            float specStep = smoothstep(0.35, 0.45, spec);
-            col += materialParams.sunColor * (specStep * materialParams.clearCoat * 0.55);
-        }
-
-        // Fresnel rim light
+        vec3 em = vec3(0.0);
         if (materialParams.rimStrength > 0.001) {
             float fresnel = pow(1.0 - max(dot(N, V), 0.0), max(0.5, materialParams.rimPower));
             float rimStep = smoothstep(0.35, 0.55, fresnel);
-            col += materialParams.rimColor * (rimStep * materialParams.rimStrength);
+            em += materialParams.rimColor * (rimStep * materialParams.rimStrength);
         }
-
-        material.baseColor = vec4(col, albedo.a);
+        material.emissive = vec4(em, 0.0);
     }
 }

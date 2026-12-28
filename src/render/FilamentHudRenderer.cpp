@@ -124,6 +124,9 @@ struct FilamentHudRenderer::Impl {
     struct CachedImage {
         filament::Texture *tex = nullptr;
         std::weak_ptr<const TextureImage> ref;
+        unsigned width = 0;
+        unsigned height = 0;
+        bool srgb = true;
     };
     struct CachedFont {
         filament::Texture *tex = nullptr;
@@ -147,7 +150,7 @@ struct FilamentHudRenderer::Impl {
     DrawSlot mainSlot{};
     DrawSlot previewSlot{};
 
-    std::unordered_map<const TextureImage *, CachedImage> imageCache;
+    std::unordered_map<std::uintptr_t, CachedImage> imageCache;
     std::unordered_map<std::uint64_t, CachedFont> fontCache;
     std::unordered_map<std::uint32_t, filament::Texture *> externalTextures;
 
@@ -284,9 +287,18 @@ struct FilamentHudRenderer::Impl {
     filament::Texture *resolveImageTexture(const TextureImagePtr &tex) {
         if (!tex || !tex->valid())
             return fontAtlas;
-        auto it = imageCache.find(tex.get());
-        if (it != imageCache.end() && !it->second.ref.expired())
-            return it->second.tex;
+        const std::uintptr_t key = reinterpret_cast<std::uintptr_t>(tex.get());
+        auto it = imageCache.find(key);
+        if (it != imageCache.end()) {
+            if (auto locked = it->second.ref.lock();
+                locked && locked.get() == tex.get() && it->second.width == tex->width &&
+                it->second.height == tex->height && it->second.srgb == tex->srgb) {
+                return it->second.tex;
+            }
+            if (it->second.tex)
+                engine.destroy(it->second.tex);
+            imageCache.erase(it);
+        }
         auto *ft = filament::Texture::Builder()
                        .width(tex->width)
                        .height(tex->height)
@@ -304,7 +316,7 @@ struct FilamentHudRenderer::Impl {
             },
             copy);
         ft->setImage(engine, 0, std::move(pbd));
-        imageCache[tex.get()] = {ft, tex};
+        imageCache[key] = {ft, tex, tex->width, tex->height, tex->srgb};
         return ft;
     }
 
@@ -348,7 +360,7 @@ struct FilamentHudRenderer::Impl {
                   float lx0, float ly0, float lx1, float ly1, Vec3 color, float alpha, float p0,
                   float p1, float p2, float p3, float mode, float flag = 0.f,
                   Vec3 borderColor = {}, float borderAlpha = 0.f) {
-        if (x1 <= x0 || y1 <= y0 || alpha <= 0.f)
+        if (x1 <= x0 || y1 <= y0 || (alpha <= 0.f && (borderAlpha <= 0.f || p3 <= 0.f)))
             return;
         if (!clipStack.empty()) {
             const auto &c = clipStack.back();
@@ -432,8 +444,53 @@ struct FilamentHudRenderer::Impl {
             case HudItemKind::GradientRect: {
                 if (item.w <= 0.f || item.h <= 0.f)
                     break;
+                float x0 = item.x, y0 = item.y, x1 = item.x + item.w, y1 = item.y + item.h;
                 float r = std::clamp(item.radius, 0.f, std::min(item.w, item.h) * 0.5f);
                 float hw = item.w * 0.5f, hh = item.h * 0.5f;
+                float lx0 = -hw, ly0 = -hh, lx1 = hw, ly1 = hh;
+
+                Vec3 cTL = item.color;
+                float aTL = item.alpha;
+                Vec3 cTR = item.horizontal ? item.color2 : item.color;
+                float aTR = item.horizontal ? item.alpha2 : item.alpha;
+                Vec3 cBR = item.color2;
+                float aBR = item.alpha2;
+                Vec3 cBL = item.horizontal ? item.color : item.color2;
+                float aBL = item.horizontal ? item.alpha : item.alpha2;
+
+                if (!clipStack.empty()) {
+                    const auto &c = clipStack.back();
+                    float cx0 = std::max(x0, c.x), cy0 = std::max(y0, c.y);
+                    float cx1 = std::min(x1, c.x + c.w), cy1 = std::min(y1, c.y + c.h);
+                    if (cx1 <= cx0 || cy1 <= cy0)
+                        break;
+                    float invW = 1.f / item.w;
+                    float invH = 1.f / item.h;
+                    float tx0 = (cx0 - x0) * invW, tx1 = (cx1 - x0) * invW;
+                    float ty0 = (cy0 - y0) * invH, ty1 = (cy1 - y0) * invH;
+                    auto bilerpC = [&](float tx, float ty) {
+                        Vec3 top = cTL + (cTR - cTL) * tx;
+                        Vec3 bot = cBL + (cBR - cBL) * tx;
+                        return top + (bot - top) * ty;
+                    };
+                    auto bilerpA = [&](float tx, float ty) {
+                        float top = aTL + (aTR - aTL) * tx;
+                        float bot = aBL + (aBR - aBL) * tx;
+                        return top + (bot - top) * ty;
+                    };
+                    Vec3 ncTL = bilerpC(tx0, ty0), ncTR = bilerpC(tx1, ty0);
+                    Vec3 ncBR = bilerpC(tx1, ty1), ncBL = bilerpC(tx0, ty1);
+                    float naTL = bilerpA(tx0, ty0), naTR = bilerpA(tx1, ty0);
+                    float naBR = bilerpA(tx1, ty1), naBL = bilerpA(tx0, ty1);
+                    cTL = ncTL; cTR = ncTR; cBR = ncBR; cBL = ncBL;
+                    aTL = naTL; aTR = naTR; aBR = naBR; aBL = naBL;
+                    lx0 = -hw + (cx0 - x0);
+                    lx1 = -hw + (cx1 - x0);
+                    ly0 = -hh + (cy0 - y0);
+                    ly1 = -hh + (cy1 - y0);
+                    x0 = cx0; y0 = cy0; x1 = cx1; y1 = cy1;
+                }
+
                 if (batches.empty())
                     useTexture(fontAtlas, false);
                 std::uint32_t base = std::uint32_t(vertices.size());
@@ -441,14 +498,10 @@ struct FilamentHudRenderer::Impl {
                     return UiVertex{px, py, 0, 0, float(col.x), float(col.y), float(col.z), al,
                                     hw, hh, r, 0.f, 0, 0, 0, 0, lx, ly, 3.f, 0.f};
                 };
-                Vec3 cTR = item.horizontal ? item.color2 : item.color;
-                float aTR = item.horizontal ? item.alpha2 : item.alpha;
-                Vec3 cBL = item.horizontal ? item.color : item.color2;
-                float aBL = item.horizontal ? item.alpha : item.alpha2;
-                vertices.push_back(mk(item.x, item.y, item.color, item.alpha, -hw, -hh));
-                vertices.push_back(mk(item.x + item.w, item.y, cTR, aTR, hw, -hh));
-                vertices.push_back(mk(item.x + item.w, item.y + item.h, item.color2, item.alpha2, hw, hh));
-                vertices.push_back(mk(item.x, item.y + item.h, cBL, aBL, -hw, hh));
+                vertices.push_back(mk(x0, y0, cTL, aTL, lx0, ly0));
+                vertices.push_back(mk(x1, y0, cTR, aTR, lx1, ly0));
+                vertices.push_back(mk(x1, y1, cBR, aBR, lx1, ly1));
+                vertices.push_back(mk(x0, y1, cBL, aBL, lx0, ly1));
                 indices.push_back(base + 0); indices.push_back(base + 1); indices.push_back(base + 2);
                 indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 3);
                 batches.back().indexCount += 6;
@@ -477,8 +530,9 @@ struct FilamentHudRenderer::Impl {
                 float hw = item.w * 0.5f, hh = item.h * 0.5f;
                 float v0 = (item.texture && !item.texture->topDown) ? (1.f - item.v0) : item.v0;
                 float v1 = (item.texture && !item.texture->topDown) ? (1.f - item.v1) : item.v1;
+                float srgbFlag = (item.texture && item.texture->srgb) ? 1.f : 0.f;
                 pushQuad(item.x, item.y, item.x + item.w, item.y + item.h, item.u0, v0, item.u1, v1,
-                         -hw, -hh, hw, hh, item.color, item.alpha, hw, hh, r, 0.f, 2.f, 0.f);
+                         -hw, -hh, hw, hh, item.color, item.alpha, hw, hh, r, 0.f, 2.f, srgbFlag);
                 break;
             }
             case HudItemKind::ExternalTexture: {
@@ -554,10 +608,65 @@ struct FilamentHudRenderer::Impl {
             case HudItemKind::Line: {
                 float dx = item.w - item.x, dy = item.h - item.y;
                 float len = std::hypot(dx, dy);
-                if (len <= 1e-4f)
+                if (len <= 1e-4f || item.alpha <= 0.f)
                     break;
                 float halfT = std::max(0.5f, item.scale * 0.5f);
                 float nx = -dy / len * halfT, ny = dx / len * halfT;
+                struct Pt2 {
+                    float x, y;
+                };
+                std::vector<Pt2> poly = {
+                    {item.x + nx, item.y + ny},
+                    {item.w + nx, item.h + ny},
+                    {item.w - nx, item.h - ny},
+                    {item.x - nx, item.y - ny},
+                };
+                if (!clipStack.empty()) {
+                    const auto &c = clipStack.back();
+                    const float cx0 = c.x, cy0 = c.y, cx1 = c.x + c.w, cy1 = c.y + c.h;
+                    if (cx1 <= cx0 || cy1 <= cy0)
+                        break;
+                    auto clipEdge = [&](auto insideFn, auto intersectFn) {
+                        if (poly.empty())
+                            return;
+                        std::vector<Pt2> out;
+                        out.reserve(poly.size() + 2);
+                        Pt2 prev = poly.back();
+                        bool prevIn = insideFn(prev);
+                        for (const Pt2 &cur : poly) {
+                            bool curIn = insideFn(cur);
+                            if (curIn != prevIn)
+                                out.push_back(intersectFn(prev, cur));
+                            if (curIn)
+                                out.push_back(cur);
+                            prev = cur;
+                            prevIn = curIn;
+                        }
+                        poly.swap(out);
+                    };
+                    clipEdge([&](const Pt2 &p) { return p.x >= cx0; },
+                             [&](const Pt2 &a, const Pt2 &b) -> Pt2 {
+                                 float t = (cx0 - a.x) / (b.x - a.x);
+                                 return {cx0, a.y + t * (b.y - a.y)};
+                             });
+                    clipEdge([&](const Pt2 &p) { return p.x <= cx1; },
+                             [&](const Pt2 &a, const Pt2 &b) -> Pt2 {
+                                 float t = (cx1 - a.x) / (b.x - a.x);
+                                 return {cx1, a.y + t * (b.y - a.y)};
+                             });
+                    clipEdge([&](const Pt2 &p) { return p.y >= cy0; },
+                             [&](const Pt2 &a, const Pt2 &b) -> Pt2 {
+                                 float t = (cy0 - a.y) / (b.y - a.y);
+                                 return {a.x + t * (b.x - a.x), cy0};
+                             });
+                    clipEdge([&](const Pt2 &p) { return p.y <= cy1; },
+                             [&](const Pt2 &a, const Pt2 &b) -> Pt2 {
+                                 float t = (cy1 - a.y) / (b.y - a.y);
+                                 return {a.x + t * (b.x - a.x), cy1};
+                             });
+                    if (poly.size() < 3)
+                        break;
+                }
                 if (batches.empty())
                     useTexture(fontAtlas, false);
                 std::uint32_t base = std::uint32_t(vertices.size());
@@ -566,13 +675,14 @@ struct FilamentHudRenderer::Impl {
                                     float(item.color.z), item.alpha, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                     3.f, 0.f};
                 };
-                vertices.push_back(mk(item.x + nx, item.y + ny));
-                vertices.push_back(mk(item.w + nx, item.h + ny));
-                vertices.push_back(mk(item.w - nx, item.h - ny));
-                vertices.push_back(mk(item.x - nx, item.y - ny));
-                indices.push_back(base + 0); indices.push_back(base + 1); indices.push_back(base + 2);
-                indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 3);
-                batches.back().indexCount += 6;
+                for (const Pt2 &p : poly)
+                    vertices.push_back(mk(p.x, p.y));
+                for (std::size_t k = 1; k + 1 < poly.size(); ++k) {
+                    indices.push_back(base);
+                    indices.push_back(base + std::uint32_t(k));
+                    indices.push_back(base + std::uint32_t(k + 1));
+                    batches.back().indexCount += 3;
+                }
                 break;
             }
             case HudItemKind::PushClip: {
@@ -758,6 +868,8 @@ void FilamentHudRenderer::draw(filament::View &overlayView, const HudCanvas &can
         if (z < 0)
             impl_->emitItems(list);
     impl_->emitItems(canvas.items);
+    if (auto it0 = canvas.overlayLayers.find(0); it0 != canvas.overlayLayers.end())
+        impl_->emitItems(it0->second);
     for (const auto &[z, list] : canvas.overlayLayers)
         if (z > 0)
             impl_->emitItems(list);
@@ -774,6 +886,7 @@ void FilamentHudRenderer::drawInRect(filament::View &overlayView, const HudCanva
         impl_->hideSlot(impl_->previewSlot);
         return;
     }
+    impl_->pruneCaches();
     impl_->vertices.clear();
     impl_->indices.clear();
     impl_->batches.clear();
@@ -784,6 +897,8 @@ void FilamentHudRenderer::drawInRect(filament::View &overlayView, const HudCanva
         if (z < 0)
             impl_->emitItems(list, &rootClip);
     impl_->emitItems(canvas.items, &rootClip);
+    if (auto it0 = canvas.overlayLayers.find(0); it0 != canvas.overlayLayers.end())
+        impl_->emitItems(it0->second, &rootClip);
     for (const auto &[z, list] : canvas.overlayLayers)
         if (z > 0)
             impl_->emitItems(list, &rootClip);
