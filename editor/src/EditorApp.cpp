@@ -119,6 +119,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
     SdlWindow window("SOS Studio", options.width, options.height, false, true);
     if (!window.isOpen())
         throw std::runtime_error("SDL3 window initialization failed for SOS Studio");
+    setActiveDialogWindow(&window);
     SdlInput input(window);
 
     auto resRoot = options.executablePath.empty()
@@ -372,6 +373,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
         }
     };
 
+    InputMap pieInputMap = InputMap::defaults();
     auto prevClock = std::chrono::steady_clock::now();
     float prevMouseX = 0.f, prevMouseY = 0.f;
     bool hasPrevMouse = false;
@@ -388,8 +390,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
         double dt = options.smokeTest ? (1.0 / 60.0) : std::clamp(rawDt, 1e-4, 0.1);
         assetDb.update(float(dt));
 
-        SdlFrameEvents sdlEv =
-            input.poll(float(dt), pieMouseCaptured, prevUiWantsMouse, prevUiWantsKey);
+        SdlFrameEvents sdlEv = input.poll(float(dt), pieMouseCaptured, prevUiWantsMouse,
+                                          prevUiWantsKey, &pieInputMap);
         if (sdlEv.quitRequested)
             requestGuarded(EditorState::PendingAction::ExitApp);
         if (sdlEv.focusLost)
@@ -873,13 +875,48 @@ int runEditorApp(const EditorLaunchOptions &options) {
             eOpt.height = kExpH[rIdx];
             eOpt.fullscreen = state.exportFullscreen;
             eOpt.antialiasing = state.antialiasing;
-            eOpt.runtimeBinaryPath = ProjectExporter::locateRuntimeBinary();
+            eOpt.runtimeBinaryPath = ProjectExporter::locateRuntimeBinary(options.executablePath);
             auto eRes = ProjectExporter::exportGame(workspace, eOpt, &scene, state.currentScenePath);
             if (eRes) {
-                state.toasts.push("Exported to " + eRes.outputPath, 3.5f, {0.22, 0.86, 0.62});
-                state.log("Exported game (" + std::to_string(eRes.filesCopied) + " files) -> " +
-                              eRes.outputPath,
-                          EditorState::LogEntry::Level::Success);
+                bool missingExe =
+                    (eOpt.mode == ExportMode::StandaloneApp && eRes.executablePath.empty());
+                bool hasFilamat = false;
+                if (eOpt.mode == ExportMode::StandaloneApp && !missingExe) {
+                    std::error_code ec;
+                    auto matDir = AssetPaths::utf8ToPath(eRes.outputPath) / "materials";
+                    if (std::filesystem::exists(matDir, ec) &&
+                        std::filesystem::is_directory(matDir, ec)) {
+                        for (auto it = std::filesystem::directory_iterator(matDir, ec);
+                             !ec && it != std::filesystem::directory_iterator();
+                             it.increment(ec)) {
+                            if (it->is_regular_file(ec) && it->path().extension() == ".filamat") {
+                                hasFilamat = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (missingExe) {
+                    state.toasts.push(
+                        "Exported assets only (SosRuntime binary missing; build SosRuntime)",
+                        4.f, {0.96, 0.68, 0.30});
+                    state.log("Exported StandaloneApp without runtime executable (SosRuntime "
+                              "missing) -> " +
+                                  eRes.outputPath,
+                              EditorState::LogEntry::Level::Warn);
+                } else if (eOpt.mode == ExportMode::StandaloneApp && !hasFilamat) {
+                    state.toasts.push(
+                        "Exported with warning: compiled .filamat shaders missing in materials/",
+                        4.f, {0.96, 0.68, 0.30});
+                    state.log("Exported StandaloneApp (" + std::to_string(eRes.filesCopied) +
+                                  " files) with missing .filamat shaders -> " + eRes.outputPath,
+                              EditorState::LogEntry::Level::Warn);
+                } else {
+                    state.toasts.push("Exported to " + eRes.outputPath, 3.5f, {0.22, 0.86, 0.62});
+                    state.log("Exported game (" + std::to_string(eRes.filesCopied) + " files) -> " +
+                                  eRes.outputPath,
+                              EditorState::LogEntry::Level::Success);
+                }
             } else {
                 state.toasts.push("Export failed: " + eRes.error, 4.f, {0.90, 0.26, 0.24});
                 state.log("Export failed: " + eRes.error, EditorState::LogEntry::Level::Error);
@@ -1097,6 +1134,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
     }
 
     setPieCapture(false);
+    setActiveDialogWindow(nullptr);
     if (dumpIssued && renderer.engine())
         renderer.engine()->flushAndWait();
     if (renderer.hud())

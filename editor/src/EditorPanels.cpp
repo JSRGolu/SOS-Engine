@@ -422,8 +422,12 @@ void EditorPanels::drawMenuBar(UiContext &ui, Scene &scene, EditorState &state, 
     if (ui.beginMenu("m_view", "View")) {
         if (ui.menuItem("Show Grid", {}, true, state.showGrid))
             state.showGrid = !state.showGrid;
-        if (ui.menuItem("Wireframe", {}, true, state.wireframe))
-            state.wireframe = !state.wireframe;
+        const bool isWire = (state.shadingMode == ViewportShadingMode::Wireframe);
+        if (ui.menuItem("Wireframe", {}, true, isWire)) {
+            state.wireframe = !isWire;
+            state.shadingMode =
+                state.wireframe ? ViewportShadingMode::Wireframe : ViewportShadingMode::Rendered;
+        }
         if (ui.menuItem("Hierarchy Panel", {}, true, state.dock.showLeft))
             state.dock.showLeft = !state.dock.showLeft;
         if (ui.menuItem("Inspector Panel", {}, true, state.dock.showRight))
@@ -826,12 +830,33 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
         }
     };
 
+    auto checkboxWithUndo = [&](std::string_view lbl, bool &field, std::string undoLbl) {
+        bool val = field;
+        if (ui.checkbox(lbl, val)) {
+            std::string before =
+                recordUndo ? SceneSerializer::serializeEntity(e, assetRoot) : std::string{};
+            field = val;
+            commitDiscrete(std::move(undoLbl), before);
+        }
+    };
+    auto textInputWithUndo = [&](std::string_view idStr, std::string_view lbl, std::string &field,
+                                 std::size_t maxLen, std::string_view ph, std::string undoLbl) {
+        std::string prevVal = field;
+        if (ui.textInput(idStr, lbl, field, maxLen, ph) && recordUndo) {
+            if (!editingEntity_ || editEntityId_ != e.id()) {
+                std::string curVal = std::move(field);
+                field = std::move(prevVal);
+                beginContinuous();
+                field = std::move(curVal);
+            }
+        }
+        if (ui.isTextInputCommitted())
+            finishContinuous(std::move(undoLbl));
+    };
+
     ui.valueRow("Entity ID", "#" + std::to_string(e.id()), ui.theme().accent);
 
-    std::string beforeName = SceneSerializer::serializeEntity(e, assetRoot);
-    ui.textInput("ins_name", "Name", e.name(), 64, "Entity");
-    if (ui.isTextInputCommitted())
-        commitDiscrete("Rename Entity", beforeName);
+    textInputWithUndo("ins_name", "Name", e.name(), 64, "Entity", "Rename Entity");
 
     std::vector<std::uint64_t> parentIds{0};
     std::vector<std::string> parentLabels{"None (Root)"};
@@ -868,11 +893,12 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
 
         constexpr double kRadToDeg = 180.0 / pi;
         constexpr double kDegToRad = pi / 180.0;
-        Vec3 rotDeg{tr.rotation.x * kRadToDeg, tr.rotation.y * kRadToDeg,
-                    tr.rotation.z * kRadToDeg};
+        const Vec3 eulerRad = tr.orientation ? quatToEuler(*tr.orientation) : tr.rotation;
+        Vec3 rotDeg{float(eulerRad.x * kRadToDeg), float(eulerRad.y * kRadToDeg),
+                    float(eulerRad.z * kRadToDeg)};
         if (ui.vec3Field("tr_rot", "Rotation (deg)", rotDeg, 0.5f, 0.f)) {
-            tr.rotation = {rotDeg.x * kDegToRad, rotDeg.y * kDegToRad,
-                           rotDeg.z * kDegToRad};
+            tr.rotation = {float(rotDeg.x * kDegToRad), float(rotDeg.y * kDegToRad),
+                           float(rotDeg.z * kDegToRad)};
             tr.orientation.reset();
         }
         if (ui.lastItemEditStarted()) beginContinuous();
@@ -908,21 +934,9 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                 commitDiscrete("Change Primitive", before);
             }
         }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Visible", m.visible))
-                commitDiscrete("Toggle Visible", before);
-        }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Casts Shadow", m.castsShadow))
-                commitDiscrete("Toggle Shadow", before);
-        }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Double Sided", m.doubleSided))
-                commitDiscrete("Toggle Double Sided", before);
-        }
+        checkboxWithUndo("Visible", m.visible, "Toggle Visible");
+        checkboxWithUndo("Casts Shadow", m.castsShadow, "Toggle Shadow");
+        checkboxWithUndo("Double Sided", m.doubleSided, "Toggle Double Sided");
         ui.colorPicker("m_tint", "Tint", m.tint);
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Edit Tint");
@@ -1022,29 +1036,41 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                 commitDiscrete("Change Texture", before);
             }
             {
-                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                if (ui.checkbox("Procedural Relief", mat->proceduralRelief)) {
+                bool val = mat->proceduralRelief;
+                if (ui.checkbox("Procedural Relief", val)) {
+                    std::string before = recordUndo ? SceneSerializer::serializeEntity(e, assetRoot)
+                                                    : std::string{};
+                    mat->proceduralRelief = val;
                     m.material = mat;
                     commitDiscrete("Toggle Relief", before);
                 }
             }
             {
-                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                if (ui.checkbox("Triplanar", mat->triplanar)) {
+                bool val = mat->triplanar;
+                if (ui.checkbox("Triplanar", val)) {
+                    std::string before = recordUndo ? SceneSerializer::serializeEntity(e, assetRoot)
+                                                    : std::string{};
+                    mat->triplanar = val;
                     m.material = mat;
                     commitDiscrete("Toggle Triplanar", before);
                 }
             }
             {
-                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                if (ui.checkbox("Planar Water", mat->planarReflection)) {
+                bool val = mat->planarReflection;
+                if (ui.checkbox("Planar Water", val)) {
+                    std::string before = recordUndo ? SceneSerializer::serializeEntity(e, assetRoot)
+                                                    : std::string{};
+                    mat->planarReflection = val;
                     m.material = mat;
                     commitDiscrete("Toggle Planar Water", before);
                 }
             }
             {
-                std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                if (ui.checkbox("Packed MR Map", mat->metallicRoughnessPacked)) {
+                bool val = mat->metallicRoughnessPacked;
+                if (ui.checkbox("Packed MR Map", val)) {
+                    std::string before = recordUndo ? SceneSerializer::serializeEntity(e, assetRoot)
+                                                    : std::string{};
+                    mat->metallicRoughnessPacked = val;
                     m.material = mat;
                     commitDiscrete("Toggle Packed MR", before);
                 }
@@ -1155,17 +1181,16 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
         plPtr && ui.collapsingHeader("ch_light", "Point / Spot Light", openLight_)) {
         auto &pl = *plPtr;
         bool isSpot = pl.isSpot();
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.toggle("Spotlight Mode", isSpot)) {
-                if (isSpot)
-                    pl = PointLightComponent::spot(pl.color, pl.intensity, pl.range, {0, -1, 0});
-                else {
-                    pl.innerConeCos = -2.f;
-                    pl.outerConeCos = -2.f;
-                }
-                commitDiscrete("Toggle Spotlight", before);
+        if (ui.toggle("Spotlight Mode", isSpot)) {
+            std::string before =
+                recordUndo ? SceneSerializer::serializeEntity(e, assetRoot) : std::string{};
+            if (isSpot)
+                pl = PointLightComponent::spot(pl.color, pl.intensity, pl.range, {0, -1, 0});
+            else {
+                pl.innerConeCos = -2.f;
+                pl.outerConeCos = -2.f;
             }
+            commitDiscrete("Toggle Spotlight", before);
         }
         ui.colorPicker("pl_col", "Color", pl.color);
         if (ui.lastItemEditStarted()) beginContinuous();
@@ -1235,11 +1260,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                 if (ui.lastItemEditFinished()) finishContinuous("Edit Capsule Segment");
             }
         }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Is Trigger", col.isTrigger))
-                commitDiscrete("Toggle Trigger", before);
-        }
+        checkboxWithUndo("Is Trigger", col.isTrigger, "Toggle Trigger");
         if (ui.button("Remove Collider")) {
             std::string before = SceneSerializer::serializeEntity(e, assetRoot);
             e.remove<ColliderComponent>();
@@ -1251,18 +1272,28 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
     if (auto *rbPtr = e.tryGet<RigidBodyComponent>();
         rbPtr && ui.collapsingHeader("ch_rb", "RigidBody", openBody_)) {
         auto &rb = *rbPtr;
-        bool kinematic = rb.inverseMass <= 1e-9;
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Kinematic (Static)", kinematic)) {
-                rb.inverseMass = kinematic ? 0.0 : 1.0;
-                commitDiscrete("Toggle Kinematic", before);
-            }
+        static constexpr std::array<std::string_view, 3> kMotionTypes{"Static", "Kinematic",
+                                                                        "Dynamic"};
+        int motionIdx = std::clamp(int(rb.motion), 0, 2);
+        if (ui.dropdown("rb_motion", "Motion Type", motionIdx, kMotionTypes)) {
+            std::string before =
+                recordUndo ? SceneSerializer::serializeEntity(e, assetRoot) : std::string{};
+            rb.motion = MotionType(motionIdx);
+            if (rb.motion == MotionType::Dynamic)
+                rb.mass = std::max(0.001f, rb.mass);
+            rb.inverseMass =
+                (rb.motion == MotionType::Dynamic && rb.mass > 0.f) ? (1.0 / double(rb.mass)) : 0.0;
+            commitDiscrete("Change Motion Type", before);
         }
-        if (!kinematic) {
-            float mass = float(1.0 / std::max(1e-5, rb.inverseMass));
-            if (ui.dragFloat("rb_m", "Mass", mass, 0.1f, 0.05f, 10000.f, "%.2f"))
-                rb.inverseMass = 1.0 / std::max(0.05, double(mass));
+        if (rb.motion == MotionType::Dynamic) {
+            float mass = std::max(0.001f, rb.mass);
+            if (ui.dragFloat("rb_m", "Mass", mass, 0.1f, 0.001f, 10000.f, "%.3f")) {
+                rb.mass = std::max(0.001f, mass);
+                rb.inverseMass =
+                    (rb.motion == MotionType::Dynamic && rb.mass > 0.f)
+                        ? (1.0 / double(rb.mass))
+                        : 0.0;
+            }
             if (ui.lastItemEditStarted()) beginContinuous();
             if (ui.lastItemEditFinished()) finishContinuous("Edit Mass");
         }
@@ -1336,11 +1367,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
             else if (pIdx == 6) pt = ParticleEmitterComponent::magicAura();
             commitDiscrete("Particle Preset", before);
         }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Playing", pt.playing))
-                commitDiscrete("Toggle Particles", before);
-        }
+        checkboxWithUndo("Playing", pt.playing, "Toggle Particles");
         ui.beginRow(3, 26.f);
         if (ui.button("Burst"))
             pt.emitBurst(24);
@@ -1380,11 +1407,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
     if (auto *trPtr = e.tryGet<TrailComponent>();
         trPtr && ui.collapsingHeader("ch_tr_fx", "Ribbon Trail", openTrail_)) {
         auto &tr = *trPtr;
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Emitting", tr.emitting))
-                commitDiscrete("Toggle Trail", before);
-        }
+        checkboxWithUndo("Emitting", tr.emitting, "Toggle Trail");
         ui.dragFloat("tr_life", "Lifetime (s)", tr.lifetime, 0.05f, 0.05f, 30.f, "%.2f");
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Edit Trail Lifetime");
@@ -1437,16 +1460,8 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                     std::to_string(int(ta.worldWidth())) + "m x " +
                         std::to_string(int(ta.worldDepth())) + "m",
                     ui.theme().muted);
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Visible", tc.visible))
-                commitDiscrete("Toggle Terrain Visible", before);
-        }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Casts Shadow", tc.castsShadow))
-                commitDiscrete("Toggle Terrain Shadow", before);
-        }
+        checkboxWithUndo("Visible", tc.visible, "Toggle Terrain Visible");
+        checkboxWithUndo("Casts Shadow", tc.castsShadow, "Toggle Terrain Shadow");
         if (ui.button("Open Terrain Sculptor", 0.f, true)) {
             state.dock.showBottom = true;
             state.bottomTab = 2;
@@ -1497,21 +1512,9 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
         if (ui.lastItemEditStarted()) beginContinuous();
         if (ui.lastItemEditFinished()) finishContinuous("Edit Audio Pitch");
 
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Loop", as.loop))
-                commitDiscrete("Toggle Audio Loop", before);
-        }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Play on Start", as.playOnStart))
-                commitDiscrete("Toggle PlayOnStart", before);
-        }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Spatial 3D", as.spatial))
-                commitDiscrete("Toggle Spatial Audio", before);
-        }
+        checkboxWithUndo("Loop", as.loop, "Toggle Audio Loop");
+        checkboxWithUndo("Play on Start", as.playOnStart, "Toggle PlayOnStart");
+        checkboxWithUndo("Spatial 3D", as.spatial, "Toggle Spatial Audio");
         if (as.spatial) {
             ui.dragFloat("as_mind", "Min Distance", as.minDistance, 0.2f, 0.2f, 100.f, "%.1f");
             if (ui.lastItemEditStarted()) beginContinuous();
@@ -1532,11 +1535,7 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
     if (auto *scPtr = e.tryGet<ScriptComponent>();
         scPtr && ui.collapsingHeader("ins_script", "Script / Behavior", openScript_)) {
         auto &sc = *scPtr;
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.checkbox("Enabled", sc.enabled))
-                commitDiscrete("Toggle Script Enabled", before);
-        }
+        checkboxWithUndo("Enabled", sc.enabled, "Toggle Script Enabled");
         static constexpr std::array<std::string_view, 7> kBehPresets{
             "ScriptRules", "Spinner", "Floater", "ThirdPersonMover", "CharacterMover", "PatrolAgent",
             "Custom"};
@@ -1551,11 +1550,8 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                 commitDiscrete("Change Script Behavior", before);
             }
         }
-        {
-            std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-            if (ui.textInput("sc_id", "Behavior ID", sc.behaviorId, 64, "ScriptRules"))
-                commitDiscrete("Edit Behavior ID", before);
-        }
+        textInputWithUndo("sc_id", "Behavior ID", sc.behaviorId, 64, "ScriptRules",
+                          "Edit Behavior ID");
 
         if (sc.behaviorId == "ScriptRules" || !sc.rules.empty()) {
             if (ui.button("+ Add Rule")) {
@@ -1598,9 +1594,8 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                     if (ui.lastItemEditStarted()) beginContinuous();
                     if (ui.lastItemEditFinished()) finishContinuous("Edit Rule Interval");
                 } else if (r.trigger == ScriptTrigger::OnKeyPressed) {
-                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                    if (ui.textInput(pfx + "_k", "Key / Action", r.keyName, 32, "Space"))
-                        commitDiscrete("Edit Rule Key", before);
+                    textInputWithUndo(pfx + "_k", "Key / Action", r.keyName, 32, "Space",
+                                      "Edit Rule Key");
                 }
                 if (r.action == ScriptAction::Rotate || r.action == ScriptAction::Translate ||
                     r.action == ScriptAction::OscillateY || r.action == ScriptAction::SetVelocity) {
@@ -1615,9 +1610,8 @@ void EditorPanels::drawEntityInspector(UiContext &ui, Scene &scene, Entity e, Ed
                     if (ui.lastItemEditFinished()) finishContinuous("Edit Rule Value");
                 }
                 if (r.action == ScriptAction::LoadScene) {
-                    std::string before = SceneSerializer::serializeEntity(e, assetRoot);
-                    if (ui.textInput(pfx + "_s", "Target Scene", r.stringParam, 64, "Main"))
-                        commitDiscrete("Edit Target Scene", before);
+                    textInputWithUndo(pfx + "_s", "Target Scene", r.stringParam, 64, "Main",
+                                      "Edit Target Scene");
                 }
                 if (ui.button("Delete Rule #" + std::to_string(ri + 1)))
                     removeIdx = int(ri);
@@ -1801,9 +1795,13 @@ void EditorPanels::drawSceneInspector(UiContext &ui, Scene &scene, EditorState &
         if (ui.lastItemEditStarted()) beginSceneEdit();
         if (ui.lastItemEditFinished()) finishSceneEdit("Edit Ambient");
 
-        if (ui.checkbox("Shadows", l.shadows)) {
-            beginSceneEdit();
-            finishSceneEdit("Toggle Shadows");
+        {
+            bool val = l.shadows;
+            if (ui.checkbox("Shadows", val)) {
+                beginSceneEdit();
+                l.shadows = val;
+                finishSceneEdit("Toggle Shadows");
+            }
         }
         ui.slider("Exposure", l.post.exposure, 0.2f, 3.f, "%.2f");
         if (ui.lastItemEditStarted()) beginSceneEdit();
@@ -1816,13 +1814,21 @@ void EditorPanels::drawSceneInspector(UiContext &ui, Scene &scene, EditorState &
             l.post.toneMap = ToneMap(tmIdx);
             finishSceneEdit("Change Tone Map");
         }
-        if (ui.checkbox("Bloom", l.post.bloom)) {
-            beginSceneEdit();
-            finishSceneEdit("Toggle Bloom");
+        {
+            bool val = l.post.bloom;
+            if (ui.checkbox("Bloom", val)) {
+                beginSceneEdit();
+                l.post.bloom = val;
+                finishSceneEdit("Toggle Bloom");
+            }
         }
-        if (ui.checkbox("Ambient Occlusion", l.post.ambientOcclusion)) {
-            beginSceneEdit();
-            finishSceneEdit("Toggle SSAO");
+        {
+            bool val = l.post.ambientOcclusion;
+            if (ui.checkbox("Ambient Occlusion", val)) {
+                beginSceneEdit();
+                l.post.ambientOcclusion = val;
+                finishSceneEdit("Toggle SSAO");
+            }
         }
     }
 }
@@ -2489,9 +2495,20 @@ void EditorPanels::drawEffectsPostFx(UiContext &ui, Scene &scene, EditorState &s
 
     ui.beginRow(4, 28.f);
     {
-        SceneLighting before = scene.lighting;
-        if (ui.checkbox("SSR", p.ssrEnabled) || ui.checkbox("Vignette", p.vignetteEnabled) ||
-            ui.checkbox("TAA", p.taaEnabled) || ui.checkbox("DoF", p.dofEnabled)) {
+        bool ssr = p.ssrEnabled;
+        bool vig = p.vignetteEnabled;
+        bool taa = p.taaEnabled;
+        bool dof = p.dofEnabled;
+        bool cSsr = ui.checkbox("SSR", ssr);
+        bool cVig = ui.checkbox("Vignette", vig);
+        bool cTaa = ui.checkbox("TAA", taa);
+        bool cDof = ui.checkbox("DoF", dof);
+        if (cSsr || cVig || cTaa || cDof) {
+            SceneLighting before = scene.lighting;
+            p.ssrEnabled = ssr;
+            p.vignetteEnabled = vig;
+            p.taaEnabled = taa;
+            p.dofEnabled = dof;
             if (recordUndo) {
                 undo.pushAlreadyExecuted(std::make_unique<SceneSettingsCommand>(
                     "Toggle Filament PostFX", before, scene.rig, scene.cameraTarget, scene.lighting,
@@ -2597,9 +2614,13 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
 
         ui.beginRow(4, 26.f);
         {
-            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
-            if (ui.checkbox("Playing", pt.playing))
+            bool val = pt.playing;
+            if (ui.checkbox("Playing", val)) {
+                std::string before =
+                    recordUndo ? SceneSerializer::serializeEntity(sel, assetRoot) : std::string{};
+                pt.playing = val;
                 commitDiscrete("Toggle Particles", before);
+            }
         }
         if (ui.button("Emit Burst (24)", 0.f, true))
             pt.emitBurst(24);
@@ -2711,14 +2732,22 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
         bool c2 = ui.lastItemEditFinished();
 
         {
-            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
-            if (ui.checkbox("Velocity Stretch", pt.stretchWithVelocity))
+            bool val = pt.stretchWithVelocity;
+            if (ui.checkbox("Velocity Stretch", val)) {
+                std::string before =
+                    recordUndo ? SceneSerializer::serializeEntity(sel, assetRoot) : std::string{};
+                pt.stretchWithVelocity = val;
                 commitDiscrete("Toggle Velocity Stretch", before);
+            }
         }
         {
-            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
-            if (ui.checkbox("Floor Bounce", pt.bounceFloor))
+            bool val = pt.bounceFloor;
+            if (ui.checkbox("Floor Bounce", val)) {
+                std::string before =
+                    recordUndo ? SceneSerializer::serializeEntity(sel, assetRoot) : std::string{};
+                pt.bounceFloor = val;
                 commitDiscrete("Toggle Floor Bounce", before);
+            }
         }
         ui.endRow();
         if (c1 || c2) finishContinuous("Edit Particle Colors");
@@ -2745,9 +2774,13 @@ void EditorPanels::drawEffectsParticlesTrails(UiContext &ui, Scene &scene, Edito
 
         ui.beginRow(4, 28.f);
         {
-            std::string before = SceneSerializer::serializeEntity(sel, assetRoot);
-            if (ui.checkbox("Emitting", tr.emitting))
+            bool val = tr.emitting;
+            if (ui.checkbox("Emitting", val)) {
+                std::string before =
+                    recordUndo ? SceneSerializer::serializeEntity(sel, assetRoot) : std::string{};
+                tr.emitting = val;
                 commitDiscrete("Toggle Trail Emitting", before);
+            }
         }
         {
             static constexpr std::array<std::string_view, 2> kBld{"Alpha", "Additive"};

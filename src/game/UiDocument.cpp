@@ -17,6 +17,56 @@ constexpr std::size_t kMaxUiJsonBytes = 8ull * 1024ull * 1024ull;
 constexpr std::size_t kMaxUiNodes = 8192u;
 constexpr int kMaxUiDepth = 64;
 
+bool isSafeSliderFormat(std::string_view fmt) {
+    if (fmt.empty())
+        return false;
+    bool hasSpec = false;
+    std::size_t i = 0;
+    const std::size_t n = fmt.size();
+    while (i < n) {
+        if (fmt[i] != '%') {
+            ++i;
+            continue;
+        }
+        if (i + 1 >= n)
+            return false;
+        if (fmt[i + 1] == '%') {
+            i += 2;
+            continue;
+        }
+        if (hasSpec)
+            return false;
+        hasSpec = true;
+        ++i;
+        while (i < n && (fmt[i] == '+' || fmt[i] == '-' || fmt[i] == ' ' || fmt[i] == '#' ||
+                         fmt[i] == '0')) {
+            ++i;
+        }
+        int widthDigits = 0;
+        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+            if (++widthDigits > 2)
+                return false;
+            ++i;
+        }
+        if (i < n && fmt[i] == '.') {
+            ++i;
+            int precDigits = 0;
+            while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+                if (++precDigits > 2)
+                    return false;
+                ++i;
+            }
+        }
+        if (i >= n)
+            return false;
+        char c = fmt[i];
+        if (c != 'f' && c != 'F' && c != 'e' && c != 'E' && c != 'g' && c != 'G' && c != 'd')
+            return false;
+        ++i;
+    }
+    return true;
+}
+
 bool isSafeRelativeAssetPath(std::string_view raw) {
     if (raw.empty())
         return false;
@@ -211,6 +261,8 @@ bool parseNode(const nlohmann::json &j, UiNode &out, std::size_t &totalNodes, in
     readStr("font", out.fontRef);
     readStr("texture", out.textureRef);
     readStr("format", out.format);
+    if (!out.format.empty() && !isSafeSliderFormat(out.format))
+        out.format = "%.2f";
 
     if (const auto *v = jGet(j, "anchor"); v && v->is_string())
         out.anchor = parseAnchor(v->get<std::string>());
@@ -914,9 +966,10 @@ void UiDocument::drawNode(UiContext &ui, const UiNode &node, const UiBindings &b
     }
     case UiNodeType::Slider: {
         float v = resolveFloat();
+        const char *safeFmt =
+            (!node.format.empty() && isSafeSliderFormat(node.format)) ? node.format.c_str() : "%.2f";
         ui.pushId(nodeKey);
-        if (ui.slider(node.label, v, node.minValue, node.maxValue,
-                      node.format.empty() ? "%.2f" : node.format.c_str(), node.step))
+        if (ui.slider(node.label, v, node.minValue, node.maxValue, safeFmt, node.step))
             commitFloat(v);
         ui.popId();
         break;

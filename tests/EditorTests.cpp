@@ -21,6 +21,7 @@
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -46,7 +47,8 @@ void testSceneAndSerializerM1() {
 
     Entity a = s.spawnWithId(10, "Root", {1, 2, 3});
     {
-        MeshComponent mc{PrimitiveFactory::createCube()};
+        MeshComponent mc{};
+        mc.asset = PrimitiveFactory::createCube();
         mc.sourceTag = "cube";
         mc.maxDrawDistance = 120.f;
         mc.shadowMaxDistance = 60.f;
@@ -173,12 +175,20 @@ void testViewportPicker() {
     // Collider-less non-uniformly scaled cube at origin
     Entity cube = s.spawn("ScaledCube", {0, 0, 0});
     cube.transform().scale = {2.0, 0.5, 1.5};
-    cube.emplace<MeshComponent>(PrimitiveFactory::createCube());
+    {
+        MeshComponent mc{};
+        mc.asset = PrimitiveFactory::createCube();
+        cube.emplace<MeshComponent>(std::move(mc));
+    }
 
     // Negative-scale mesh behind it
     Entity neg = s.spawn("NegMesh", {0, 0, -4});
     neg.transform().scale = {-1.0, 1.0, 1.0};
-    neg.emplace<MeshComponent>(PrimitiveFactory::createCube());
+    {
+        MeshComponent mc{};
+        mc.asset = PrimitiveFactory::createCube();
+        neg.emplace<MeshComponent>(std::move(mc));
+    }
 
     ViewportPicker picker;
     auto sp = cam.worldToScreen({0, 0, 0}, vp);
@@ -299,7 +309,8 @@ void testUiDockAndEditorPanels() {
     // Frame 2: Selected entity inspector smoke (test every component type)
     Entity full = s.spawn("FullEntity", {0, 1, 0});
     {
-        MeshComponent mc{PrimitiveFactory::createCube()};
+        MeshComponent mc{};
+        mc.asset = PrimitiveFactory::createCube();
         mc.material = MaterialAsset::metal();
         full.emplace<MeshComponent>(std::move(mc));
     }
@@ -1006,6 +1017,466 @@ void testPhase6PureCppScripting() {
           "Phase6 built-in CharacterMover/PatrolAgent and SOS_REGISTER_BEHAVIOR register cleanly");
 }
 
+void testWaveA1StudioAndUiRegressions() {
+    // 1. B10: Slider format-string security (UiContext + UiDocument)
+    {
+        UiContext ui;
+        UiInput in{};
+        in.windowWidth = 640.f;
+        in.windowHeight = 480.f;
+
+        auto drawSliderText = [&](const char *fmt, float val) -> std::string {
+            HudCanvas c;
+            ui.beginFrame(c, in);
+            ui.beginPanel("fmt_p", 10.f, 10.f, 300.f, 120.f);
+            float v = val;
+            ui.slider("Val", v, 0.f, 100.f, fmt);
+            ui.endPanel();
+            ui.endFrame();
+            std::string found;
+            for (const auto &it : c.items) {
+                if (it.kind == HudItemKind::Text && it.label != "Val")
+                    found = it.label;
+            }
+            return found;
+        };
+
+        check(drawSliderText("%.1f%%", 12.34f) == "12.3%",
+              "Slider safely formats %.1f%% with literal percent suffix");
+        check(drawSliderText("%.2f m", 3.5f) == "3.50 m",
+              "Slider safely formats %.2f m with literal suffix");
+        check(drawSliderText("%p", 1.5f) == "1.50",
+              "Slider rejects unsafe %p format specifier and falls back to %.2f");
+        check(drawSliderText("%s%s%n%x", 1.5f) == "1.50",
+              "Slider rejects malicious %s%s%n%x format string and falls back to %.2f");
+
+        auto parsed = UiDocument::parse(R"({
+            "nodes": [
+                { "type": "panel", "id": "p", "w": 300, "h": 140, "children": [
+                    { "type": "slider", "id": "s_bad", "label": "Bad", "value": 2.5, "min": 0, "max": 10, "format": "%s%s%n%x" },
+                    { "type": "slider", "id": "s_ok", "label": "Ok", "value": 12.34, "min": 0, "max": 100, "format": "%.1f%%" }
+                ]}
+            ]
+        })");
+        check(parsed && parsed.document != nullptr, "UiDocument parses slider test JSON");
+        HudCanvas docCanvas;
+        ui.beginFrame(docCanvas, in);
+        parsed.document->draw(ui);
+        ui.endFrame();
+        bool sawSafeFallback = false;
+        bool sawPct = false;
+        for (const auto &it : docCanvas.items) {
+            if (it.kind == HudItemKind::Text) {
+                if (it.label == "2.50")
+                    sawSafeFallback = true;
+                if (it.label == "12.3%")
+                    sawPct = true;
+            }
+        }
+        check(sawSafeFallback && sawPct,
+              "UiDocument slider validates format string and falls back safely");
+    }
+
+    // 2. AssetPaths::resolveWithin trailing-slash safety & traversal rejection
+    {
+        auto tmpDir = std::filesystem::temp_directory_path() / "sos_a1_assetpaths_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir / "sub", ec);
+
+        std::string baseTrailing = AssetPaths::pathToUtf8(tmpDir) + "/";
+        auto dotRes = AssetPaths::resolveWithin(AssetPaths::utf8ToPath(baseTrailing), ".");
+        check(dotRes.has_value(),
+              "resolveWithin handles trailing slash on existing baseDir when rel is '.'");
+        auto subRes = AssetPaths::resolveWithin(AssetPaths::utf8ToPath(baseTrailing), "sub/tex.png");
+        check(subRes.has_value(),
+              "resolveWithin handles trailing slash on existing baseDir for relative child");
+
+        std::string missingTrailing = AssetPaths::pathToUtf8(tmpDir / "missing_base") + "/";
+        auto missDot = AssetPaths::resolveWithin(AssetPaths::utf8ToPath(missingTrailing), ".");
+        check(missDot.has_value(),
+              "resolveWithin handles trailing slash on non-existent baseDir safely");
+
+        check(!AssetPaths::resolveWithin(tmpDir, "../escape.png").has_value(),
+              "resolveWithin rejects parent traversal");
+        check(!AssetPaths::resolveWithin(tmpDir, "/etc/passwd").has_value(),
+              "resolveWithin rejects absolute path");
+        check(!AssetPaths::resolveWithin(tmpDir, "%2e%2e/escape.png", true).has_value(),
+              "resolveWithin rejects URI-encoded traversal");
+        check(!AssetPaths::resolveWithin(tmpDir, "C:\\foo.png").has_value(),
+              "resolveWithin rejects drive-prefixed path");
+
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    // 3. B12: RigidBody mass + inverseMass + MotionType::Kinematic in Inspector
+    {
+        EditorScene s;
+        s.buildBlank();
+        Entity bodyEnt = s.spawn("BodyEnt", {0, 2, 0});
+        auto &rb = bodyEnt.emplace<RigidBodyComponent>();
+        rb.motion = MotionType::Dynamic;
+        rb.mass = 2.0f;
+        rb.inverseMass = 0.5;
+
+        EditorState state;
+        state.selectedId = bodyEnt.id();
+        UndoStack undo;
+        EditorCamera cam;
+        EditorPanels panels;
+        UiContext ui;
+
+        auto textCenter = [](const HudCanvas::Item &t) -> Vec2 {
+            float tw = HudCanvas::measureTextWidth(t.label, t.scale, t.font);
+            float th = HudCanvas::measureTextHeight(t.scale, t.font);
+            return {t.x + tw * 0.5f, t.y + th * 0.5f};
+        };
+
+        auto findItemRightOfLabel = [&](const HudCanvas &c, std::string_view lbl,
+                                        HudItemKind kind) -> UiRect {
+            for (const auto &t : c.items) {
+                if (t.kind == HudItemKind::Text && t.label == lbl) {
+                    Vec2 tc = textCenter(t);
+                    for (const auto &r : c.items) {
+                        if (r.kind == kind && r.x > t.x &&
+                            std::abs((r.y + r.h * 0.5f) - tc.y) < 14.f) {
+                            return {r.x, r.y, r.w, r.h};
+                        }
+                    }
+                }
+            }
+            return {};
+        };
+
+        UiInput in{};
+        in.windowWidth = 1440.f;
+        in.windowHeight = 900.f;
+        HudCanvas c1;
+        ui.beginFrame(c1, in);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        // Check Motion Type dropdown exists and Mass field exists
+        bool hasMotionLabel = false;
+        for (const auto &it : c1.items) {
+            if (it.kind == HudItemKind::Text && it.label == "Motion Type")
+                hasMotionLabel = true;
+        }
+        check(hasMotionLabel, "RigidBody inspector exposes Motion Type dropdown");
+
+        UiRect massRect = findItemRightOfLabel(c1, "Mass", HudItemKind::RoundedRect);
+        check(massRect.w > 1.f, "RigidBody inspector renders Mass dragFloat");
+
+        // Drag Mass field to change mass -> both rb.mass and rb.inverseMass must sync
+        UiInput dragIn = in;
+        dragIn.mouseX = massRect.x + massRect.w * 0.5f;
+        dragIn.mouseY = massRect.y + massRect.h * 0.5f;
+        dragIn.mouseDown = true;
+        dragIn.mousePressed = true;
+        HudCanvas c2;
+        ui.beginFrame(c2, dragIn);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        dragIn.mousePressed = false;
+        dragIn.mouseX += 25.f;
+        HudCanvas c3;
+        ui.beginFrame(c3, dragIn);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        dragIn.mouseDown = false;
+        dragIn.mouseReleased = true;
+        HudCanvas c4;
+        ui.beginFrame(c4, dragIn);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        check(rb.mass > 2.5f && std::abs(rb.inverseMass - (1.0 / double(rb.mass))) < 1e-6,
+              "Editing RigidBody Mass updates rb.mass and keeps rb.inverseMass synchronized");
+
+        // Switch Motion Type to Kinematic via dropdown
+        UiRect motionRect = findItemRightOfLabel(c1, "Motion Type", HudItemKind::RoundedRect);
+        check(motionRect.w > 1.f, "Motion Type dropdown rect located");
+        UiInput clickDrop = in;
+        clickDrop.mouseX = motionRect.x + motionRect.w * 0.5f;
+        clickDrop.mouseY = motionRect.y + motionRect.h * 0.5f;
+        clickDrop.mouseDown = true;
+        clickDrop.mousePressed = true;
+        HudCanvas cDrop1;
+        ui.beginFrame(cDrop1, clickDrop);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        clickDrop.mouseDown = false;
+        clickDrop.mousePressed = false;
+        clickDrop.mouseReleased = true;
+        HudCanvas cDrop2;
+        ui.beginFrame(cDrop2, clickDrop);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        // Find "Kinematic" popup item in overlayLayers
+        Vec2 kinCenter{};
+        bool foundKin = false;
+        for (const auto &[layer, vec] : cDrop2.overlayLayers) {
+            (void)layer;
+            for (const auto &it : vec) {
+                if (it.kind == HudItemKind::Text && it.label == "Kinematic") {
+                    kinCenter = textCenter(it);
+                    foundKin = true;
+                }
+            }
+        }
+        check(foundKin, "Motion Type dropdown lists Kinematic option");
+
+        UiInput pickKin = in;
+        pickKin.mouseX = kinCenter.x;
+        pickKin.mouseY = kinCenter.y;
+        pickKin.mouseDown = true;
+        pickKin.mousePressed = true;
+        HudCanvas cDrop3;
+        ui.beginFrame(cDrop3, pickKin);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        pickKin.mouseDown = false;
+        pickKin.mousePressed = false;
+        pickKin.mouseReleased = true;
+        HudCanvas cDrop4;
+        ui.beginFrame(cDrop4, pickKin);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        check(rb.motion == MotionType::Kinematic && rb.inverseMass == 0.0,
+              "Switching MotionType to Kinematic updates rb.motion and sets inverseMass=0");
+    }
+
+    // 4. Transform Inspector quaternion preservation & display when unedited
+    {
+        EditorScene s;
+        s.buildBlank();
+        Entity qEnt = s.spawn("QuatNode", {0, 0, 0});
+        Quat q = glm::angleAxis(0.8f, glm::normalize(Vec3{0.2f, 0.9f, 0.4f}));
+        qEnt.transform().orientation = q;
+        qEnt.transform().rotation = {0.f, 0.f, 0.f};
+
+        EditorState state;
+        state.selectedId = qEnt.id();
+        UndoStack undo;
+        EditorCamera cam;
+        EditorPanels panels;
+        UiContext ui;
+        UiInput in{};
+        in.windowWidth = 1440.f;
+        in.windowHeight = 900.f;
+
+        HudCanvas c;
+        for (int i = 0; i < 3; ++i) {
+            c = HudCanvas{};
+            ui.beginFrame(c, in);
+            panels.draw(ui, s, state, undo, cam);
+            ui.endFrame();
+        }
+        check(qEnt.transform().orientation.has_value() &&
+                  std::abs(qEnt.transform().orientation->w - q.w) < 1e-6f &&
+                  std::abs(qEnt.transform().orientation->x - q.x) < 1e-6f &&
+                  std::abs(qEnt.transform().orientation->y - q.y) < 1e-6f &&
+                  std::abs(qEnt.transform().orientation->z - q.z) < 1e-6f,
+              "Transform inspector preserves tr.orientation on idle frames");
+        check(length(qEnt.transform().rotation) < 1e-6f,
+              "Transform inspector does not overwrite tr.rotation when unedited");
+
+        Vec3 expDeg = quatToEuler(q) * float(180.0 / pi);
+        char expX[32]{};
+        std::snprintf(expX, sizeof(expX), "%.2f", double(expDeg.x));
+        bool sawQuatEulerX = false;
+        for (const auto &it : c.items) {
+            if (it.kind == HudItemKind::Text && it.label == expX)
+                sawQuatEulerX = true;
+        }
+        check(sawQuatEulerX,
+              "Transform inspector displays Euler degrees derived from tr.orientation");
+    }
+
+    // 5. Rename Entity Undo/Redo correctness + Scene checkbox Undo + View->Wireframe
+    {
+        EditorScene s;
+        s.buildBlank();
+        Entity ent = s.spawn("Alpha", {0, 0, 0});
+        EditorState state;
+        state.selectedId = ent.id();
+        UndoStack undo;
+        EditorCamera cam;
+        EditorPanels panels;
+        UiContext ui;
+        UiInput in{};
+        in.windowWidth = 1440.f;
+        in.windowHeight = 900.f;
+
+        auto textCenter = [](const HudCanvas::Item &t) -> Vec2 {
+            float tw = HudCanvas::measureTextWidth(t.label, t.scale, t.font);
+            float th = HudCanvas::measureTextHeight(t.scale, t.font);
+            return {t.x + tw * 0.5f, t.y + th * 0.5f};
+        };
+
+        HudCanvas c1;
+        ui.beginFrame(c1, in);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        UiRect nameField{};
+        for (const auto &t : c1.items) {
+            if (t.kind == HudItemKind::Text && t.label == "Name") {
+                Vec2 tc = textCenter(t);
+                for (const auto &r : c1.items) {
+                    if (r.kind == HudItemKind::RoundedRect && r.x > t.x &&
+                        std::abs((r.y + r.h * 0.5f) - tc.y) < 14.f) {
+                        nameField = {r.x, r.y, r.w, r.h};
+                        break;
+                    }
+                }
+            }
+        }
+        check(nameField.w > 1.f, "Located Name textInput rect in Inspector");
+
+        // Click to focus
+        UiInput f1 = in;
+        f1.mouseX = nameField.x + nameField.w * 0.5f;
+        f1.mouseY = nameField.y + nameField.h * 0.5f;
+        f1.mouseDown = true;
+        f1.mousePressed = true;
+        HudCanvas c2;
+        ui.beginFrame(c2, f1);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        // Type "2" -> "Alpha2"
+        UiInput f2 = in;
+        f2.textEntered = "2";
+        HudCanvas c3;
+        ui.beginFrame(c3, f2);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        // Commit with Enter
+        UiInput f3 = in;
+        f3.keyEnter = true;
+        HudCanvas c4;
+        ui.beginFrame(c4, f3);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        check(ent.name() == "Alpha2", "Rename Entity updates entity name to Alpha2");
+        check(undo.canUndo(), "Rename Entity pushes an Undo command");
+        check(undo.undo(s) && ent.name() == "Alpha",
+              "Undo restores entity name back to Alpha");
+        check(undo.redo(s) && ent.name() == "Alpha2",
+              "Redo restores entity name back to Alpha2");
+
+        // Scene Settings Shadows checkbox Undo
+        state.selectedId = 0;
+        undo.clear();
+        bool origShadows = s.lighting.shadows;
+        HudCanvas sc1;
+        ui.beginFrame(sc1, in);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        Vec2 shPos{};
+        bool foundShadows = false;
+        for (const auto &t : sc1.items) {
+            if (t.kind == HudItemKind::Text && t.label == "Shadows") {
+                shPos = textCenter(t);
+                foundShadows = true;
+                break;
+            }
+        }
+        check(foundShadows, "Located Shadows checkbox in Scene Inspector");
+        UiInput shClick = in;
+        shClick.mouseX = shPos.x;
+        shClick.mouseY = shPos.y;
+        shClick.mouseDown = true;
+        shClick.mousePressed = true;
+        HudCanvas sc2;
+        ui.beginFrame(sc2, shClick);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+        shClick.mouseDown = false;
+        shClick.mousePressed = false;
+        shClick.mouseReleased = true;
+        HudCanvas sc3;
+        ui.beginFrame(sc3, shClick);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+        check(s.lighting.shadows != origShadows && undo.canUndo(),
+              "Scene Shadows checkbox toggles lighting and pushes Undo command");
+        check(undo.undo(s) && s.lighting.shadows == origShadows,
+              "Undo restores Scene Shadows state");
+
+        // View -> Wireframe toggles ViewportShadingMode::Wireframe
+        Vec2 viewPos{};
+        bool foundView = false;
+        for (const auto &it : sc1.items) {
+            if (it.kind == HudItemKind::Text && it.label == "View") {
+                viewPos = textCenter(it);
+                foundView = true;
+                break;
+            }
+        }
+        check(foundView, "Located View menu item");
+        UiInput openView = in;
+        openView.mouseX = viewPos.x;
+        openView.mouseY = viewPos.y;
+        openView.mouseDown = true;
+        openView.mousePressed = true;
+        HudCanvas vm1;
+        ui.beginFrame(vm1, openView);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        openView.mouseDown = false;
+        openView.mousePressed = false;
+        openView.mouseReleased = true;
+        HudCanvas vm2;
+        ui.beginFrame(vm2, openView);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        Vec2 wirePos{};
+        bool foundWire = false;
+        for (const auto &[layer, vec] : vm2.overlayLayers) {
+            (void)layer;
+            for (const auto &it : vec) {
+                if (it.kind == HudItemKind::Text && it.label == "Wireframe") {
+                    wirePos = textCenter(it);
+                    foundWire = true;
+                }
+            }
+        }
+        check(foundWire, "View menu lists Wireframe option");
+        UiInput pickWire = in;
+        pickWire.mouseX = wirePos.x;
+        pickWire.mouseY = wirePos.y;
+        pickWire.mouseDown = true;
+        pickWire.mousePressed = true;
+        HudCanvas vm3;
+        ui.beginFrame(vm3, pickWire);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+
+        pickWire.mouseDown = false;
+        pickWire.mousePressed = false;
+        pickWire.mouseReleased = true;
+        HudCanvas vm4;
+        ui.beginFrame(vm4, pickWire);
+        panels.draw(ui, s, state, undo, cam);
+        ui.endFrame();
+        check(state.wireframe && state.shadingMode == ViewportShadingMode::Wireframe,
+              "View -> Wireframe toggles shadingMode to Wireframe");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1022,6 +1493,7 @@ int main() {
         testMilestone5ScriptingRuntimeAndExport();
         testPhase4StudioV2PresetsAndRoboto();
         testPhase6PureCppScripting();
+        testWaveA1StudioAndUiRegressions();
         std::cout << "PASS SosEditorTests (" << passed << " checks)\n";
         return 0;
     } catch (const std::exception &ex) {
