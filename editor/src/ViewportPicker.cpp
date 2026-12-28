@@ -1,4 +1,7 @@
 #include "editor/ViewportPicker.hpp"
+#include "assets/AssetPaths.hpp"
+#include "assets/ModelLoader.hpp"
+#include "scene/CharacterControllerComponent.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -58,7 +61,16 @@ bool isHelperIconEntity(const Entity &e) {
         e.has<TrailComponent>())
         return true;
     return !e.has<MeshComponent>() && !e.has<SkinnedMeshComponent>() &&
-           !e.has<InstancedMeshComponent>();
+           !e.has<InstancedMeshComponent>() && !e.has<GltfModelComponent>() &&
+           !e.has<CharacterControllerComponent>() && !e.has<TerrainComponent>();
+}
+
+std::pair<Vec3, Vec3> padLocalAabb(Vec3 lo, Vec3 hi) {
+    constexpr float kMinPad = 1e-3f;
+    if (hi.x - lo.x < kMinPad) { lo.x -= kMinPad; hi.x += kMinPad; }
+    if (hi.y - lo.y < kMinPad) { lo.y -= kMinPad; hi.y += kMinPad; }
+    if (hi.z - lo.z < kMinPad) { lo.z -= kMinPad; hi.z += kMinPad; }
+    return {lo, hi};
 }
 
 } // namespace
@@ -78,12 +90,28 @@ std::pair<Vec3, Vec3> ViewportPicker::meshLocalBounds(const Mesh &mesh) const {
         hi.y = std::max(hi.y, v.y);
         hi.z = std::max(hi.z, v.z);
     }
-    constexpr double kMinPad = 1e-3;
-    if (hi.x - lo.x < kMinPad) { lo.x -= kMinPad; hi.x += kMinPad; }
-    if (hi.y - lo.y < kMinPad) { lo.y -= kMinPad; hi.y += kMinPad; }
-    if (hi.z - lo.z < kMinPad) { lo.z -= kMinPad; hi.z += kMinPad; }
-    localAabbCache_.emplace(&mesh, std::make_pair(lo, hi));
-    return {lo, hi};
+    auto padded = padLocalAabb(lo, hi);
+    localAabbCache_.emplace(&mesh, padded);
+    return padded;
+}
+
+std::pair<Vec3, Vec3> ViewportPicker::gltfLocalBounds(const std::string &path) const {
+    static constexpr std::pair<Vec3, Vec3> kFallback{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+    if (path.empty())
+        return kFallback;
+    if (auto it = gltfAabbCache_.find(path); it != gltfAabbCache_.end())
+        return it->second;
+
+    std::pair<Vec3, Vec3> bounds = kFallback;
+    // Note: Wave B2 can swap in extractGltfGeometry bounds here directly.
+    if (auto res = ModelLoader::loadGltf(AssetPaths::utf8ToPath(path)); res && res.value) {
+        const Vec3 &bMin = res.value->boundsMin;
+        const Vec3 &bMax = res.value->boundsMax;
+        if (bMax.x > bMin.x || bMax.y > bMin.y || bMax.z > bMin.z)
+            bounds = padLocalAabb(bMin, bMax);
+    }
+    gltfAabbCache_.emplace(path, bounds);
+    return bounds;
 }
 
 PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, double localX,
@@ -145,6 +173,40 @@ PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, dou
                             bestMeshId = e.uuid();
                         }
                     }
+                }
+            }
+        } else if (const auto *gm = e.tryGet<GltfModelComponent>()) {
+            auto [lo, hi] = gltfLocalBounds(gm->path);
+            Mat4 inv = inverseAffine(wt.toMat4());
+            Vec3 origL = transformPoint(inv, r.origin);
+            Vec3 dirL = transformVector(inv, r.direction);
+            double boxT = 0.0;
+            if (raySlabAabb(origL, dirL, lo, hi, bestMeshT, boxT)) {
+                bestMeshT = boxT;
+                bestMeshId = e.uuid();
+            }
+        } else if (const auto *cc = e.tryGet<CharacterControllerComponent>()) {
+            const float rad = std::max(0.05f, cc->radius);
+            const float ht = std::max(rad * 2.f, cc->height);
+            Vec3 lo{-rad, 0.0f, -rad};
+            Vec3 hi{rad, ht, rad};
+            Mat4 inv = inverseAffine(wt.toMat4());
+            Vec3 origL = transformPoint(inv, r.origin);
+            Vec3 dirL = transformVector(inv, r.direction);
+            double boxT = 0.0;
+            if (raySlabAabb(origL, dirL, lo, hi, bestMeshT, boxT)) {
+                bestMeshT = boxT;
+                bestMeshId = e.uuid();
+            }
+        }
+
+        if (const auto *tc = e.tryGet<TerrainComponent>();
+            tc && tc->visible && tc->asset && tc->asset->valid()) {
+            Ray localRay{r.origin - wt.position, r.direction};
+            if (auto h = tc->asset->raycastLocal(localRay, bestMeshT)) {
+                if (h->distance < bestMeshT) {
+                    bestMeshT = h->distance;
+                    bestMeshId = e.uuid();
                 }
             }
         }

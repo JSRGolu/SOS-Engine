@@ -161,7 +161,9 @@ target_sources(SosCore PRIVATE
     src/assets/TextureLoader.cpp src/assets/FontLoader.cpp src/assets/ModelAsset.cpp src/assets/ObjLoader.cpp src/assets/GltfLoader.cpp
     src/mesh/PrimitiveFactory.cpp
     src/render/CameraRig.cpp src/render/DebugDraw.cpp
-    src/game/HudCanvas.cpp src/game/UiContext.cpp src/game/UiDockLayout.cpp src/game/UiDocument.cpp
+    src/game/HudCanvas.cpp src/game/UiContext.cpp
+    src/game/ui/UiLayout.cpp src/game/ui/UiWidgets.cpp src/game/ui/UiTextInput.cpp
+    src/game/UiDockLayout.cpp src/game/UiDocument.cpp
     src/game/DataDrivenScene.cpp src/game/SettingsMenu.cpp src/game/SettingsCodec.cpp src/input/InputMap.cpp)
 target_compile_features(SosCore PUBLIC cxx_std_20)
 target_include_directories(SosCore PUBLIC include)
@@ -260,7 +262,17 @@ if(SOS_BUILD_EDITOR)
         editor/src/TerrainBrushTool.cpp
         editor/src/DebugVisualizer.cpp
         editor/src/ProjectExporter.cpp
-        editor/src/EditorPanels.cpp)
+        editor/src/EditorPanels.cpp
+        editor/src/panels/MenuAndToolbarPanel.cpp
+        editor/src/panels/HierarchyPanel.cpp
+        editor/src/panels/ViewportPanel.cpp
+        editor/src/panels/InspectorPanel.cpp
+        editor/src/panels/InspectorComponents.cpp
+        editor/src/panels/AssetBrowserPanel.cpp
+        editor/src/panels/TerrainPanel.cpp
+        editor/src/panels/UiDesignerPanel.cpp
+        editor/src/panels/SceneSettingsPanel.cpp
+        editor/src/panels/EffectsPanel.cpp)
     target_include_directories(SosEditorLib PUBLIC editor/include)
     target_link_libraries(SosEditorLib PUBLIC SosCore)
     sos_apply_build_options(SosEditorLib)

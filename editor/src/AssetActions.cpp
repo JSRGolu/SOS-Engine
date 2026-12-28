@@ -56,16 +56,29 @@ std::uint64_t spawnModelAsset(Scene &scene, UndoStack &undo, EditorState &state,
                               const ProjectWorkspace &ws, AssetCache &assets,
                               std::string_view relPath, Vec3 spawnPos, std::uint64_t parentId) {
     auto fullPath = ws.resolvePath(relPath);
-    auto res = assets.model(fullPath);
-    if (!res || !res.value)
-        return 0;
+    std::string ext = AssetPaths::pathToUtf8(fullPath.extension());
+    for (char &c : ext)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
 
     std::string relNorm = ws.makeRelative(AssetPaths::pathToUtf8(fullPath));
     std::string name = AssetPaths::pathToUtf8(fullPath.stem());
     if (name.empty())
         name = "Model";
 
-    Entity root = res.value->spawnInto(scene, name, spawnPos, relNorm);
+    Entity root;
+    if (ext == ".glb" || ext == ".gltf") {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(fullPath, ec))
+            return 0;
+        root = scene.spawn(name, spawnPos);
+        root.emplace<GltfModelComponent>(GltfModelComponent{relNorm, 0, true, true, 1.0f, 0.0f});
+    } else {
+        auto res = assets.model(fullPath);
+        if (!res || !res.value)
+            return 0;
+        root = res.value->spawnInto(scene, name, spawnPos, relNorm);
+    }
+
     std::uint64_t rootId = root.uuid();
     if (parentId != 0 && scene.find(parentId)) {
         try {

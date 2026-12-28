@@ -10,6 +10,7 @@
 #include "scene/Scene.hpp"
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -171,6 +172,7 @@ struct EditorState {
     bool consoleShowError = true;
 
     UiToastQueue toasts;
+    std::function<std::vector<std::string>(const std::string &)> gltfAnimationNames;
 
     UiTheme resolvedTheme() const;
     static void applyLookPreset(SceneLighting &lighting, int presetIdx);

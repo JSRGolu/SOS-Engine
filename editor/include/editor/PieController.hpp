@@ -1,8 +1,10 @@
 #pragma once
+#include "ai/NavMesh.hpp"
 #include "editor/EditorState.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneSerializer.hpp"
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace sos::editor {
@@ -12,6 +14,9 @@ class PieController {
     std::string prePlaySnapshot_;
     std::uint64_t prePlaySelectedId_ = 0;
     SceneSerializeOptions snapshotOpt_{};
+    bool hadNavMesh_ = false;
+    std::shared_ptr<NavMesh> prePlayNavMesh_;
+    std::string prePlayAssetRoot_;
 
   public:
     bool startPlay(Scene &scene, EditorState &state, const SceneSerializeOptions &opt = {});

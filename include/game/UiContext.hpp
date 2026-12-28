@@ -156,6 +156,9 @@ class UiContext {
         float gridCellW = 0.f;
         float gridCellH = 0.f;
         float maxRowItemH = 0.f;
+        float maxItemW = 0.f;
+        float pad = 0.f;
+        bool shrinkWidth = false;
         bool clipped = false;
         bool pushedLayer = false;
         bool isModal = false;
@@ -239,8 +242,19 @@ class UiContext {
     std::vector<RowFrame> rows_;
     std::vector<UiRect> currentHitRects_;
     std::vector<UiRect> prevHitRects_;
+    std::vector<UiRect> currentOverlayBlockRects_;
+    std::vector<UiRect> prevOverlayBlockRects_;
     std::string pendingTooltip_;
     float tooltipX_ = 0, tooltipY_ = 0;
+
+    float elapsedTime_ = 0.f;
+    bool focusedTextSeenThisFrame_ = false;
+    bool dragFloatEditSeenThisFrame_ = false;
+    UiId lastTreeClickId_ = 0;
+    float lastTreeClickTime_ = -10.f;
+    float lastTreeClickX_ = 0.f, lastTreeClickY_ = 0.f;
+    UiId doubleClickPendingId_ = 0;
+    bool popupActivePrevFrame_ = false;
 
     UiId makeId(std::string_view label) const;
     float activeTextScale(float bitmapScale = 0.f) const;

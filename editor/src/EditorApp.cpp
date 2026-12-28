@@ -108,6 +108,9 @@ void buildSceneHelpers(DebugDraw &dbg, const Scene &scene, const EditorState &st
             sel && mc && mc->asset && !mc->asset->empty()) {
             auto [lo, hi] = picker.meshLocalBounds(*mc->asset);
             dbg.wireBox(wt, lo, hi, {0.98, 0.74, 0.26}, 0.85f, false);
+        } else if (const auto *gm = e.tryGet<GltfModelComponent>(); sel && gm) {
+            auto [lo, hi] = picker.gltfLocalBounds(gm->path);
+            dbg.wireBox(wt, lo, hi, {0.98, 0.74, 0.26}, 0.85f, false);
         }
     }
 }
@@ -155,6 +158,9 @@ int runEditorApp(const EditorLaunchOptions &options) {
     EditorScene scene;
     EditorState state;
     state.backendName = renderer.backendName();
+    state.gltfAnimationNames = [&renderer](const std::string &p) {
+        return renderer.gltfAnimationNames(p);
+    };
     {
         auto robotoPath = resRoot / "assets" / "fonts" / "Roboto-Regular.ttf";
         if (!std::filesystem::exists(robotoPath)) {
@@ -394,12 +400,17 @@ int runEditorApp(const EditorLaunchOptions &options) {
                                           prevUiWantsKey, &pieInputMap);
         if (sdlEv.quitRequested)
             requestGuarded(EditorState::PendingAction::ExitApp);
-        if (sdlEv.focusLost)
+        if (sdlEv.focusLost) {
             setPieCapture(false);
+            if (gizmo.isDragging())
+                gizmo.cancelDrag(scene);
+            if (terrainTool.isStroking())
+                terrainTool.endStroke(scene, undo);
+        }
 
         PixelSize winSz = window.windowSize();
         PixelSize hostDrawable = window.drawableSize();
-        if (!winSz.x || !winSz.y || !hostDrawable.x || !hostDrawable.y) {
+        if (window.isMinimized() || !winSz.x || !winSz.y || !hostDrawable.x || !hostDrawable.y) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }
@@ -644,6 +655,40 @@ int runEditorApp(const EditorLaunchOptions &options) {
             }
             scene.tick(dt, pieIn);
             scene.audio.sync(scene, dt);
+            if (scene.takeRequestedQuit()) {
+                setPieCapture(false);
+                pie.stopPlay(scene, state);
+                state.toasts.push("Play Mode Stopped (Script Quit)", 2.f, {0.96, 0.68, 0.30});
+            } else if (auto reqScene = scene.takeRequestedScene()) {
+                std::string rel = *reqScene;
+                if (rel.find(".sos.json") == std::string::npos)
+                    rel += ".sos.json";
+                std::optional<std::filesystem::path> resolved;
+                if (workspace.isOpen()) {
+                    resolved = AssetPaths::resolveWithin(
+                        AssetPaths::utf8ToPath(workspace.rootDir()), rel);
+                    if (!resolved || !std::filesystem::is_regular_file(*resolved)) {
+                        resolved = AssetPaths::resolveWithin(
+                            AssetPaths::utf8ToPath(workspace.rootDir()), "Scenes/" + rel);
+                    }
+                }
+                if (resolved && std::filesystem::is_regular_file(*resolved)) {
+                    auto loadRes = SceneSerializer::loadFile(
+                        AssetPaths::pathToUtf8(*resolved), scene, true,
+                        workspace.serializeOptions(&assetCache, false));
+                    if (loadRes.ok) {
+                        if (workspace.isOpen())
+                            scene.audio.setAssetRoot(workspace.rootDir());
+                        state.toasts.push("PIE loaded scene: " + rel, 2.f);
+                    } else {
+                        state.log("PIE scene load failed: " + loadRes.error,
+                                  EditorState::LogEntry::Level::Error);
+                    }
+                } else {
+                    state.log("PIE requested scene not found within project: " + *reqScene,
+                              EditorState::LogEntry::Level::Warn);
+                }
+            }
         }
 
         state.audioTelemetry = audioEngine.telemetry();
@@ -1023,7 +1068,9 @@ int runEditorApp(const EditorLaunchOptions &options) {
             DebugOverlayFlags dbgFlags{state.showColliders,     state.showLightsOverlay,
                                        state.showAudioOverlay,  state.showProbesOverlay,
                                        state.showNavGridOverlay, state.showCameraFrustum};
-            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags, state.bakedNavGrid.get());
+            const NavMesh *activeNav =
+                scene.navMesh ? scene.navMesh.get() : state.bakedNavGrid.get();
+            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags, activeNav);
             if (state.showColliders && scene.physics)
                 scene.physics->drawDebug(debugDraw, activeCam.position);
             if (terrainBrush.enabled && lastTerrainHit.hit) {

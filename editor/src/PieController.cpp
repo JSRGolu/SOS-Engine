@@ -11,6 +11,11 @@ bool PieController::startPlay(Scene &scene, EditorState &state,
     snapshotOpt_.preserveIds = true;
     prePlaySnapshot_ = SceneSerializer::serialize(scene, opt.assetRoot);
     prePlaySelectedId_ = state.selectedId;
+    hadNavMesh_ = (scene.navMesh != nullptr && scene.navMesh->valid());
+    prePlayNavMesh_ = scene.navMesh;
+    prePlayAssetRoot_ = scene.audio.assetRoot();
+    if (!opt.assetRoot.empty())
+        scene.audio.setAssetRoot(opt.assetRoot);
     state.mode = EditorMode::Playing;
     state.pieViewportFocused = true;
     return true;
@@ -36,13 +41,26 @@ bool PieController::stopPlay(Scene &scene, EditorState &state) {
         return false;
     scene.audio.stopAll(0.015f, true);
 
+    std::shared_ptr<NavMesh> fallbackNav = std::move(prePlayNavMesh_);
+    const bool restoreNav = hadNavMesh_;
+    const std::string savedRoot =
+        !prePlayAssetRoot_.empty() ? prePlayAssetRoot_ : snapshotOpt_.assetRoot;
+
     auto res = SceneSerializer::deserialize(prePlaySnapshot_, scene, true, snapshotOpt_);
+    if (!savedRoot.empty())
+        scene.audio.setAssetRoot(savedRoot);
+    if (restoreNav) {
+        auto rebaked = NavMesh::bakeFromScene(scene);
+        scene.navMesh = (rebaked && rebaked->valid()) ? std::move(rebaked) : std::move(fallbackNav);
+    }
     scene.rig.resetFollowState();
     state.selectedId = scene.find(prePlaySelectedId_) ? prePlaySelectedId_ : 0;
     state.mode = EditorMode::Edit;
     state.pieViewportFocused = false;
     prePlaySnapshot_.clear();
     prePlaySelectedId_ = 0;
+    hadNavMesh_ = false;
+    prePlayAssetRoot_.clear();
     return res.ok;
 }
 
