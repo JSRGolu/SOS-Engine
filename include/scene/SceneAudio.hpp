@@ -36,12 +36,18 @@ class SceneAudio {
     bool hasPendingMusic_ = false;
     bool musicPlaying_ = false;
 
+    std::string assetRoot_;
     std::vector<PendingPlay> pendingOneShots_;
+
+    std::string resolveClipPath(std::string_view path) const;
 
   public:
     void attach(IAudioBackend *engine);
     void detach(float fadeOutSec = 0.015f);
     IAudioBackend *engine() const { return engine_; }
+
+    void setAssetRoot(std::string_view root);
+    std::string assetRoot() const { return assetRoot_; }
 
     std::uint64_t playOneShot(std::string_view path, float volume = 1.f, float pitch = 1.f,
                               AudioBus bus = AudioBus::Sfx);
@@ -62,6 +68,7 @@ class SceneAudio {
     float busVolume(AudioBus bus) const { return busVols_[std::size_t(bus)]; }
     bool busMuted(AudioBus bus) const { return busMuted_[std::size_t(bus)]; }
 
+    /// Stores the scene reverb preset (persisted in SettingsCodec; DSP reverb is not yet implemented in AudioEngine).
     void setReverb(ReverbPreset preset);
     ReverbPreset reverb() const { return reverb_; }
 

@@ -52,6 +52,69 @@ int parseInt(std::string_view v, int fallback) {
     }
 }
 
+std::string escapeCsvField(std::string_view s) {
+    bool needsQuote = s.find_first_of(",\"\\") != std::string_view::npos;
+    if (!needsQuote)
+        return std::string(s);
+    std::string out;
+    out.reserve(s.size() + 4);
+    out.push_back('"');
+    for (char c : s) {
+        if (c == '"')
+            out.push_back('"');
+        out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+}
+
+std::array<std::string, 3> parseCsv3(std::string_view val) {
+    std::array<std::string, 3> fields{};
+    std::size_t idx = 0;
+    std::size_t i = 0;
+    const std::size_t n = val.size();
+    while (idx < 3 && i < n) {
+        while (i < n && std::isspace(static_cast<unsigned char>(val[i])))
+            ++i;
+        std::string field;
+        if (i < n && val[i] == '"') {
+            ++i;
+            while (i < n) {
+                if (val[i] == '"') {
+                    if (i + 1 < n && val[i + 1] == '"') {
+                        field.push_back('"');
+                        i += 2;
+                    } else {
+                        ++i;
+                        break;
+                    }
+                } else {
+                    field.push_back(val[i++]);
+                }
+            }
+            while (i < n && val[i] != ',')
+                ++i;
+            if (i < n && val[i] == ',')
+                ++i;
+        } else {
+            while (i < n) {
+                if (val[i] == '\\' && i + 1 < n) {
+                    field.push_back(val[i + 1]);
+                    i += 2;
+                } else if (val[i] == ',') {
+                    ++i;
+                    break;
+                } else {
+                    field.push_back(val[i++]);
+                }
+            }
+            field = std::string(trim(field));
+        }
+        fields[idx++] = std::move(field);
+    }
+    return fields;
+}
+
 } // namespace
 
 std::string serialize(const GraphicsSettings &gfx, const SettingsAudioState &audio,
@@ -81,8 +144,9 @@ std::string serialize(const GraphicsSettings &gfx, const SettingsAudioState &aud
     out << "\n[bindings]\n";
     for (const auto &action : bindings.actions()) {
         if (const auto *b = bindings.find(action)) {
-            out << action << "=" << b->primary.serialize() << "," << b->secondary.serialize()
-                << "," << b->gamepad.serialize() << "\n";
+            out << action << "=" << escapeCsvField(b->primary.serialize()) << ","
+                << escapeCsvField(b->secondary.serialize()) << ","
+                << escapeCsvField(b->gamepad.serialize()) << "\n";
         }
     }
     return out.str();
@@ -150,19 +214,10 @@ bool parse(std::string_view text, GraphicsSettings &gfx, SettingsAudioState &aud
                 bindings.gamepadDeadzone =
                     std::clamp(parseFloat(val, bindings.gamepadDeadzone), 0.02f, 0.5f);
         } else if (section == "bindings") {
-            auto c1 = val.find(',');
-            auto c2 = c1 == std::string_view::npos ? std::string_view::npos : val.find(',', c1 + 1);
-            InputBinding b0 = InputBinding::parse(
-                trim(c1 == std::string_view::npos ? val : val.substr(0, c1)));
-            InputBinding b1 =
-                c1 == std::string_view::npos
-                    ? InputBinding{}
-                    : InputBinding::parse(trim(c2 == std::string_view::npos
-                                                   ? val.substr(c1 + 1)
-                                                   : val.substr(c1 + 1, c2 - c1 - 1)));
-            InputBinding b2 = c2 == std::string_view::npos
-                                  ? InputBinding{}
-                                  : InputBinding::parse(trim(val.substr(c2 + 1)));
+            auto fields = parseCsv3(val);
+            InputBinding b0 = InputBinding::parse(fields[0]);
+            InputBinding b1 = InputBinding::parse(fields[1]);
+            InputBinding b2 = InputBinding::parse(fields[2]);
             bindings.bind(std::string(key), b0, b2, b1);
         }
     }
@@ -197,7 +252,8 @@ bool saveFile(const std::string &path, const GraphicsSettings &gfx, const Settin
               const InputMap &bindings) {
     if (path.empty())
         return false;
-    std::ofstream out(path, std::ios::trunc);
+    auto fsPath = AssetPaths::utf8ToPath(path);
+    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
     if (!out)
         return false;
     out << serialize(gfx, audio, bindings);

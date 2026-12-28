@@ -1,7 +1,10 @@
 #include "platform/SdlWindow.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -9,15 +12,19 @@ namespace sos {
 namespace {
 
 struct BlockingDialogState {
-    bool done = false;
+    std::atomic<bool> done{false};
+    std::mutex mtx;
     std::optional<std::string> path;
 };
 
 void SDLCALL onDialogComplete(void *userdata, const char *const *filelist, int /*filter*/) {
     auto *st = static_cast<BlockingDialogState *>(userdata);
-    if (filelist && filelist[0] && filelist[0][0] != '\0')
-        st->path = std::string(filelist[0]);
-    st->done = true;
+    {
+        std::lock_guard<std::mutex> lock(st->mtx);
+        if (filelist && filelist[0] && filelist[0][0] != '\0')
+            st->path = std::string(filelist[0]);
+    }
+    st->done.store(true, std::memory_order_release);
 }
 
 std::optional<std::string> waitDialog(SDL_Window *win, int kind, std::string_view defaultPath,
@@ -41,10 +48,11 @@ std::optional<std::string> waitDialog(SDL_Window *win, int kind, std::string_vie
     else
         SDL_ShowOpenFolderDialog(onDialogComplete, &st, win, defPtr, false);
 
-    while (!st.done) {
+    while (!st.done.load(std::memory_order_acquire)) {
         SDL_PumpEvents();
         SDL_Delay(10);
     }
+    std::lock_guard<std::mutex> lock(st.mtx);
     return st.path;
 }
 
@@ -76,6 +84,12 @@ SdlWindow::SdlWindow(std::string_view title, unsigned width, unsigned height, bo
 }
 
 SdlWindow::~SdlWindow() {
+#if defined(__APPLE__)
+    if (metalView_) {
+        SDL_Metal_DestroyView(metalView_);
+        metalView_ = nullptr;
+    }
+#endif
     if (window_) {
         SDL_DestroyWindow(window_);
         window_ = nullptr;
@@ -86,17 +100,36 @@ SdlWindow::~SdlWindow() {
     }
 }
 
+bool SdlWindow::isMinimized() const {
+    if (!window_)
+        return false;
+    if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0)
+        return true;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(window_, &w, &h);
+    return w <= 0 || h <= 0;
+}
+
 void *SdlWindow::nativeWindowHandle() const {
     if (!window_)
         return nullptr;
     SDL_PropertiesID props = SDL_GetWindowProperties(window_);
 #if defined(_WIN32)
     return SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+#elif defined(__APPLE__)
+    (void)props;
+    if (!metalView_)
+        metalView_ = SDL_Metal_CreateView(window_);
+    return metalView_ ? SDL_Metal_GetLayer(metalView_) : nullptr;
 #elif defined(__linux__)
-    if (void *wl = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr))
-        return wl;
-    return reinterpret_cast<void *>(
-        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (void *wl = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)) {
+        waylandHandle_.display =
+            SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+        waylandHandle_.surface = wl;
+        return &waylandHandle_;
+    }
+    return reinterpret_cast<void *>(static_cast<std::uintptr_t>(
+        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)));
 #else
     (void)props;
     return nullptr;

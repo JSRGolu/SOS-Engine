@@ -1,9 +1,26 @@
 #include "scene/SceneAudio.hpp"
+#include "assets/AssetPaths.hpp"
 #include "render/Camera.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
+#include <filesystem>
 
 namespace sos {
+
+std::string SceneAudio::resolveClipPath(std::string_view path) const {
+    if (path.empty() || assetRoot_.empty())
+        return std::string(path);
+    std::filesystem::path p = AssetPaths::utf8ToPath(path);
+    if (p.is_absolute())
+        return std::string(path);
+    std::error_code ec;
+    std::filesystem::path candidate = AssetPaths::utf8ToPath(assetRoot_) / p;
+    if (std::filesystem::exists(candidate, ec))
+        return AssetPaths::pathToUtf8(candidate);
+    return std::string(path);
+}
+
+void SceneAudio::setAssetRoot(std::string_view root) { assetRoot_ = std::string(root); }
 
 void SceneAudio::attach(IAudioBackend *engine) {
     if (engine_ == engine)
@@ -16,14 +33,15 @@ void SceneAudio::attach(IAudioBackend *engine) {
         engine_->setBusMuted(AudioBus(i), busMuted_[i]);
     }
     for (const auto &p : pendingOneShots_) {
+        std::string resolved = resolveClipPath(p.path);
         if (p.spatial)
-            engine_->playAt(p.path, p.pos, p.volume, p.pitch, p.minDist, p.maxDist, p.bus);
+            engine_->playAt(resolved, p.pos, p.volume, p.pitch, p.minDist, p.maxDist, p.bus);
         else
-            engine_->playOneShot(p.path, p.volume, p.pitch, p.bus);
+            engine_->playOneShot(resolved, p.volume, p.pitch, p.bus);
     }
     pendingOneShots_.clear();
     if (hasPendingMusic_) {
-        engine_->playMusic(pendingMusicPath_, pendingMusicVol_, pendingMusicFade_);
+        engine_->playMusic(resolveClipPath(pendingMusicPath_), pendingMusicVol_, pendingMusicFade_);
         hasPendingMusic_ = false;
         musicPlaying_ = true;
     }
@@ -41,7 +59,7 @@ std::uint64_t SceneAudio::playOneShot(std::string_view path, float volume, float
     if (path.empty())
         return 0;
     if (engine_)
-        return engine_->playOneShot(path, volume, pitch, bus);
+        return engine_->playOneShot(resolveClipPath(path), volume, pitch, bus);
     pendingOneShots_.push_back(
         {std::string(path), {}, volume, pitch, 2.f, 36.f, bus, false});
     return 0;
@@ -52,7 +70,8 @@ std::uint64_t SceneAudio::playAt(std::string_view path, Vec3 worldPos, float vol
     if (path.empty())
         return 0;
     if (engine_)
-        return engine_->playAt(path, worldPos, volume, pitch, minDist, maxDist, bus);
+        return engine_->playAt(resolveClipPath(path), worldPos, volume, pitch, minDist, maxDist,
+                               bus);
     pendingOneShots_.push_back(
         {std::string(path), worldPos, volume, pitch, minDist, maxDist, bus, true});
     return 0;
@@ -63,7 +82,7 @@ void SceneAudio::playMusic(std::string_view path, float volume, float fadeSecond
     pendingMusicVol_ = std::clamp(volume, 0.f, 2.f);
     pendingMusicFade_ = fadeSeconds;
     if (engine_) {
-        engine_->playMusic(path, pendingMusicVol_, fadeSeconds);
+        engine_->playMusic(resolveClipPath(path), pendingMusicVol_, fadeSeconds);
         hasPendingMusic_ = false;
         musicPlaying_ = !path.empty();
     } else {

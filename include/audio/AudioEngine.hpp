@@ -26,6 +26,9 @@ class AudioEngine final : public IAudioBackend {
     void shutdown();
     bool isDeviceOpen() const;
 
+    void setAssetRoot(std::string_view root);
+    std::string assetRoot() const;
+
     std::uint64_t playOneShot(std::string_view path, float volume = 1.f, float pitch = 1.f,
                               AudioBus bus = AudioBus::Sfx) override;
 
