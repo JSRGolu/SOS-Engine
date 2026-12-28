@@ -80,8 +80,21 @@ jobs:
           xvfb-run -a ./build/SosGpuTests
           xvfb-run -a ./build/examples/vertical_slice/VerticalSliceGame --smoke-test
 
+      - name: Verify exported standalone C++20 CMake project builds and runs (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ./build/examples/vertical_slice/VerticalSliceTests --export-cpp /tmp/outpost_export
+          cmake -S /tmp/outpost_export/OutpostDawn_Cpp -B /tmp/outpost_export/build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk"
+          cmake --build /tmp/outpost_export/build --parallel
+          xvfb-run -a /tmp/outpost_export/build/OutpostDawn --smoke-test
+
   linux-sanitizers:
-    name: Linux x64 Clang (ASan + UBSan)
+    name: Linux x64 Clang (ASan + UBSan & TSan)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -118,9 +131,25 @@ jobs:
           cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests SosEditorTests SosEngineLinkTests VerticalSliceTests --parallel
           ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio|SosEditor|SosEngineLink|SosVerticalSlice" --output-on-failure
 
+      - name: Configure & Test (TSan - Simulation, Physics, Audio & EngineLink)
+        shell: bash
+        run: |
+          cmake -S . -B build-tsan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=OFF \
+            -DSOS_BUILD_EXAMPLES=OFF \
+            -DSOS_ENABLE_WARNINGS=ON \
+            -DSOS_ENABLE_TSAN=ON
+          cmake --build build-tsan --target SosSimulationTests SosPhysicsTests SosAudioTests SosEngineLinkTests --parallel
+          ctest --test-dir build-tsan -R "SosSimulation|SosPhysics|SosAudio|SosEngineLink" --output-on-failure
+
   macos-sanitizers:
     name: macOS Apple Silicon (ASan + UBSan & TSan)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -143,8 +172,8 @@ jobs:
             -DSOS_ENABLE_WARNINGS=ON \
             -DSOS_ENABLE_ASAN=ON \
             -DSOS_ENABLE_UBSAN=ON
-          cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests SosEditorTests VerticalSliceTests --parallel
-          ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio|SosEditor|SosVerticalSlice" --output-on-failure
+          cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests SosEditorTests SosEngineLinkTests VerticalSliceTests --parallel
+          ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio|SosEditor|SosEngineLink|SosVerticalSlice" --output-on-failure
 
       - name: Configure & Test (TSan - Audio & Simulation)
         shell: bash

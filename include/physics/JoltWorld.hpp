@@ -12,7 +12,7 @@ namespace sos {
 class DebugDraw;
 class Scene;
 
-/// Jolt Physics v5.7 simulation world owning PhysicsSystem, TempAllocator, JobSystem,
+/// Jolt Physics v5.2.0 simulation world owning PhysicsSystem, TempAllocator, JobSystem,
 /// EnTT body sync, 1:1 TerrainAsset HeightFieldShape, CharacterVirtual, and spatial queries.
 class JoltWorld {
     struct Impl;

@@ -745,7 +745,8 @@ void EditorPanels::drawEntityMediaAndScriptInspector(UiContext &ui, Scene &scene
             if (!std::filesystem::exists(cpp, ec)) {
                 std::ofstream out(cpp, std::ios::binary);
                 out << "#include \"" << clsName << ".hpp\"\n"
-                    << "#include \"scene/Entity.hpp\"\n\n"
+                    << "#include \"scene/Entity.hpp\"\n"
+                    << "#include \"scene/Scene.hpp\"\n\n"
                     << "// Add this file to your CMake game target:\n"
                     << "//   add_sos_game_editor(MyGameEditor SOURCES Scripts/" << clsName << ".cpp)\n\n"
                     << clsName << "::" << clsName

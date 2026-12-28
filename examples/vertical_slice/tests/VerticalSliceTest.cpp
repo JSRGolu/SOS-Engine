@@ -95,6 +95,17 @@ int main(int argc, char **argv) {
             std::error_code ec;
             fs::remove_all(stageWs, ec);
             copyDirTree(assetRootPath, stageWs);
+            // Bundle custom C++20 behaviors into Scripts/ so exported C++ project links them natively.
+            {
+                const fs::path srcDir =
+                    fs::path(SOS_ENGINE_SOURCE_DIR) / "examples" / "vertical_slice" / "src";
+                const fs::path scriptsDir = stageWs / "Scripts";
+                fs::create_directories(scriptsDir, ec);
+                fs::copy_file(srcDir / "Behaviors.hpp", scriptsDir / "Behaviors.hpp",
+                              fs::copy_options::overwrite_existing, ec);
+                fs::copy_file(srcDir / "Behaviors.cpp", scriptsDir / "Behaviors.cpp",
+                              fs::copy_options::overwrite_existing, ec);
+            }
             editor::ProjectWorkspace ws;
             check(ws.openProject(AssetPaths::pathToUtf8(stageWs / "game.sosproj.json")),
                   "Open workspace for --export-cpp");

@@ -388,7 +388,6 @@ auto holo    = MaterialAsset::hologram({0.22f, 0.85f, 1.0f}, /*emission=*/3.2f, 
 auto leaf = std::make_shared<MaterialAsset>();
 leaf->customAlbedo = cache.texture(root / "Assets/leaf.png", /*srgb=*/true).value;
 leaf->alphaMode = AlphaMode::Mask;
-leaf->alphaCutoff = 0.45f;
 leaf->doubleSided = true;
 ```
 
@@ -421,14 +420,13 @@ leaf->doubleSided = true;
 #### Lighting, IBL, Shadows & Post-Processing
 
 ```cpp
-// Directional sun + cascaded shadow maps (1..4 cascades) + contact shadows
+// Directional sun + cascaded shadow maps (1..4 cascades)
 lighting.sunDirection = unit({-0.55f, 0.82f, 0.38f});
 lighting.sunIntensity = 1.05f;
 lighting.shadowCascades = 4;
 lighting.shadowResolution = 2048;
-lighting.contactShadows = true;
 
-// Equirectangular HDRI skybox & IBL prefiltering (.hdr / .exr), or procedural sky fallback
+// Equirectangular HDRI skybox & IBL prefiltering (.hdr), or procedural sky fallback
 lighting.hdriPath = AssetPaths::pathToUtf8(root / "Assets/studio.hdr");
 lighting.iblIntensity = 1.0f;
 
@@ -638,7 +636,7 @@ Headers: [`SceneSerializer.hpp`](include/scene/SceneSerializer.hpp) · [`DataDri
   ./build-linux-release/SosRuntime --manifest path/to/game.sos.json
   ./build-linux-release/SosRuntime --manifest path/to/game.sos.json --smoke-test
   ```
-- **Procedural Worlds:** Call `enableWorld(seeds, radiusChunks, budgetPerTick)` inside `Scene::build()` to stream deterministic multi-biome Marching Cubes chunks around the camera (`procedural->nextEpoch()` advances temporal epochs).
+- **Procedural Worlds (Headless PCG):** Call `enableWorld(seeds, radiusChunks, budgetPerTick)` inside `Scene::build()` to stream deterministic multi-biome Marching Cubes chunk data in `SosCore` around the camera (`procedural->nextEpoch()` advances temporal epochs; attach chunk meshes to `MeshComponent` entities to render).
 
 ---
 
