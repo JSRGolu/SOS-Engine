@@ -522,6 +522,13 @@ SdlFrameEvents SdlInput::poll(float dt, bool captureMouse, bool uiMouse, bool ui
     }
 
     if (!uiKeyboard) {
+        for (std::size_t i = 1; i < std::size_t(KeyCode::Count); ++i) {
+            const bool d = keys_[i];
+            const bool p = keysPressed_[i] || (keys_[i] && !prevKeys_[i]);
+            const bool r = keysReleased_[i] || (!keys_[i] && prevKeys_[i]);
+            if (d || p || r)
+                out.game.keys[static_cast<KeyCode>(i)] = ButtonState{d, p, r};
+        }
         if (bindings) {
             for (const auto &act : bindings->actions()) {
                 if (const auto *ab = bindings->find(act)) {

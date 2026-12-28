@@ -189,6 +189,11 @@ AttenuationModel parseAttenuationModel(const nlohmann::json &asj, AttenuationMod
     return fb;
 }
 
+std::string pathToGenericUtf8(const std::filesystem::path &p) {
+    auto u8 = p.generic_u8string();
+    return std::string(reinterpret_cast<const char *>(u8.data()), u8.size());
+}
+
 std::string toRelativeAssetPath(std::string_view rawPath, std::string_view assetRoot) {
     if (rawPath.empty() || rawPath.find('\0') != std::string_view::npos)
         return {};
@@ -206,8 +211,7 @@ std::string toRelativeAssetPath(std::string_view rawPath, std::string_view asset
         if (ec) cr = r;
         auto rel = std::filesystem::relative(cp, cr, ec);
         if (!ec && !rel.empty()) {
-            std::string rs = AssetPaths::pathToUtf8(rel);
-            std::replace(rs.begin(), rs.end(), '\\', '/');
+            std::string rs = pathToGenericUtf8(rel);
             if (rs.rfind("..", 0) != 0)
                 return rs;
         }
@@ -1014,7 +1018,7 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
             std::string rawPath = jStr(*gmj, "path");
             if (!rawPath.empty()) {
                 if (auto resolved = resolveAssetFilePath(rawPath, opt))
-                    gm.path = AssetPaths::pathToUtf8(*resolved);
+                    gm.path = pathToGenericUtf8(*resolved);
             }
         } else if (prevGm && !prevGm->path.empty()) {
             gm.path = prevGm->path;
@@ -1043,7 +1047,7 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
         SkyboxComponent sb;
         if (std::string rawHdri = jStr(*sbj, "hdriPath"); !rawHdri.empty()) {
             if (auto resolved = resolveAssetFilePath(rawHdri, opt))
-                sb.hdriPath = AssetPaths::pathToUtf8(*resolved);
+                sb.hdriPath = pathToGenericUtf8(*resolved);
         }
         sb.intensity = jFloat(*sbj, "intensity", 1.0f);
         sb.rotationDeg = jFloat(*sbj, "rotationDeg", 0.0f);
@@ -1131,7 +1135,7 @@ void applyEntityComponents(const nlohmann::json &item, Entity &e,
         AudioSourceComponent as;
         if (std::string rawClip = jStr(*asj, "clipPath"); !rawClip.empty()) {
             if (auto resolved = resolveAssetFilePath(rawClip, opt))
-                as.clipPath = AssetPaths::pathToUtf8(*resolved);
+                as.clipPath = pathToGenericUtf8(*resolved);
         }
         as.bus = AudioBus(std::clamp(jInt(*asj, "bus", int(AudioBus::Sfx)), 0, int(audioBusCount) - 1));
         as.volume = std::clamp(jFloat(*asj, "volume", 1.f), 0.f, 4.f);
@@ -1482,7 +1486,7 @@ SceneLoadResult deserialize(std::string_view json, Scene &scene, bool clearExist
                     std::max(1u, jU32(*lj, "planarReflectionInterval", l.planarReflectionInterval));
                 if (std::string rawHdri = jStr(*lj, "hdriPath"); !rawHdri.empty()) {
                     if (auto resolved = resolveAssetFilePath(rawHdri, opt))
-                        l.hdriPath = AssetPaths::pathToUtf8(*resolved);
+                        l.hdriPath = pathToGenericUtf8(*resolved);
                     else
                         l.hdriPath.clear();
                 } else {

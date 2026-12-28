@@ -4,12 +4,24 @@
 #include "scene/Entity.hpp"
 #include "scene/Scene.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
 namespace sos {
 namespace {
+
+bool iequals(std::string_view a, std::string_view b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    }
+    return true;
+}
 
 double propDouble(const BehaviorRegistry::PropertyMap &props, const char *key, double fallback) {
     auto it = props.find(key);
@@ -174,7 +186,12 @@ bool PropertyBag::getBool(std::string_view key, bool fallback) const {
     if (!map) return fallback;
     auto it = map->find(std::string(key));
     if (it == map->end() || it->second.empty()) return fallback;
-    return it->second == "true" || it->second == "1" || it->second == "yes";
+    std::string_view val = it->second;
+    if (iequals(val, "true") || val == "1" || iequals(val, "yes") || iequals(val, "on"))
+        return true;
+    if (iequals(val, "false") || val == "0" || iequals(val, "no") || iequals(val, "off"))
+        return false;
+    return fallback;
 }
 
 std::string PropertyBag::getString(std::string_view key, std::string_view fallback) const {
@@ -216,56 +233,69 @@ void BehaviorRegistry::registerBuiltins() {
     registerBehavior("ScriptRules", [](const PropertyMap &) {
         return std::make_unique<ScriptBehavior>();
     });
-    registerBehavior("Spinner", [](const PropertyMap &props) {
-        return std::make_unique<SpinnerBehavior>(props);
-    });
-    registerBehavior("Floater", [](const PropertyMap &props) {
-        return std::make_unique<FloaterBehavior>(props);
-    });
-    registerBehavior("ThirdPersonMover", [](const PropertyMap &props) {
-        return std::make_unique<ThirdPersonMoverBehavior>(props);
-    });
-    registerBehavior("CharacterMover", [](const PropertyMap &props) {
-        return std::make_unique<CharacterMoverBehavior>(props);
-    });
-    registerBehavior("PatrolAgent", [](const PropertyMap &props) {
-        return std::make_unique<PatrolAgentBehavior>(props);
-    });
+    registerBehavior(
+        "Spinner",
+        [](const PropertyMap &props) { return std::make_unique<SpinnerBehavior>(props); },
+        {{"speedX", "0.0"}, {"speedY", "1.2"}, {"speedZ", "0.0"}});
+    registerBehavior(
+        "Floater",
+        [](const PropertyMap &props) { return std::make_unique<FloaterBehavior>(props); },
+        {{"amplitude", "0.35"}, {"frequency", "2.0"}});
+    registerBehavior(
+        "ThirdPersonMover",
+        [](const PropertyMap &props) { return std::make_unique<ThirdPersonMoverBehavior>(props); },
+        {{"moveSpeed", "6.5"}, {"jumpSpeed", "7.0"}});
+    registerBehavior(
+        "CharacterMover",
+        [](const PropertyMap &props) { return std::make_unique<CharacterMoverBehavior>(props); },
+        {{"moveSpeed", "6.5"}, {"jumpSpeed", "7.0"}});
+    registerBehavior(
+        "PatrolAgent",
+        [](const PropertyMap &props) { return std::make_unique<PatrolAgentBehavior>(props); },
+        {{"waypoint", "4, 0, 0"}});
 }
 
-void BehaviorRegistry::registerBehavior(std::string id, Factory factory) {
+void BehaviorRegistry::registerBehavior(std::string id, Factory factory, PropertyMap defaultProps) {
     if (!id.empty() && factory)
-        factories_[std::move(id)] = std::move(factory);
+        entries_[std::move(id)] = Entry{std::move(factory), std::move(defaultProps)};
 }
 
 bool BehaviorRegistry::has(std::string_view id) const {
-    return factories_.find(id) != factories_.end();
+    return entries_.find(id) != entries_.end();
 }
 
 std::vector<std::string> BehaviorRegistry::registeredIds() const {
     std::vector<std::string> out;
-    out.reserve(factories_.size());
-    for (const auto &[k, _] : factories_)
+    out.reserve(entries_.size());
+    for (const auto &[k, _] : entries_)
         out.push_back(k);
     return out;
 }
 
+BehaviorRegistry::PropertyMap BehaviorRegistry::defaultProperties(std::string_view id) const {
+    auto it = entries_.find(id);
+    return it == entries_.end() ? PropertyMap{} : it->second.defaultProps;
+}
+
 std::unique_ptr<Behavior> BehaviorRegistry::create(std::string_view id,
                                                    const PropertyMap &props) const {
-    auto it = factories_.find(id);
-    if (it == factories_.end())
+    auto it = entries_.find(id);
+    if (it == entries_.end())
         return nullptr;
-    return it->second(props);
+    return it->second.factory(props);
 }
 
 bool BehaviorRegistry::attachToEntity(Entity &entity, ScriptComponent &comp) const {
-    auto beh = create(comp.behaviorId.empty() ? "ScriptRules" : comp.behaviorId, comp.properties);
+    const std::string_view resolvedId =
+        comp.behaviorId.empty() ? std::string_view("ScriptRules") : std::string_view(comp.behaviorId);
+    auto beh = create(resolvedId, comp.properties);
     if (!beh)
         return false;
     entity.attachBehavior(std::move(beh));
     // If a custom C++ behavior is selected AND the entity also has ScriptRules, attach ScriptBehavior too.
-    if (comp.behaviorId != "ScriptRules" && !comp.rules.empty())
+    if (resolvedId != "ScriptRules" && !comp.rules.empty())
         entity.attachBehavior(std::make_unique<ScriptBehavior>());
+    comp.runtimeAttached = true;
     return true;
 }
 

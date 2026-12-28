@@ -1,6 +1,8 @@
 #pragma once
 #include "input/Command.hpp"
 #include "input/InputCode.hpp"
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -24,10 +26,29 @@ struct GameInput {
     float mouseSensitivity = 1.f;
     bool invertLookY = false;
     std::unordered_map<std::string, ButtonState> actions;
+    std::unordered_map<KeyCode, ButtonState> keys;
+
+    ButtonState keyState(KeyCode k) const {
+        auto it = keys.find(k);
+        return it == keys.end() ? ButtonState{} : it->second;
+    }
+    bool keyDown(KeyCode k) const { return keyState(k).down; }
+    bool keyPressed(KeyCode k) const { return keyState(k).pressed; }
+    bool keyReleased(KeyCode k) const { return keyState(k).released; }
 
     ButtonState actionState(std::string_view name) const {
-        auto it = actions.find(std::string(name));
-        return it == actions.end() ? ButtonState{} : it->second;
+        if (auto it = actions.find(std::string(name)); it != actions.end())
+            return it->second;
+        for (const auto &[k, v] : actions) {
+            if (k.size() == name.size() &&
+                std::equal(k.begin(), k.end(), name.begin(), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) ==
+                           std::tolower(static_cast<unsigned char>(b));
+                })) {
+                return v;
+            }
+        }
+        return {};
     }
     bool actionDown(std::string_view name) const { return actionState(name).down; }
     bool actionPressed(std::string_view name) const { return actionState(name).pressed; }

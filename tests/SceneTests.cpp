@@ -17,6 +17,7 @@
 #include "render/GraphicsSettings.hpp"
 #include "scene/AnimationPlayer.hpp"
 #include "scene/Animator.hpp"
+#include "scene/BehaviorRegistry.hpp"
 #include "scene/CharacterControllerComponent.hpp"
 #include "scene/InstancedMeshComponent.hpp"
 #include "scene/SceneManager.hpp"
@@ -33,6 +34,32 @@ void check(bool ok, const char *message) {
     if (!ok)
         throw std::runtime_error(message);
 }
+} // namespace
+
+namespace test_ns {
+class SampleNamespacedBehavior : public Behavior {
+  public:
+    float speed = 1.0f;
+    explicit SampleNamespacedBehavior(const BehaviorRegistry::PropertyMap &props) {
+        PropertyBag bag{&props};
+        speed = bag.getFloat("speed", 1.0f);
+    }
+};
+class SampleDefaultedBehavior : public Behavior {
+  public:
+    int power = 10;
+    explicit SampleDefaultedBehavior(const BehaviorRegistry::PropertyMap &props) {
+        PropertyBag bag{&props};
+        power = bag.getInt("power", 10);
+    }
+};
+} // namespace test_ns
+
+SOS_REGISTER_BEHAVIOR("TestNsBehavior", test_ns::SampleNamespacedBehavior);
+SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS("TestDefaultedBehavior", test_ns::SampleDefaultedBehavior,
+                                    {{"power", "42"}, {"label", "hero"}});
+
+namespace {
 struct Blank final : Scene {
     void build() override {}
 };
@@ -2183,6 +2210,246 @@ void waveA1SerializationAndSecurityTests() {
 
     fs::remove_all(baseTmp, ec);
 }
+
+void waveB1bScriptingAndInputTests() {
+    // 1. SOS_REGISTER_BEHAVIOR for namespaced classes, WITH_DEFAULTS, and built-in defaultProperties
+    {
+        auto &reg = BehaviorRegistry::global();
+        check(reg.has("TestNsBehavior"), "SOS_REGISTER_BEHAVIOR registers namespaced class");
+        auto nsBeh = reg.create("TestNsBehavior", {{"speed", "3.5"}});
+        auto *nsTyped = dynamic_cast<test_ns::SampleNamespacedBehavior *>(nsBeh.get());
+        check(nsTyped != nullptr && std::abs(nsTyped->speed - 3.5f) < 1e-4f,
+              "Namespaced registered behavior receives PropertyMap cleanly");
+
+        check(reg.has("TestDefaultedBehavior"),
+              "SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS registers namespaced class");
+        auto defProps = reg.defaultProperties("TestDefaultedBehavior");
+        check(defProps.size() == 2 && defProps["power"] == "42" && defProps["label"] == "hero",
+              "defaultProperties returns registered metadata");
+
+        auto checkHasKeys = [&](std::string_view id, std::initializer_list<const char *> keys) {
+            auto p = reg.defaultProperties(id);
+            for (const char *k : keys)
+                check(p.find(k) != p.end(), "Built-in behavior defaultProperties includes expected key");
+        };
+        checkHasKeys("Spinner", {"speedX", "speedY", "speedZ"});
+        checkHasKeys("Floater", {"amplitude", "frequency"});
+        checkHasKeys("ThirdPersonMover", {"moveSpeed", "jumpSpeed"});
+        checkHasKeys("CharacterMover", {"moveSpeed", "jumpSpeed"});
+        checkHasKeys("PatrolAgent", {"waypoint"});
+    }
+
+    // 2. BehaviorRegistry::attachToEntity duplicate ScriptBehavior fix when behaviorId == ""
+    {
+        Blank sc;
+        ScriptRule rotRule;
+        rotRule.trigger = ScriptTrigger::OnUpdate;
+        rotRule.action = ScriptAction::Rotate;
+        rotRule.vecParam = {0.f, 1.f, 0.f};
+
+        auto e1 = sc.spawn("EmptyIdDirect");
+        auto &sc1 = e1.emplace<ScriptComponent>();
+        sc1.behaviorId = "";
+        sc1.rules.push_back(rotRule);
+        check(BehaviorRegistry::global().attachToEntity(e1, sc1),
+              "attachToEntity succeeds for empty behaviorId");
+        check(e1.behaviorCount() == 1 && sc1.runtimeAttached,
+              "Empty behaviorId attaches EXACTLY 1 ScriptBehavior (not 2) and marks runtimeAttached");
+
+        auto e2 = sc.spawn("EmptyIdTick");
+        auto &sc2 = e2.emplace<ScriptComponent>();
+        sc2.behaviorId = "";
+        sc2.rules.push_back(rotRule);
+        for (int i = 0; i < 3; ++i)
+            sc.tick(0.1, {});
+        check(e2.behaviorCount() == 1 && e2.get<ScriptComponent>().runtimeAttached,
+              "Scene::tick attaches exactly 1 ScriptBehavior for empty behaviorId");
+        check(std::abs(e2.transform().rotation.y - 0.3f) < 1e-4f,
+              "ScriptRule executes once per tick (no duplicate attachment doubling rotation)");
+
+        auto e3 = sc.spawn("CustomPlusRules");
+        auto &sc3 = e3.emplace<ScriptComponent>();
+        sc3.behaviorId = "TestNsBehavior";
+        sc3.rules.push_back(rotRule);
+        check(BehaviorRegistry::global().attachToEntity(e3, sc3) && e3.behaviorCount() == 2,
+              "Custom C++ behavior + non-empty rules still attaches both behaviors");
+    }
+
+    // 3. PropertyBag::getBool fallback & case-insensitive parsing
+    {
+        BehaviorRegistry::PropertyMap m{
+            {"t1", "TRUE"}, {"t2", "1"}, {"t3", "Yes"}, {"t4", "on"},
+            {"f1", "FALSE"}, {"f2", "0"}, {"f3", "No"}, {"f4", "OFF"},
+            {"bad", "maybe"}, {"empty", ""},
+        };
+        PropertyBag bag{&m};
+        check(bag.getBool("t1", false) && bag.getBool("t2", false) &&
+                  bag.getBool("t3", false) && bag.getBool("t4", false),
+              "PropertyBag::getBool parses true/1/yes/on case-insensitively");
+        check(!bag.getBool("f1", true) && !bag.getBool("f2", true) &&
+                  !bag.getBool("f3", true) && !bag.getBool("f4", true),
+              "PropertyBag::getBool parses false/0/no/off case-insensitively");
+        check(bag.getBool("bad", true) && !bag.getBool("bad", false),
+              "PropertyBag::getBool returns fallback on unrecognized string 'maybe'");
+        check(bag.getBool("empty", true) && !bag.getBool("empty", false) &&
+                  bag.getBool("missing", true) && !bag.getBool("missing", false),
+              "PropertyBag::getBool returns fallback on empty or missing key");
+    }
+
+    // 4. GameInput::keys, case-insensitive actionState, and ScriptBehavior::checkKeyPressed
+    {
+        GameInput gin;
+        gin.keys[KeyCode::F] = {true, true, false};
+        gin.keys[KeyCode::R] = {false, false, true};
+        gin.actions["Interact"] = {true, true, false};
+        check(gin.keyDown(KeyCode::F) && gin.keyPressed(KeyCode::F) && !gin.keyReleased(KeyCode::F),
+              "GameInput::keyDown/keyPressed/keyReleased query GameInput::keys");
+        check(!gin.keyDown(KeyCode::R) && !gin.keyPressed(KeyCode::R) && gin.keyReleased(KeyCode::R),
+              "GameInput::keyReleased reports released state");
+        check(!gin.keyDown(KeyCode::Q) && !gin.keyPressed(KeyCode::Q) && !gin.keyReleased(KeyCode::Q),
+              "GameInput returns false for unpopulated keys");
+        check(gin.actionPressed("Interact") && gin.actionPressed("interact") &&
+                  gin.actionDown("INTERACT"),
+              "GameInput::actionState supports case-insensitive action lookup");
+
+        auto testRuleKey = [&](std::string_view ruleKey, auto setupInput) {
+            Blank sc;
+            auto ent = sc.spawn("KeyTarget");
+            ScriptRule r;
+            r.trigger = ScriptTrigger::OnKeyPressed;
+            r.action = ScriptAction::Translate;
+            r.keyName = std::string(ruleKey);
+            r.vecParam = {1.f, 0.f, 0.f};
+            ent.emplace<ScriptComponent>().rules.push_back(r);
+
+            sc.tick(1. / 60., {}); // No key pressed -> should not move
+            check(std::abs(ent.transform().position.x) < 1e-5f,
+                  "OnKeyPressed does not fire when key is not pressed");
+
+            GameInput frame{};
+            setupInput(frame);
+            sc.tick(1. / 60., frame);
+            check(std::abs(ent.transform().position.x - 1.f) < 1e-5f,
+                  "OnKeyPressed fires when matching key/action is pressed");
+        };
+
+        testRuleKey("F", [](GameInput &f) { f.keys[KeyCode::F] = {true, true, false}; });
+        testRuleKey("Enter", [](GameInput &f) { f.keys[KeyCode::Enter] = {true, true, false}; });
+        testRuleKey("Return", [](GameInput &f) { f.keys[KeyCode::Enter] = {true, true, false}; });
+        testRuleKey("Escape", [](GameInput &f) { f.keys[KeyCode::Escape] = {true, true, false}; });
+        testRuleKey("Esc", [](GameInput &f) { f.keys[KeyCode::Escape] = {true, true, false}; });
+        testRuleKey("1", [](GameInput &f) { f.keys[KeyCode::Num1] = {true, true, false}; });
+        testRuleKey("9", [](GameInput &f) { f.keys[KeyCode::Num9] = {true, true, false}; });
+        testRuleKey("0", [](GameInput &f) { f.keys[KeyCode::Num0] = {true, true, false}; });
+        testRuleKey("Q", [](GameInput &f) { f.keys[KeyCode::Q] = {true, true, false}; });
+        testRuleKey("R", [](GameInput &f) { f.keys[KeyCode::R] = {true, true, false}; });
+        testRuleKey("Shift", [](GameInput &f) { f.keys[KeyCode::LShift] = {true, true, false}; });
+        testRuleKey("LeftShift", [](GameInput &f) { f.keys[KeyCode::LShift] = {true, true, false}; });
+        testRuleKey("Tab", [](GameInput &f) { f.keys[KeyCode::Tab] = {true, true, false}; });
+        testRuleKey("MouseRight", [](GameInput &f) { f.mouseRight = {true, true, false}; });
+        testRuleKey("interact", [](GameInput &f) { f.actions["Interact"] = {true, true, false}; });
+    }
+
+    // 5. ScriptAction::SetVelocity on CharacterControllerComponent & RigidBodyComponent + SetVisible
+    {
+        Blank sc;
+        auto ccEnt = sc.spawn("CharJumpPad");
+        ccEnt.emplace<CharacterControllerComponent>();
+        ScriptRule jumpRule;
+        jumpRule.trigger = ScriptTrigger::OnStart;
+        jumpRule.action = ScriptAction::SetVelocity;
+        jumpRule.vecParam = {3.f, 9.5f, -2.f};
+        ccEnt.emplace<ScriptComponent>().rules.push_back(jumpRule);
+
+        auto ccHoriz = sc.spawn("CharHoriz");
+        ccHoriz.emplace<CharacterControllerComponent>();
+        ScriptRule horizRule;
+        horizRule.trigger = ScriptTrigger::OnStart;
+        horizRule.action = ScriptAction::SetVelocity;
+        horizRule.vecParam = {4.f, 0.f, 1.f};
+        ccHoriz.emplace<ScriptComponent>().rules.push_back(horizRule);
+
+        auto rbEnt = sc.spawn("RbMover");
+        rbEnt.emplace<RigidBodyComponent>();
+        ScriptRule rbRule;
+        rbRule.trigger = ScriptTrigger::OnStart;
+        rbRule.action = ScriptAction::SetVelocity;
+        rbRule.vecParam = {2.f, 5.f, -3.f};
+        rbEnt.emplace<ScriptComponent>().rules.push_back(rbRule);
+
+        auto visEnt = sc.spawn("VisToggle");
+        visEnt.emplace<MeshComponent>().visible = true;
+        visEnt.emplace<InstancedMeshComponent>().visible = true;
+        ScriptRule visRule;
+        visRule.trigger = ScriptTrigger::OnStart;
+        visRule.action = ScriptAction::SetVisible;
+        visRule.floatParam = 0.f;
+        visEnt.emplace<ScriptComponent>().rules.push_back(visRule);
+
+        sc.tick(0.0, {});
+
+        const auto &cc1 = ccEnt.get<CharacterControllerComponent>();
+        check(length(cc1.wishVelocity - Vec3{3.f, 9.5f, -2.f}) < 1e-4f &&
+                  std::abs(cc1.velocity.y - 9.5f) < 1e-4f &&
+                  std::abs(cc1.jumpSpeed - 9.5f) < 1e-4f && cc1.jumpRequested,
+              "ScriptAction::SetVelocity drives CharacterControllerComponent and triggers upward jump");
+
+        const auto &cc2 = ccHoriz.get<CharacterControllerComponent>();
+        check(length(cc2.wishVelocity - Vec3{4.f, 0.f, 1.f}) < 1e-4f && !cc2.jumpRequested,
+              "ScriptAction::SetVelocity with y==0 sets wishVelocity without forcing jump");
+
+        const auto &rb = rbEnt.get<RigidBodyComponent>();
+        check(length(rb.velocity - Vec3{2.f, 5.f, -3.f}) < 1e-4f,
+              "ScriptAction::SetVelocity continues to drive RigidBodyComponent");
+
+        check(!visEnt.get<MeshComponent>().visible && !visEnt.get<InstancedMeshComponent>().visible,
+              "ScriptAction::SetVisible updates both MeshComponent and InstancedMeshComponent");
+    }
+
+    // 6. Behavior lifecycle hooks & ContactInfo 2-arg -> 1-arg backwards-compatible delegation
+    {
+        struct LegacyCol : Behavior {
+            int enterCount = 0;
+            int stayCount = 0;
+            void onCollisionEnter(Entity *) override { ++enterCount; }
+            void onCollisionStay(Entity *) override { ++stayCount; }
+        };
+        LegacyCol legacy;
+        Behavior *bLegacy = &legacy;
+        ContactInfo ci{{1.f, 2.f, 3.f}, {0.f, 1.f, 0.f}, 12.5f};
+        bLegacy->onCollisionEnter(nullptr, ci);
+        bLegacy->onCollisionStay(nullptr, ci);
+        check(legacy.enterCount == 1 && legacy.stayCount == 1,
+              "2-arg Behavior::onCollisionEnter/Stay delegate cleanly to legacy 1-arg overrides");
+
+        struct ModernCol : Behavior {
+            ContactInfo lastEnter{};
+            ContactInfo lastStay{};
+            int lateUpdates = 0, destroys = 0, enables = 0, disables = 0;
+            void onLateUpdate(double) override { ++lateUpdates; }
+            void onDestroy() override { ++destroys; }
+            void onEnable() override { ++enables; }
+            void onDisable() override { ++disables; }
+            void onCollisionEnter(Entity *, const ContactInfo &info) override { lastEnter = info; }
+            void onCollisionStay(Entity *, const ContactInfo &info) override { lastStay = info; }
+        };
+        ModernCol modern;
+        Behavior *bModern = &modern;
+        bModern->onLateUpdate(0.016);
+        bModern->onEnable();
+        bModern->onDisable();
+        bModern->onDestroy();
+        bModern->onCollisionEnter(nullptr, ci);
+        bModern->onCollisionStay(nullptr, ci);
+        check(modern.lateUpdates == 1 && modern.enables == 1 && modern.disables == 1 &&
+                  modern.destroys == 1,
+              "Behavior new lifecycle hooks (onLateUpdate/onEnable/onDisable/onDestroy) dispatch");
+        check(length(modern.lastEnter.point - Vec3{1.f, 2.f, 3.f}) < 1e-4f &&
+                  std::abs(modern.lastEnter.impulse - 12.5f) < 1e-4f &&
+                  std::abs(modern.lastStay.impulse - 12.5f) < 1e-4f,
+              "Overriding 2-arg onCollisionEnter/Stay receives exact ContactInfo");
+    }
+}
 } // namespace
 int main() {
     try {
@@ -2197,10 +2464,11 @@ int main() {
         uiV2AutonomyAndJsonTests();
         phase1EnTTAndJsonTests();
         waveA1SerializationAndSecurityTests();
+        waveB1bScriptingAndInputTests();
         std::cout << "PASS scene lifecycle, contacts, camera, raycasts, stream disposal, "
                      "v0.3 M2 asset loaders/skinning, v0.3 M3 transparency/particles/trails/ToD, "
                      "v0.3 M4 UI/InputMap/Gamepad/Settings, v0.3 M5 OBB/Sweeps/NavGrid/JSON, "
-                     "Phase 1 security/hardening, UI v2 autonomy/TTF/JSON, and Wave A1 checks\n";
+                     "Phase 1 security/hardening, UI v2 autonomy/TTF/JSON, Wave A1, and Wave B1b checks\n";
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << '\n';
         return 1;
