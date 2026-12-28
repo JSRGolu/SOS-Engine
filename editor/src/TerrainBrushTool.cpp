@@ -409,8 +409,8 @@ void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, V
             inst.scale = {sc * 0.55, sc * 1.15, sc * 0.55};
             inst.rotation = {0.0, nextRand() * 2.0 * pi, 0.0};
             if (cfg.foliageAlignNormal) {
-                inst.rotation.x = std::asin(std::clamp(double(n.z), -0.7, 0.7)) * 0.5;
-                inst.rotation.z = -std::asin(std::clamp(double(n.x), -0.7, 0.7)) * 0.5;
+                inst.rotation.x = float(std::asin(std::clamp(double(n.z), -0.7, 0.7)) * 0.5);
+                inst.rotation.z = float(-std::asin(std::clamp(double(n.x), -0.7, 0.7)) * 0.5);
             }
             double shade = 0.85 + nextRand() * 0.30;
             inst.tint = {shade, shade, shade};

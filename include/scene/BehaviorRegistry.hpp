@@ -100,4 +100,5 @@ struct BehaviorAutoRegistrar {
                 (void)props;                                                                       \
                 return std::make_unique<ClassName>();                                              \
             }                                                                                      \
-        } __VA_OPT__(, ) __VA_ARGS__)
+        },                                                                                         \
+        ::sos::BehaviorRegistry::PropertyMap(__VA_ARGS__))

@@ -603,8 +603,8 @@ void EditorPanels::drawEntityMediaAndScriptInspector(UiContext &ui, Scene &scene
                 (void)v;
                 keys.push_back(k);
             }
-            for (std::size_t pi = 0; pi < keys.size(); ++pi) {
-                const std::string &k = keys[pi];
+            for (std::size_t propIdx = 0; propIdx < keys.size(); ++propIdx) {
+                const std::string &k = keys[propIdx];
                 std::string &valRef = sc.properties[k];
                 ui.pushId("scp_" + k);
                 ui.beginSplitRow(0.76f, 26.f, 4.f);

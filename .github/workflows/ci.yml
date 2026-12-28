@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon (Release)
-            os: macos-15
+            os: macos-14
             config: Release
             cmake_args: ""
             extra_targets: "SosGpuTests"
@@ -116,7 +116,7 @@ jobs:
 
   macos-sanitizers:
     name: macOS Apple Silicon (ASan + UBSan & TSan)
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
