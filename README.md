@@ -13,7 +13,7 @@ Version 2 replaces legacy custom rendering, physics, audio, and navigation backe
 | **Math** | **GLM** | `1.0.1` | `sos::Vec2/Vec3/DVec3/Vec4/Quat/Mat4` aliases |
 | **Audio** | **miniaudio** + **stb_vorbis** | `v0.11.21` / `v1.25` | Vendored; WAV, MP3, FLAC, and OGG Vorbis, 3D spatialization, Doppler, 5 mix buses, `ma_lpf_node`, headless `noDevice` mode |
 | **3D Navigation** | **Recast & Detour** | `v1.6.0` | True 3D multi-level `dtNavMesh` baking, `.sosnav` binary persistence, and `dtCrowd` steering |
-| **Serialization & Logging** | **`nlohmann/json`**, **`spdlog`** | `v3.11.3` / `v1.15.0` | `.sos.json` scenes, `.sosprefab.json`, `.sosmat.json`, `.ui.json`, `game.sos.json` manifests, thread-safe console ring buffer |
+| **Serialization & Logging** | **`nlohmann/json`**, **`spdlog`** | `v3.11.3` / `v1.15.3` | `.sos.json` scenes, `.sosprefab.json`, `.sosmat.json`, `.ui.json`, `game.sos.json` manifests, thread-safe console ring buffer |
 | **Profiling & FrameStats** | **Built-in `FrameProfiler`** / **Tracy** (opt-in) | Built-in / `v0.11.1` | Always-on lightweight scope profiler (`SOS_PROFILE_SCOPE_N`) + live `FrameStats` HUD (`F3`), or Tracy via `-DSOS_ENABLE_TRACY=ON` |
 | **Typography & Images** | `stb_image`, `stb_truetype`, **Roboto** | `v2.34` / `v1.28` | `assets/fonts/Roboto-Regular.ttf` bundled for crisp TrueType UI |
 
@@ -84,7 +84,7 @@ SOS Engine separates headless simulation from GPU/OS integration so game logic, 
 
 On first configure, [`cmake/Dependencies.cmake`](cmake/Dependencies.cmake) automatically:
 1. Downloads and SHA-256 verifies the prebuilt **Google Filament `v1.81.0`** SDK archive for your OS into `build/_deps/filament` (to reuse a local copy across projects or offline, pass `-DSOS_FILAMENT_DIR=/path/to/filament`).
-2. Fetches **SDL3** (`release-3.2.8`), **Jolt Physics** (`v5.2.0`), **EnTT** (`v3.14.0`), **GLM** (`1.0.1`), **`nlohmann/json`** (`v3.11.3`), **`spdlog`** (`v1.15.0`), and **Recast & Detour** (`v1.6.0`) via `FetchContent`.
+2. Fetches **SDL3** (`release-3.2.8`), **Jolt Physics** (`v5.2.0`), **EnTT** (`v3.14.0`), **GLM** (`1.0.1`), **`nlohmann/json`** (`v3.11.3`), **`spdlog`** (`v1.15.3`), and **Recast & Detour** (`v1.6.0`) via `FetchContent`.
 
 ### Clone, Build & Verify
 
