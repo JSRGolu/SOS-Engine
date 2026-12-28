@@ -20,8 +20,8 @@ struct AudioSourceComponent {
     float rolloff = 1.f;
     AttenuationModel attenuation = AttenuationModel::InverseClamped;
     float dopplerFactor = 0.f;
-    float reverbSend = 0.25f;
-    float lowPassCutoff = 0.f; // 0 = bypassed; e.g. 800 Hz for muffled/occluded audio
+    float reverbSend = 0.25f; // Serialized send level (DSP reverb bus not yet implemented)
+    float lowPassCutoff = 0.f; // 0 = bypassed; e.g. 800 Hz for muffled/occluded audio (ma_lpf_node)
     float fadeInSec = 0.005f;
 
     // Runtime playback triggers (processed cleanly by SceneAudio::sync)

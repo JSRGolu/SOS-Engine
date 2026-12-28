@@ -1,5 +1,8 @@
 #pragma once
 #include "render/FrameSize.hpp"
+#if defined(__APPLE__)
+#include <SDL3/SDL_metal.h>
+#endif
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +21,15 @@ class SdlWindow {
     SDL_Window *window_ = nullptr;
     bool ownsInit_ = false;
     bool highDpi_ = true;
+#if defined(__APPLE__)
+    mutable SDL_MetalView metalView_ = nullptr;
+#elif defined(__linux__)
+    struct WaylandNativeWindow {
+        void *display = nullptr;
+        void *surface = nullptr;
+    };
+    mutable WaylandNativeWindow waylandHandle_{};
+#endif
 
   public:
     SdlWindow(std::string_view title, unsigned width, unsigned height, bool fullscreen = false,
@@ -27,6 +39,7 @@ class SdlWindow {
     SdlWindow &operator=(const SdlWindow &) = delete;
 
     bool isOpen() const { return window_ != nullptr; }
+    bool isMinimized() const;
     SDL_Window *handle() const { return window_; }
 
     /// Returns native HWND (Win32), CAMetalLayer* (macOS), or X11/Wayland handle for Filament SwapChain.

@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -60,12 +61,26 @@ void applyAudioSettings(SceneAudio &sceneAudio, const SettingsAudioState &st) {
     sceneAudio.setReverb(st.reverb);
 }
 
+std::string resolveDefaultUiClip(const std::filesystem::path &resRoot, std::string_view stem) {
+    std::error_code ec;
+    for (const char *ext : {".ogg", ".wav"}) {
+        auto rel = std::filesystem::path("assets") / "audio" / (std::string(stem) + ext);
+        if (std::filesystem::exists(resRoot / rel, ec))
+            return AssetPaths::pathToUtf8(resRoot / rel);
+        if (std::filesystem::exists(rel, ec))
+            return AssetPaths::pathToUtf8(rel);
+    }
+    return {};
+}
+
 } // namespace
 
 int GameHost::run(SceneManager &games, bool smoke) {
     SettingsAudioState audioState;
+    bool loadedSettings = false;
     if (!smoke && !settings.settingsPath.empty())
-        SettingsCodec::loadFile(settings.settingsPath, settings, audioState, bindings);
+        loadedSettings =
+            SettingsCodec::loadFile(settings.settingsPath, settings, audioState, bindings);
 
     const std::string baseTitle = settings.windowTitle.empty() ? "SOS" : settings.windowTitle;
     const bool fullscreen = settings.mode == WindowMode::Fullscreen;
@@ -73,21 +88,69 @@ int GameHost::run(SceneManager &games, bool smoke) {
     if (!window.isOpen())
         throw std::runtime_error("Failed to create SDL3 window");
 
+    auto resRoot = executablePath_.empty()
+                       ? AssetPaths::resourceRoot()
+                       : AssetPaths::resourceRoot(AssetPaths::utf8ToPath(executablePath_));
+    if (!std::filesystem::exists(resRoot / "materials" / "sos_standard_pbr.filamat")) {
+        auto cwd = std::filesystem::current_path();
+        if (std::filesystem::exists(cwd / "materials" / "sos_standard_pbr.filamat"))
+            resRoot = cwd;
+    }
+
     SdlInput input(window);
     FilamentRendererConfig rcfg;
     rcfg.nativeWindow = window.nativeWindowHandle();
     rcfg.width = window.drawableSize().x;
     rcfg.height = window.drawableSize().y;
-    rcfg.materialsDir = AssetPaths::pathToUtf8(AssetPaths::resourceRoot() / "materials");
+    rcfg.materialsDir = AssetPaths::pathToUtf8(resRoot / "materials");
     FilamentRenderer renderer(rcfg);
     if (!renderer.valid())
         throw std::runtime_error("Failed to initialize FilamentRenderer");
 
     AudioEngine audioEngine(!smoke);
+    audioEngine.setAssetRoot(AssetPaths::pathToUtf8(resRoot));
+
+    HostUiSoundClips resolvedUiClips = uiClips_;
+    if (resolvedUiClips.hover.empty())
+        resolvedUiClips.hover = resolveDefaultUiClip(resRoot, "ui_hover");
+    if (resolvedUiClips.click.empty())
+        resolvedUiClips.click = resolveDefaultUiClip(resRoot, "ui_click");
+    if (resolvedUiClips.toggle.empty())
+        resolvedUiClips.toggle = resolveDefaultUiClip(resRoot, "ui_toggle");
+    if (resolvedUiClips.slider.empty())
+        resolvedUiClips.slider = resolveDefaultUiClip(resRoot, "ui_slider");
+    if (resolvedUiClips.testChime.empty())
+        resolvedUiClips.testChime = resolveDefaultUiClip(resRoot, "ui_chime");
+
     UiContext ui;
+    ui.onSound = [&](UiSoundEvent evSound) {
+        std::string_view clip;
+        float vol = 0.5f;
+        switch (evSound) {
+        case UiSoundEvent::Hover:
+            clip = resolvedUiClips.hover;
+            vol = 0.25f;
+            break;
+        case UiSoundEvent::Click:
+            clip = resolvedUiClips.click;
+            vol = 0.65f;
+            break;
+        case UiSoundEvent::Toggle:
+            clip = resolvedUiClips.toggle;
+            vol = 0.60f;
+            break;
+        case UiSoundEvent::Slider:
+            clip = resolvedUiClips.slider;
+            vol = 0.35f;
+            break;
+        }
+        if (!clip.empty())
+            audioEngine.playOneShot(clip, vol, 1.0f, AudioBus::Ui);
+    };
+
     SettingsMenu settingsMenu;
     settingsMenu.pauseSimulation = settings.pauseOnSettingsMenu;
-    bool audioUserCustomized = false;
+    bool audioUserCustomized = loadedSettings;
 
     PostSettings sceneDefaultPost;
     auto load = [&](std::size_t index) {
@@ -96,6 +159,8 @@ int GameHost::run(SceneManager &games, bool smoke) {
         games.load(index);
         auto &s = games.scene();
         sceneDefaultPost = s.lighting.post;
+        if (s.audio.assetRoot().empty())
+            s.audio.setAssetRoot(AssetPaths::pathToUtf8(resRoot));
         s.audio.attach(&audioEngine);
         if (audioUserCustomized) {
             applyAudioSettings(s.audio, audioState);
@@ -124,7 +189,7 @@ int GameHost::run(SceneManager &games, bool smoke) {
     bool overlay = false;
     std::optional<float> chosenScale;
     if (settings.renderScale > 0.f)
-        chosenScale = settings.resolvedScale(1);
+        chosenScale = settings.resolvedScale(window.contentScale());
     Antialiasing chosenAa = settings.antialiasing;
     float lastMouseX = 0.f, lastMouseY = 0.f;
     double lastFrameMs = 16.6;
@@ -140,16 +205,29 @@ int GameHost::run(SceneManager &games, bool smoke) {
         bool uiMouse = settingsMenu.open || ui.wantsMouseAt(lastMouseX, lastMouseY);
         bool uiKey = settingsMenu.open || ui.wantCaptureKeyboard();
         bool captureMouse = (games.scene().rig.mode == CameraMode::FirstPerson) && !uiMouse;
+        const bool wasListening = settingsMenu.open && settingsMenu.isListening();
 
-        auto ev = input.poll(float(stepDt), captureMouse, uiMouse, uiKey, &bindings);
+        auto ev =
+            input.poll(float(stepDt), captureMouse, uiMouse, uiKey, &bindings, wasListening);
         lastMouseX = float(ev.game.mouseX);
         lastMouseY = float(ev.game.mouseY);
 
         if (ev.quitRequested)
             break;
+        if (ev.focusLost)
+            input.releaseMouse();
+        if (ev.resized) {
+            PixelSize drawSz = window.drawableSize();
+            renderer.resizeSwapChain(drawSz.x, drawSz.y);
+        }
 
         bool deliverEscapeToUi = false;
-        if (ev.toggleMenu && settings.settingsMenu && !smoke) {
+        if (wasListening) {
+            if (ev.escapePressed)
+                settingsMenu.cancelListening();
+            else if (ev.capturedBinding)
+                settingsMenu.applyCapturedBinding(bindings, *ev.capturedBinding);
+        } else if (ev.toggleMenu && settings.settingsMenu && !smoke) {
             settingsMenu.open = !settingsMenu.open;
             if (settingsMenu.open)
                 input.releaseMouse();
@@ -167,11 +245,13 @@ int GameHost::run(SceneManager &games, bool smoke) {
         if (settings.debugOverlay) {
             overlay ^= ev.toggleStats;
             if (ev.cycleScale) {
-                float current = chosenScale.value_or(settings.resolvedScale(1));
+                float current =
+                    chosenScale.value_or(settings.resolvedScale(window.contentScale()));
                 std::size_t k = 0;
                 while (k < GraphicsSettings::scales.size() && GraphicsSettings::scales[k] != current)
                     ++k;
                 chosenScale = GraphicsSettings::scales[(k + 1) % GraphicsSettings::scales.size()];
+                settings.renderScale = *chosenScale;
                 overlay = true;
             }
             if (ev.cycleAa) {
@@ -210,11 +290,11 @@ int GameHost::run(SceneManager &games, bool smoke) {
         }
         s.audio.sync(s, stepDt);
 
-        PixelSize winSz = window.windowSize();
-        if (winSz.x == 0 || winSz.y == 0) {
+        if (window.isMinimized()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }
+        PixelSize winSz = window.windowSize();
 
         float scale = chosenScale.value_or(settings.resolvedScale(window.contentScale()));
         if (smoke)
@@ -257,6 +337,13 @@ int GameHost::run(SceneManager &games, bool smoke) {
                 audioUserCustomized = true;
                 applyAudioSettings(s.audio, audioState);
             }
+            if (actions.playTestChime) {
+                std::string_view chime = !resolvedUiClips.testChime.empty()
+                                             ? std::string_view(resolvedUiClips.testChime)
+                                             : std::string_view(resolvedUiClips.click);
+                if (!chime.empty())
+                    audioEngine.playOneShot(chime, 0.75f, 1.0f, AudioBus::Ui);
+            }
             if (actions.resetSceneLook)
                 s.lighting.post = sceneDefaultPost;
             if (actions.saveConfig && !settings.settingsPath.empty())
@@ -291,6 +378,11 @@ int GameHost::run(SceneManager &games, bool smoke) {
                 break;
             if (frameNumber % 30 == 0)
                 load((games.index() + 1) % games.count());
+        } else if (!settings.vsync && settings.frameCap > 0) {
+            auto targetDur = std::chrono::duration<double>(1.0 / double(settings.frameCap));
+            auto elapsed = clock::now() - now;
+            if (elapsed < targetDur)
+                std::this_thread::sleep_for(targetDur - elapsed);
         }
     }
 
