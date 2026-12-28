@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        sos::GameHost host(m.toGraphicsSettings());
+        sos::GameHost host(m.toGraphicsSettings(), argc > 0 && argv && argv[0] ? argv[0] : "");
         return host.run(scenes, smokeTest);
     } catch (const std::exception &ex) {
         std::cerr << "SosRuntime fatal: " << ex.what() << "\n";

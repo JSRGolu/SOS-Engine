@@ -84,8 +84,7 @@ std::shared_ptr<NavMesh> NavMesh::bakeFromScene(const Scene &scene,
                 float halfH = float(ta.height - 1) * ta.cellSize * 0.5f;
                 for (int z = 0; z + 1 < ta.height; ++z) {
                     for (int x = 0; x + 1 < ta.width; ++x) {
-                        if (ta.isHoleSample(x, z) || ta.isHoleSample(x + 1, z) ||
-                            ta.isHoleSample(x, z + 1) || ta.isHoleSample(x + 1, z + 1)) {
+                        if (ta.isCellHole(x, z)) {
                             continue;
                         }
                         float h00 = ta.heights[std::size_t(z) * ta.width + std::size_t(x)];

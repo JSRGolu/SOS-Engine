@@ -53,7 +53,8 @@ int main(int argc, char **argv) try {
     // 1. Standard PBR / Clearcoat cube
     Entity cube = scene.spawn("PbrCube", {-2.0f, 1.0f, 0.0f});
     {
-        MeshComponent mc{PrimitiveFactory::createCube()};
+        MeshComponent mc;
+        mc.asset = PrimitiveFactory::createCube();
         mc.material = MaterialAsset::carPaint();
         cube.emplace<MeshComponent>(std::move(mc));
     }
@@ -61,7 +62,8 @@ int main(int argc, char **argv) try {
     // 2. Stylized Toon sphere (Fall Guys look)
     Entity sphere = scene.spawn("ToonSphere", {2.0f, 1.0f, 0.0f});
     {
-        MeshComponent mc{PrimitiveFactory::createSphere()};
+        MeshComponent mc;
+        mc.asset = PrimitiveFactory::createSphere();
         mc.material = MaterialAsset::toon();
         sphere.emplace<MeshComponent>(std::move(mc));
     }
@@ -131,7 +133,8 @@ int main(int argc, char **argv) try {
         Entity redFloor = orientScene.spawn("RedFloor", {0.0f, -1.5f, 0.0f});
         redFloor.transform().scale = {40.0f, 1.0f, 40.0f};
         {
-            MeshComponent mc{PrimitiveFactory::createCube()};
+            MeshComponent mc;
+            mc.asset = PrimitiveFactory::createCube();
             auto mat = std::make_shared<MaterialAsset>();
             mat->baseColor = {0.95f, 0.02f, 0.02f};
             mat->roughness = 0.95f;

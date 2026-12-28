@@ -376,8 +376,11 @@ ExportResult ProjectExporter::exportGame(const ProjectWorkspace &workspace,
                << "            return std::make_unique<sos::DataDrivenScene>(p, assetRoot, u);\n"
                << "        });\n"
                << "    }\n"
-               << "    sos::GameHost host(m.toGraphicsSettings());\n"
-               << "    return host.run(scenes, false);\n"
+               << "    bool smoke = false;\n"
+               << "    for (int i = 1; i < argc; ++i)\n"
+               << "        if (std::string(argv[i]) == \"--smoke-test\") smoke = true;\n"
+               << "    sos::GameHost host(m.toGraphicsSettings(), argc > 0 && argv && argv[0] ? argv[0] : \"\");\n"
+               << "    return host.run(scenes, smoke);\n"
                << "}\n";
             ++res.filesCopied;
         }

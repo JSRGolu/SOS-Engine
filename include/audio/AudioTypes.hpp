@@ -36,6 +36,7 @@ class IAudioBackend {
     virtual void setBusVolume(AudioBus bus, float volume) = 0;
     virtual void setBusMuted(AudioBus bus, bool muted) = 0;
     virtual void stopAll(float fadeOutSec = 0.015f, bool includeUi = false) = 0;
+    virtual void setAssetRoot(std::string_view) {}
     virtual void sync(Scene &scene, double dt, bool allowPlayOnStart, const Vec3 &listenerPos,
                       const Vec3 &listenerFwd, const Vec3 &listenerUp) = 0;
 };

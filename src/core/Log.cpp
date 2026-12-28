@@ -66,14 +66,6 @@ std::shared_ptr<spdlog::logger> initLocked(std::string_view appName) {
     return lg;
 }
 
-std::shared_ptr<spdlog::logger> ensureLogger() {
-    std::lock_guard lock(loggerMutex());
-    auto &lg = activeLogger();
-    if (!lg)
-        return initLocked("SOS");
-    return lg;
-}
-
 } // namespace
 
 void Log::init(std::string_view appName) {
@@ -87,10 +79,34 @@ void Log::shutdown() {
     spdlog::shutdown();
 }
 
-void Log::debug(std::string_view msg) { ensureLogger()->debug(msg); }
-void Log::info(std::string_view msg) { ensureLogger()->info(msg); }
-void Log::warn(std::string_view msg) { ensureLogger()->warn(msg); }
-void Log::error(std::string_view msg) { ensureLogger()->error(msg); }
+void Log::debug(std::string_view msg) {
+    std::lock_guard lock(loggerMutex());
+    auto &lg = activeLogger();
+    if (!lg)
+        initLocked("SOS");
+    lg->debug(msg);
+}
+void Log::info(std::string_view msg) {
+    std::lock_guard lock(loggerMutex());
+    auto &lg = activeLogger();
+    if (!lg)
+        initLocked("SOS");
+    lg->info(msg);
+}
+void Log::warn(std::string_view msg) {
+    std::lock_guard lock(loggerMutex());
+    auto &lg = activeLogger();
+    if (!lg)
+        initLocked("SOS");
+    lg->warn(msg);
+}
+void Log::error(std::string_view msg) {
+    std::lock_guard lock(loggerMutex());
+    auto &lg = activeLogger();
+    if (!lg)
+        initLocked("SOS");
+    lg->error(msg);
+}
 
 std::vector<LogEntry> Log::recentEntries() {
     auto &st = ringState();

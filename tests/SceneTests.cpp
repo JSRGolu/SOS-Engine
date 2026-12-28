@@ -263,7 +263,7 @@ void rayTests() {
     // Parent-child hierarchy, dirty-flag caching, cycle rejection, and cascade destroy.
     Blank hier;
     auto root = hier.spawn("Root", {10, 0, 0});
-    root.transform().rotation.y = float(-pi / 2.0); // +X local maps to -Z world (right() = (0, 0, -1)).
+    root.transform().rotation.y = float(pi / 2.0); // +X local maps to -Z world (CCW +Y yaw).
     auto arm = hier.spawn("Arm", {2, 0, 0});
     arm.setParent(root.uuid());
     auto hand = hier.spawn("Hand", {3, 1, 0});

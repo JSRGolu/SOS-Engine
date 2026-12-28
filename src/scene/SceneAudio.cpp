@@ -20,7 +20,11 @@ std::string SceneAudio::resolveClipPath(std::string_view path) const {
     return std::string(path);
 }
 
-void SceneAudio::setAssetRoot(std::string_view root) { assetRoot_ = std::string(root); }
+void SceneAudio::setAssetRoot(std::string_view root) {
+    assetRoot_ = std::string(root);
+    if (engine_)
+        engine_->setAssetRoot(assetRoot_);
+}
 
 void SceneAudio::attach(IAudioBackend *engine) {
     if (engine_ == engine)
@@ -28,6 +32,8 @@ void SceneAudio::attach(IAudioBackend *engine) {
     engine_ = engine;
     if (!engine_)
         return;
+    if (!assetRoot_.empty())
+        engine_->setAssetRoot(assetRoot_);
     for (std::size_t i = 0; i < audioBusCount; ++i) {
         engine_->setBusVolume(AudioBus(i), busVols_[i]);
         engine_->setBusMuted(AudioBus(i), busMuted_[i]);

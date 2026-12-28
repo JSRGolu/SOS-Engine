@@ -250,6 +250,9 @@ FetchContent_Declare(JoltPhysics
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  Build)
 FetchContent_MakeAvailable(JoltPhysics)
+if(SOS_ENABLE_TSAN AND NOT MSVC AND TARGET Jolt)
+    target_compile_options(Jolt PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+endif()
 
 # ----------------------------------------------------------------------------
 # 4. EnTT, GLM, nlohmann/json, spdlog
@@ -281,6 +284,9 @@ FetchContent_Declare(spdlog
     GIT_TAG        v1.15.0
     GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(spdlog)
+if(SOS_ENABLE_TSAN AND NOT MSVC AND TARGET spdlog)
+    target_compile_options(spdlog PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+endif()
 
 # ----------------------------------------------------------------------------
 # 5. Recast & Detour (3D Navigation)
