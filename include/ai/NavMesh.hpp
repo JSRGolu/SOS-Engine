@@ -1,6 +1,8 @@
 #pragma once
 #include "core/Math.hpp"
 #include "render/DebugDraw.hpp"
+#include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -32,9 +34,13 @@ class NavMesh {
                                                   const NavMeshSettings &settings = {});
 
     bool valid() const;
+    std::uint64_t id() const;
     std::vector<Vec3> findPath(const Vec3 &start, const Vec3 &end) const;
     void updateCrowd(double dt, Scene &scene);
     void emitDebug(DebugDraw &dbg) const;
+
+    bool saveBinary(const std::filesystem::path &path) const;
+    static std::shared_ptr<NavMesh> loadBinary(const std::filesystem::path &path);
 };
 
 } // namespace sos
