@@ -132,11 +132,17 @@ class AssetPaths {
 
         auto baseIt = canonBase.begin();
         auto candIt = canonCandidate.begin();
-        for (; baseIt != canonBase.end(); ++baseIt, ++candIt) {
-            if (baseIt->empty())
+        while (baseIt != canonBase.end()) {
+            if (baseIt->empty() || *baseIt == ".") {
+                ++baseIt;
                 continue;
+            }
+            while (candIt != canonCandidate.end() && (candIt->empty() || *candIt == "."))
+                ++candIt;
             if (candIt == canonCandidate.end() || *baseIt != *candIt)
                 return std::nullopt;
+            ++baseIt;
+            ++candIt;
         }
         return canonCandidate;
     }

@@ -20,6 +20,183 @@ std::uint64_t fnvMix(std::uint64_t h, std::string_view s) {
     }
     return h;
 }
+
+struct ParsedSliderFmt {
+    bool valid = false;
+    bool hasSpec = false;
+    std::string prefix;
+    std::string suffix;
+    bool flagPlus = false;
+    bool flagMinus = false;
+    bool flagSpace = false;
+    bool flagHash = false;
+    bool flagZero = false;
+    int width = 0;
+    bool hasPrecision = false;
+    int precision = 6;
+    char conv = 'f';
+};
+
+ParsedSliderFmt parseSliderFormat(std::string_view fmt) {
+    ParsedSliderFmt out;
+    if (fmt.empty())
+        return out;
+
+    std::size_t i = 0;
+    const std::size_t n = fmt.size();
+    while (i < n) {
+        if (fmt[i] != '%') {
+            (out.hasSpec ? out.suffix : out.prefix).push_back(fmt[i]);
+            ++i;
+            continue;
+        }
+        if (i + 1 >= n)
+            return ParsedSliderFmt{};
+        if (fmt[i + 1] == '%') {
+            (out.hasSpec ? out.suffix : out.prefix).push_back('%');
+            i += 2;
+            continue;
+        }
+        if (out.hasSpec)
+            return ParsedSliderFmt{};
+
+        out.hasSpec = true;
+        ++i;
+
+        while (i < n) {
+            char c = fmt[i];
+            if (c == '+') out.flagPlus = true;
+            else if (c == '-') out.flagMinus = true;
+            else if (c == ' ') out.flagSpace = true;
+            else if (c == '#') out.flagHash = true;
+            else if (c == '0') out.flagZero = true;
+            else break;
+            ++i;
+        }
+
+        int widthDigits = 0;
+        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+            if (++widthDigits > 2)
+                return ParsedSliderFmt{};
+            out.width = out.width * 10 + (fmt[i] - '0');
+            ++i;
+        }
+
+        if (i < n && fmt[i] == '.') {
+            ++i;
+            out.hasPrecision = true;
+            out.precision = 0;
+            int precDigits = 0;
+            while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+                if (++precDigits > 2)
+                    return ParsedSliderFmt{};
+                out.precision = out.precision * 10 + (fmt[i] - '0');
+                ++i;
+            }
+        }
+
+        if (i >= n)
+            return ParsedSliderFmt{};
+        char conv = fmt[i];
+        if (conv != 'f' && conv != 'F' && conv != 'e' && conv != 'E' &&
+            conv != 'g' && conv != 'G' && conv != 'd')
+            return ParsedSliderFmt{};
+        out.conv = conv;
+        if (!out.hasPrecision)
+            out.precision = (conv == 'd') ? 1 : 6;
+        ++i;
+    }
+
+    out.valid = true;
+    return out;
+}
+
+std::string formatSliderValue(float value, const char *fmt, const char *fallbackFmt = "%.2f") {
+    const std::string_view raw =
+        (fmt && fmt[0] != '\0') ? std::string_view(fmt) : std::string_view(fallbackFmt);
+    ParsedSliderFmt spec = parseSliderFormat(raw);
+    if (!spec.valid) {
+        char fb[64]{};
+        if (fallbackFmt && std::string_view(fallbackFmt) == "%.3f" && (!fmt || fmt[0] == '\0'))
+            std::snprintf(fb, sizeof(fb), "%.3f", double(value));
+        else
+            std::snprintf(fb, sizeof(fb), "%.2f", double(value));
+        return fb;
+    }
+    if (!spec.hasSpec)
+        return spec.prefix;
+
+    char numBuf[128]{};
+    const double dv = double(value);
+    const bool finiteVal = std::isfinite(dv);
+    if (spec.conv == 'd') {
+        const double clamped = std::clamp(finiteVal ? std::round(dv) : 0.0, -9e15, 9e15);
+        const long long iv = static_cast<long long>(clamped);
+        if (spec.hasPrecision)
+            std::snprintf(numBuf, sizeof(numBuf), "%.*lld", spec.precision, iv);
+        else
+            std::snprintf(numBuf, sizeof(numBuf), "%lld", iv);
+    } else {
+        switch (spec.conv) {
+        case 'f':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*f" : "%.*f",
+                          spec.precision, dv);
+            break;
+        case 'F':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*F" : "%.*F",
+                          spec.precision, dv);
+            break;
+        case 'e':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*e" : "%.*e",
+                          spec.precision, dv);
+            break;
+        case 'E':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*E" : "%.*E",
+                          spec.precision, dv);
+            break;
+        case 'g':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*g" : "%.*g",
+                          spec.precision, dv);
+            break;
+        case 'G':
+            std::snprintf(numBuf, sizeof(numBuf), spec.flagHash ? "%#.*G" : "%.*G",
+                          spec.precision, dv);
+            break;
+        default:
+            std::snprintf(numBuf, sizeof(numBuf), "%.2f", dv);
+            break;
+        }
+    }
+
+    std::string numStr(numBuf);
+    if (finiteVal && !numStr.empty() && numStr[0] != '-') {
+        if (spec.flagPlus)
+            numStr.insert(numStr.begin(), '+');
+        else if (spec.flagSpace)
+            numStr.insert(numStr.begin(), ' ');
+    }
+    if (spec.width > 0 && numStr.size() < std::size_t(spec.width)) {
+        const std::size_t pad = std::size_t(spec.width) - numStr.size();
+        if (spec.flagMinus) {
+            numStr.append(pad, ' ');
+        } else if (spec.flagZero && finiteVal) {
+            std::size_t insertPos =
+                (!numStr.empty() && (numStr[0] == '-' || numStr[0] == '+' || numStr[0] == ' '))
+                    ? 1u
+                    : 0u;
+            numStr.insert(insertPos, pad, '0');
+        } else {
+            numStr.insert(0, pad, ' ');
+        }
+    }
+
+    std::string result;
+    result.reserve(spec.prefix.size() + numStr.size() + spec.suffix.size());
+    result += spec.prefix;
+    result += numStr;
+    result += spec.suffix;
+    return result;
+}
 } // namespace
 
 UiTheme UiTheme::darkGlass() { return UiTheme{}; }
@@ -1073,8 +1250,7 @@ bool UiContext::sliderAt(std::string_view idStr, UiRect r, std::string_view labe
         value = std::clamp(value + (in_.navRight ? delta : -delta), minVal, maxVal);
     }
 
-    char buf[64]{};
-    std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", double(value));
+    const std::string valStr = formatSliderValue(value, fmt, "%.2f");
 
     const float sc = activeTextScale(1.35f);
     const float topH = std::max(16.f, r.h - 16.f);
@@ -1083,7 +1259,7 @@ bool UiContext::sliderAt(std::string_view idStr, UiRect r, std::string_view labe
     canvas_->textAligned(r.x, r.y, labelW, topH, std::string(label), fitScale(label, sc, labelW),
                          (st.hovered || st.held || st.focused) ? theme_.text : theme_.muted,
                          TextAlign::Start, TextAlign::Center, 1.f, theme_.font);
-    canvas_->textAligned(r.x + r.w - valW, r.y, valW, topH, buf, fitScale(buf, sc, valW),
+    canvas_->textAligned(r.x + r.w - valW, r.y, valW, topH, valStr, fitScale(valStr, sc, valW),
                          theme_.accent, TextAlign::End, TextAlign::Center, 1.f, theme_.font);
 
     const float norm = std::clamp((value - minVal) / (maxVal - minVal), 0.f, 1.f);
@@ -1923,11 +2099,9 @@ bool UiContext::dragFloatAt(std::string_view idStr, UiRect r, float &value, floa
     if (st.released) {
         if (dragAccumDist_ <= 2.5f && st.hovered) {
             // Click without drag -> enter inline numeric typing.
-            char buf[64]{};
-            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.3f", value);
             dragFloatEditId_ = id;
             focusedTextId_ = id;
-            dragFloatBuf_ = buf;
+            dragFloatBuf_ = formatSliderValue(value, fmt, "%.3f");
             textSelectAll_ = true;
             wantKeyboard_ = true;
             wantsEscape_ = true;
@@ -1936,8 +2110,7 @@ bool UiContext::dragFloatAt(std::string_view idStr, UiRect r, float &value, floa
         }
     }
 
-    char buf[64]{};
-    std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.3f", value);
+    const std::string valStr = formatSliderValue(value, fmt, "%.3f");
     canvas_->roundedRect(fieldR.x, fieldR.y, fieldR.w, fieldR.h,
                          st.held ? theme_.controlActive
                                  : (st.hovered ? theme_.controlHover : theme_.controlBg),
@@ -1946,9 +2119,9 @@ bool UiContext::dragFloatAt(std::string_view idStr, UiRect r, float &value, floa
                          (st.hovered || st.held) ? 0.80f : theme_.borderAlpha);
     const float sc = activeTextScale(1.2f);
     canvas_->pushClip(fieldR.x + 3.f, fieldR.y, std::max(4.f, fieldR.w - 6.f), fieldR.h);
-    canvas_->textAligned(fieldR.x + 4.f, fieldR.y, std::max(4.f, fieldR.w - 8.f), fieldR.h, buf,
-                         fitScale(buf, sc, fieldR.w - 8.f), theme_.text, TextAlign::Center,
-                         TextAlign::Center, 1.f, theme_.font);
+    canvas_->textAligned(fieldR.x + 4.f, fieldR.y, std::max(4.f, fieldR.w - 8.f), fieldR.h,
+                         valStr, fitScale(valStr, sc, fieldR.w - 8.f), theme_.text,
+                         TextAlign::Center, TextAlign::Center, 1.f, theme_.font);
     canvas_->popClip();
     return changed;
 }
