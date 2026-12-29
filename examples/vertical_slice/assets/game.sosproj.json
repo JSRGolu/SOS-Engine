@@ -1,0 +1,13 @@
+{
+  "name": "OutpostDawnVerticalSlice",
+  "engineVersion": "2.0",
+  "assetsDir": "Assets",
+  "scenesDir": "Scenes",
+  "prefabsDir": "Prefabs",
+  "materialsDir": "Assets/Materials",
+  "uiDir": "UI",
+  "startupScene": "Scenes/Main.sos.json",
+  "recentScenes": [
+    "Scenes/Main.sos.json"
+  ]
+}

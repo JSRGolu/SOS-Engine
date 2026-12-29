@@ -146,6 +146,13 @@ LoadResult<FontAssetPtr> bakeFont(std::span<const std::uint8_t> bytes, float req
                 g.height = float(gh) / oversample;
             }
         }
+        for (int p = 0; p < 95; ++p) {
+            for (int c = 0; c < 95; ++c) {
+                int kern = stbtt_GetCodepointKernAdvance(&info, 0x20 + p, 0x20 + c);
+                asset->kerningTable[std::size_t(p) * 95 + std::size_t(c)] =
+                    (float(kern) * scale) / oversample;
+            }
+        }
         return LoadResult<FontAssetPtr>::success(std::move(asset));
     } catch (const std::bad_alloc &) {
         return LoadResult<FontAssetPtr>::failure("Out of memory baking font atlas");
@@ -180,7 +187,12 @@ LoadResult<FontAssetPtr> FontLoader::load(const std::filesystem::path &path, flo
         if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(fsz)))
             return LoadResult<FontAssetPtr>::failure("Could not read font: " +
                                                      AssetPaths::pathToUtf8(path));
-        return bakeFont(bytes, pixelSize);
+        auto res = bakeFont(bytes, pixelSize);
+        if (res && res.value) {
+            auto mut = std::const_pointer_cast<FontAsset>(res.value);
+            mut->sourcePath = AssetPaths::pathToUtf8(path);
+        }
+        return res;
     } catch (const std::bad_alloc &) {
         return LoadResult<FontAssetPtr>::failure("Out of memory reading font: " +
                                                  AssetPaths::pathToUtf8(path));

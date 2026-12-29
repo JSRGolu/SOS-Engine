@@ -24,28 +24,28 @@ Vec3 sampleVec3(const std::vector<AnimKey<Vec3>> &keys, double t, InterpMode mod
         return keys[lo].value;
     double span = keys[hi].time - keys[lo].time;
     double u = span > 1e-9 ? std::clamp((t - keys[lo].time) / span, 0., 1.) : 0.;
-    return keys[lo].value + (keys[hi].value - keys[lo].value) * u;
+    return keys[lo].value + (keys[hi].value - keys[lo].value) * float(u);
 }
 Quat sampleQuat(const std::vector<AnimKey<Quat>> &keys, double t, InterpMode mode, Quat fallback) {
     if (keys.empty())
         return fallback;
     if (!std::isfinite(t) || keys.size() == 1 || t <= keys.front().time)
-        return Quat::normalize(keys.front().value);
+        return glm::normalize(keys.front().value);
     if (t >= keys.back().time)
-        return Quat::normalize(keys.back().value);
+        return glm::normalize(keys.back().value);
     auto it = std::upper_bound(keys.begin(), keys.end(), t,
                                [](double v, const AnimKey<Quat> &k) { return v < k.time; });
     if (it == keys.begin())
-        return Quat::normalize(keys.front().value);
+        return glm::normalize(keys.front().value);
     if (it == keys.end())
-        return Quat::normalize(keys.back().value);
+        return glm::normalize(keys.back().value);
     size_t hi = size_t(it - keys.begin());
     size_t lo = hi - 1;
     if (mode == InterpMode::Step)
-        return Quat::normalize(keys[lo].value);
+        return glm::normalize(keys[lo].value);
     double span = keys[hi].time - keys[lo].time;
     double u = span > 1e-9 ? std::clamp((t - keys[lo].time) / span, 0., 1.) : 0.;
-    return Quat::slerp(keys[lo].value, keys[hi].value, u);
+    return slerp(keys[lo].value, keys[hi].value, float(u));
 }
 void advanceTime(double &time, double dt, double duration, bool loop) {
     if (!std::isfinite(duration) || duration <= 1e-9) {
@@ -123,15 +123,15 @@ std::vector<std::string> AnimationPlayer::clipNames() const {
         out.push_back(c.name);
     return out;
 }
-Entity *AnimationPlayer::findNode(std::string_view nodeName) const {
+Entity AnimationPlayer::findNode(std::string_view nodeName) const {
     auto it = nodesByName.find(std::string(nodeName));
     if (it == nodesByName.end() || !hasOwner())
-        return nullptr;
+        return {};
     return scene().find(it->second);
 }
-Entity *AnimationPlayer::nodeEntity(int nodeIndex) const {
+Entity AnimationPlayer::nodeEntity(int nodeIndex) const {
     if (!hasOwner() || nodeIndex < 0 || size_t(nodeIndex) >= nodeEntities.size())
-        return nullptr;
+        return {};
     return scene().find(nodeEntities[size_t(nodeIndex)]);
 }
 void AnimationPlayer::onStart() {
@@ -199,17 +199,18 @@ void AnimationPlayer::applyPose() {
     for (size_t i = 0; i < nCount; ++i) {
         if (!curPose[i].touched && (!blending || !prevPose[i].touched))
             continue;
-        auto *e = s.find(nodeEntities[i]);
+        auto e = s.find(nodeEntities[i]);
         if (!e)
             continue;
+        auto &tr = e.transform();
         if (blending) {
-            e->transform.position = prevPose[i].pos + (curPose[i].pos - prevPose[i].pos) * w;
-            e->transform.orientation = Quat::slerp(prevPose[i].rot, curPose[i].rot, w);
-            e->transform.scale = prevPose[i].scale + (curPose[i].scale - prevPose[i].scale) * w;
+            tr.position = prevPose[i].pos + (curPose[i].pos - prevPose[i].pos) * float(w);
+            tr.orientation = slerp(prevPose[i].rot, curPose[i].rot, float(w));
+            tr.scale = prevPose[i].scale + (curPose[i].scale - prevPose[i].scale) * float(w);
         } else {
-            e->transform.position = curPose[i].pos;
-            e->transform.orientation = curPose[i].rot;
-            e->transform.scale = curPose[i].scale;
+            tr.position = curPose[i].pos;
+            tr.orientation = curPose[i].rot;
+            tr.scale = curPose[i].scale;
         }
     }
 }
@@ -218,23 +219,24 @@ void AnimationPlayer::updateSkinPalettes() {
         return;
     auto &s = scene();
     for (auto sid : skinnedEntities) {
-        auto *se = s.find(sid);
-        if (!se || !se->skinnedMesh || !se->skinnedMesh->skeleton)
+        auto se = s.find(sid);
+        auto *skp = se.tryGet<SkinnedMeshComponent>();
+        if (!se || !skp || !skp->skeleton)
             continue;
-        auto &skin = *se->skinnedMesh;
+        auto &skin = *skp;
         const auto &bones = skin.skeleton->bones;
         const size_t count = std::min(bones.size(), Skeleton::maxBones);
-        skin.palette.resize(count, Mat4::identity());
-        Mat4 invMesh = s.worldTransform(*se, s.interpolateTransforms).toMat4().inverseAffine();
+        skin.palette.resize(count, Mat4{1.f});
+        Mat4 invMesh = inverseAffine(s.worldTransform(se, s.interpolateTransforms).toMat4());
         for (size_t b = 0; b < count; ++b) {
             if (b < skin.boneEntities.size()) {
-                if (auto *be = s.find(skin.boneEntities[b])) {
-                    Mat4 boneWorld = s.worldTransform(*be, s.interpolateTransforms).toMat4();
+                if (auto be = s.find(skin.boneEntities[b])) {
+                    Mat4 boneWorld = s.worldTransform(be, s.interpolateTransforms).toMat4();
                     skin.palette[b] = invMesh * boneWorld * bones[b].inverseBind;
                     continue;
                 }
             }
-            skin.palette[b] = Mat4::identity();
+            skin.palette[b] = Mat4{1.f};
         }
     }
 }

@@ -11,7 +11,7 @@ void EditorScene::buildBlank() {
     lighting.sunDirection = unit({-.55, .82, .38});
     lighting.sunIntensity = 1.05f;
     lighting.cloudCoverage = 0.22f;
-    lighting.post.toneMap = ToneMap::Neutral;
+    lighting.post.toneMap = ToneMap::AgX;
     lighting.post.exposure = 1.0f;
     lighting.post.bloom = true;
     lighting.post.bloomIntensity = 0.14f;
@@ -29,45 +29,70 @@ void EditorScene::buildBlank() {
 void EditorScene::buildDefault() {
     buildBlank();
 
-    auto &ground = spawn("Ground", {0.0, -0.1, 0.0});
-    ground.transform.scale = {24.0, 1.0, 24.0};
+    auto ground = spawn("Ground", {0.0, -0.1, 0.0});
+    ground.transform().scale = {24.0, 1.0, 24.0};
     MeshComponent gm;
     gm.asset = PrimitiveFactory::createPlane();
     gm.sourceTag = "plane";
-    gm.material = MaterialAsset::stone({.68, .70, .72});
-    ground.mesh = std::move(gm);
-    ground.collider = ColliderComponent{Shape::Box, {12.0, 0.1, 12.0}, 0.5, 0.0, false,
-                                        PhysicsLayer::World, PhysicsLayer::All};
+    auto groundMat = MaterialAsset::stone({.42, .45, .49});
+    groundMat->uvScale = 12.0f;
+    gm.material = std::move(groundMat);
+    ground.emplace<MeshComponent>(std::move(gm));
+    ground.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {12.0, 0.1, 12.0}, 0.5, 0.0,
+                                                      false, PhysicsLayer::World, PhysicsLayer::All});
 
-    auto &hero = spawn("Hero Cube", {0.0, 1.8, 0.0});
+    auto hero = spawn("Hero Cube", {0.0, 1.8, 0.0});
     MeshComponent hm;
     hm.asset = PrimitiveFactory::createCube();
     hm.sourceTag = "cube";
     hm.material = MaterialAsset::metal({.92, .56, .28}, 0.24f);
-    hero.mesh = std::move(hm);
-    hero.collider = ColliderComponent{Shape::Box, {.5, .5, .5}, 0.5, 0.0, false,
-                                      PhysicsLayer::Default, PhysicsLayer::All};
-    hero.body = RigidBodyComponent{{}, 1.0, 1.0, 0.55, 0.25, false};
+    hero.emplace<MeshComponent>(std::move(hm));
+    hero.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {.5, .5, .5}, 0.5, 0.0, false,
+                                                    PhysicsLayer::Default, PhysicsLayer::All});
+    hero.emplace<RigidBodyComponent>(RigidBodyComponent{{}, 1.0, 1.0, 0.55, 0.25, false});
 
-    auto &orb = spawn("Glass Sphere", {2.6, 0.7, -1.2});
-    orb.transform.scale = {0.8, 0.8, 0.8};
+    auto orb = spawn("Glass Sphere", {2.6, 0.7, -1.2});
+    orb.transform().scale = {0.8, 0.8, 0.8};
     MeshComponent om;
     om.asset = PrimitiveFactory::createSphere();
     om.sourceTag = "sphere";
     om.material = MaterialAsset::glass({.58, .86, .98}, 0.34f, 0.06f);
-    orb.mesh = std::move(om);
+    orb.emplace<MeshComponent>(std::move(om));
 
-    auto &lamp = spawn("Warm Lamp", {-2.4, 2.5, 1.8});
-    lamp.pointLight = PointLightComponent{{1.0, 0.78, 0.45}, 3.6f, 12.0f};
+    auto lamp = spawn("Warm Lamp", {-2.4, 2.5, 1.8});
+    lamp.emplace<PointLightComponent>(PointLightComponent{{1.0, 0.78, 0.45}, 3.6f, 12.0f});
 }
 
 UiTheme EditorState::resolvedTheme() const {
+    UiTheme th;
     switch (themePreset) {
-    case ThemePreset::Light: return UiTheme::light();
-    case ThemePreset::Minimal: return UiTheme::minimal();
-    case ThemePreset::HighContrast: return UiTheme::highContrast();
+    case ThemePreset::Light: th = UiTheme::light(); break;
+    case ThemePreset::Minimal: th = UiTheme::minimal(); break;
+    case ThemePreset::HighContrast: th = UiTheme::highContrast(); break;
     case ThemePreset::DarkGlass:
-    default: return UiTheme::darkGlass();
+    default: th = UiTheme::darkGlass(); break;
+    }
+    if (uiFont)
+        th.font = uiFont;
+    return th;
+}
+
+void EditorState::applyLookPreset(SceneLighting &lighting, int presetIdx) {
+    if (presetIdx == 1) {
+        lighting.post = PostSettings::stylizedArcade();
+        lighting.sunIntensity = 1.25f;
+        lighting.shadowCascades = 2;
+        lighting.contactShadows = false;
+    } else if (presetIdx == 2) {
+        lighting.post = PostSettings::realisticCinema();
+        lighting.sunIntensity = 1.15f;
+        lighting.shadowCascades = 4;
+        lighting.contactShadows = true;
+    } else {
+        lighting.post = PostSettings::neutral();
+        lighting.sunIntensity = 1.05f;
+        lighting.shadowCascades = 4;
+        lighting.contactShadows = true;
     }
 }
 

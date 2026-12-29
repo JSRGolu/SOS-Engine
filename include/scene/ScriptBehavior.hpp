@@ -71,6 +71,8 @@ class ScriptBehavior : public Behavior {
     bool checkKeyPressed(std::string_view keyName) const;
 
   public:
+    using Behavior::onCollisionEnter;
+    using Behavior::onCollisionStay;
     void onStart() override;
     void onUpdate(double dt) override;
     void onCollisionEnter(Entity *other) override;

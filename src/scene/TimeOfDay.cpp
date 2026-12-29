@@ -5,8 +5,8 @@
 namespace sos {
 namespace {
 Vec3 lerp3(Vec3 a, Vec3 b, double t) {
-    t = std::clamp(t, 0., 1.);
-    return a * (1. - t) + b * t;
+    const float ft = float(std::clamp(t, 0.0, 1.0));
+    return a * (1.0f - ft) + b * ft;
 }
 } // namespace
 

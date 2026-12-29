@@ -30,6 +30,13 @@
 build/
 build-*/
 
+# Caches, IDE & worktree artifacts
+.cache/
+.DS_Store
+.worktrees/
+.superpowers/
+*.user
+
 # Executables
 *.exe
 *.out

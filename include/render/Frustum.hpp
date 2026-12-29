@@ -28,14 +28,14 @@ struct Frustum {
             proj.depthScale - 1.f > 1e-7f ? double(-proj.depthBias) / (double(proj.depthScale) - 1.) : 1000.;
         auto makePlane = [](Vec3 n, double dist) {
             double len = length(n);
-            return len > 1e-12 ? Plane{n * (1. / len), dist / len} : Plane{{0, 0, -1}, dist};
+            return len > 1e-12 ? Plane{n * float(1.0 / len), dist / len} : Plane{{0, 0, -1}, dist};
         };
-        fr.planes[0] = makePlane(forward + right * fx, 0.);  // Left
-        fr.planes[1] = makePlane(forward - right * fx, 0.);  // Right
-        fr.planes[2] = makePlane(forward + up * fy, 0.);     // Bottom
-        fr.planes[3] = makePlane(forward - up * fy, 0.);     // Top
+        fr.planes[0] = makePlane(forward + right * float(fx), 0.);  // Left
+        fr.planes[1] = makePlane(forward - right * float(fx), 0.);  // Right
+        fr.planes[2] = makePlane(forward + up * float(fy), 0.);     // Bottom
+        fr.planes[3] = makePlane(forward - up * float(fy), 0.);     // Top
         fr.planes[4] = makePlane(forward, -nearPlane);       // Near
-        fr.planes[5] = makePlane(forward * (-1.), farPlane); // Far
+        fr.planes[5] = makePlane(forward * (-1.0f), farPlane); // Far
         return fr;
     }
 

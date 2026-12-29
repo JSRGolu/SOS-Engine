@@ -5,6 +5,12 @@
 
 namespace sos {
 
+void CameraRig::orbit(double dYaw, double dPitch, double dZoom) {
+    orbitYaw = std::remainder(orbitYaw + dYaw, 2.0 * pi);
+    orbitPitch = std::clamp(orbitPitch + dPitch, orbitMinPitch, orbitMaxPitch);
+    orbitDistance = std::clamp(orbitDistance + dZoom, orbitMinDistance, orbitMaxDistance);
+}
+
 void CameraRig::follow(Vec3 target, double dt) { follow(target, dt, nullptr, nullptr); }
 
 void CameraRig::follow(Vec3 target, double dt, const Scene *scene, const Entity *ignore) {
@@ -15,19 +21,36 @@ void CameraRig::follow(Vec3 target, double dt, const Scene *scene, const Entity 
         return;
     }
 
-    auto offset = mode == CameraMode::TopDown ? overheadOffset : followOffset;
-    Vec3 goal = target + offset;
+    const bool useOrbit = (mode == CameraMode::ThirdPerson && orbitEnabled);
+    Vec3 lookTarget = useOrbit ? (target + orbitTargetOffset) : target;
+    Vec3 goal;
+    if (useOrbit) {
+        const double pitchAngle = std::clamp(orbitPitch, orbitMinPitch, orbitMaxPitch);
+        const double dist = std::clamp(orbitDistance, orbitMinDistance, orbitMaxDistance);
+        const double cosP = std::cos(pitchAngle);
+        // Camera looks along (sin(yaw)*cos(-pitch), sin(-pitch), -cos(yaw)*cos(-pitch)),
+        // so camera sits behind target along the opposite direction.
+        const Vec3 backDir{float(-std::sin(orbitYaw) * cosP), float(std::sin(pitchAngle)),
+                           float(std::cos(orbitYaw) * cosP)};
+        goal = lookTarget + backDir * float(dist);
+    } else {
+        auto offset = mode == CameraMode::TopDown ? overheadOffset : followOffset;
+        goal = target + offset;
+    }
 
     if (avoidCollisions && mode == CameraMode::ThirdPerson && scene) {
-        Vec3 pivot = target + pivotOffset;
+        Vec3 pivot = useOrbit ? lookTarget : (target + pivotOffset);
         Vec3 arm = goal - pivot;
         double desiredDist = length(arm);
         if (desiredDist > 1e-4) {
-            Vec3 dir = arm * (1.0 / desiredDist);
+            Vec3 dir = arm * float(1.0 / desiredDist);
             double allowedDist = desiredDist;
-            if (auto hit = scene->physics.sphereCast(*scene, {pivot, dir}, collisionRadius,
-                                                     desiredDist, ignore, false, collisionMask)) {
-                allowedDist = std::max(minFollowDistance, hit->distance - 0.05);
+            if (scene->physics) {
+                if (auto hit = scene->physics->sphereCast(*scene, {pivot, dir}, collisionRadius,
+                                                          desiredDist, collisionMask,
+                                                          ignore ? ignore->id() : 0)) {
+                    allowedDist = std::max(minFollowDistance, hit->distance - 0.05);
+                }
             }
             if (!initialized || activeDistance < 0.0) {
                 activeDistance = allowedDist;
@@ -36,23 +59,26 @@ void CameraRig::follow(Vec3 target, double dt, const Scene *scene, const Entity 
                 double blend = 1.0 - std::exp(-rate * std::max(0.0, dt));
                 activeDistance += (allowedDist - activeDistance) * blend;
             }
-            goal = pivot + dir * activeDistance;
+            goal = pivot + dir * float(activeDistance);
             camera.position = goal;
             initialized = true;
             auto lookDir = unit(pivot - camera.position, {0, -1, 0});
             camera.yaw = std::atan2(lookDir.x, -lookDir.z);
-            camera.pitch = std::asin(std::clamp(lookDir.y, -1., 1.));
+            camera.pitch = std::asin(std::clamp(lookDir.y, -1.f, 1.f));
             return;
         }
     }
 
     activeDistance = -1.0;
-    camera.position =
-        initialized ? camera.position + (goal - camera.position) * (1 - std::exp(-10 * dt)) : goal;
+    const double rate = std::max(0.01, followSmoothness);
+    camera.position = initialized
+                          ? camera.position +
+                                (goal - camera.position) * float(1.0 - std::exp(-rate * std::max(0.0, dt)))
+                          : goal;
     initialized = true;
-    auto dir = unit(target - camera.position, {0, -1, 0});
+    auto dir = unit(lookTarget - camera.position, {0, -1, 0});
     camera.yaw = std::atan2(dir.x, -dir.z);
-    camera.pitch = std::asin(std::clamp(dir.y, -1., 1.));
+    camera.pitch = std::asin(std::clamp(dir.y, -1.f, 1.f));
 }
 
 Ray CameraRig::screenToWorldRay(double x, double y, unsigned w, unsigned h) const {

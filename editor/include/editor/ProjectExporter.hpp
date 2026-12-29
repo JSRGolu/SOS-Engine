@@ -21,7 +21,7 @@ struct ExportOptions {
     std::string uiHudPath;
     std::string outputDir;
     std::string runtimeBinaryPath; // Optional explicit path to SosRuntime(.exe)
-    std::string engineCorePath;    // Optional path to Starta-Engine-Core for C++ CMake export
+    std::string engineCorePath;    // Optional path to SOS-Engine for C++ CMake export
     unsigned width = 1280;
     unsigned height = 720;
     bool fullscreen = false;

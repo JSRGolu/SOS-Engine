@@ -14,7 +14,6 @@ constexpr std::array<unsigned, 4> kFrameCapValues{0u, 60u, 120u, 144u};
 constexpr std::array<std::string_view, 2> kShadowResLabels{"1024", "2048"};
 constexpr std::array<std::string_view, 2> kCascadeLabels{"1 Cascade", "2 Cascades"};
 constexpr std::array<std::string_view, 3> kToneMapLabels{"None", "Neutral", "ACES"};
-constexpr std::array<std::string_view, 5> kReverbLabels{"None", "Room", "Hall", "Cave", "Outdoor"};
 constexpr std::array<std::string_view, 5> kBusLabels{"Master", "SFX", "Music", "Ambience", "UI"};
 
 int scaleToIndex(const std::optional<float> &chosenScale) {
@@ -148,11 +147,6 @@ SettingsActions SettingsMenu::draw(UiContext &ui, GraphicsSettings &gfx,
                 ui.popId();
             }
             ui.separator();
-            int revIdx = int(audio.reverb);
-            if (ui.cycle("Environment Reverb", revIdx, kReverbLabels)) {
-                audio.reverb = ReverbPreset(revIdx);
-                act.audioChanged = true;
-            }
             if (ui.button("Play Test Chime"))
                 act.playTestChime = true;
         } else {

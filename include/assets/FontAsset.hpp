@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -30,6 +31,8 @@ struct FontAsset {
     unsigned atlasHeight = 0;
     std::vector<std::uint8_t> atlasAlpha; // R8 row-major top-down alpha bitmap
     std::array<GlyphMetrics, 95> glyphs{}; // Printable ASCII 0x20..0x7E
+    std::array<float, 95 * 95> kerningTable{}; // Pair kerning (prev - 0x20) * 95 + (cur - 0x20)
+    std::string sourcePath;
 
     bool valid() const {
         return cacheId != 0 && atlasWidth > 0 && atlasHeight > 0 && atlasWidth <= 2048u &&
@@ -45,17 +48,29 @@ struct FontAsset {
         return g.valid ? &g : nullptr;
     }
 
+    float kerning(char prev, char cur) const {
+        unsigned char p = static_cast<unsigned char>(prev);
+        unsigned char c = static_cast<unsigned char>(cur);
+        if (p < 0x20 || p > 0x7E || c < 0x20 || c > 0x7E)
+            return 0.f;
+        return kerningTable[std::size_t(p - 0x20) * 95 + std::size_t(c - 0x20)];
+    }
+
     float measureWidth(std::string_view text, float scale = 1.f) const {
         if (text.empty() || scale <= 0.f)
             return 0.f;
         float w = 0.f;
+        char prev = 0;
         for (char c : text) {
+            if (prev != 0)
+                w += kerning(prev, c) * scale;
             if (const auto *g = glyph(c))
                 w += g->advance * scale;
             else if (const auto *sp = glyph(' '))
                 w += sp->advance * scale;
             else
                 w += pixelSize * 0.5f * scale;
+            prev = c;
         }
         return w;
     }

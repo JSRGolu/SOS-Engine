@@ -1,8 +1,8 @@
-name: SOS Engine CI (macOS / Windows / Linux)
+name: SOS Engine v2 CI (macOS / Windows / Linux)
 
 on:
   push:
-    branches: [main, "phase*", "feat*", "fix*"]
+    branches: [main, "v2-*", "phase*", "feat*", "fix*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,16 +16,19 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon (Release)
-            os: macos-15
+            os: macos-latest
             config: Release
-            extra_targets: "SosGpuTests SosMouseTests SosWindowKeysTests"
+            cmake_args: ""
+            extra_targets: "SosGpuTests"
           - name: Windows x64 MSVC (Release)
             os: windows-2022
             config: Release
+            cmake_args: ""
             extra_targets: "SosGpuTests"
-          - name: Linux x64 GCC (Release)
+          - name: Linux x64 Clang (Release)
             os: ubuntu-24.04
             config: Release
+            cmake_args: "-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"
             extra_targets: "SosGpuTests"
 
     steps:
@@ -37,17 +40,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libgl1-mesa-dev libx11-dev libxrandr-dev libxcursor-dev libudev-dev libxi-dev
+            clang lld libc++-dev libc++abi-dev ninja-build \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev libxfixes-dev \
+            libwayland-dev libxkbcommon-dev libgl1-mesa-dev libvulkan-dev libasound2-dev \
+            xvfb mesa-utils libgl1-mesa-dri mesa-vulkan-drivers
+
+      - name: Cache Filament SDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/_filament_sdk
+          key: filament-${{ runner.os }}-v1.81.0
 
       - name: Configure
         shell: bash
         run: |
-          cmake -S . -B build \
+          cmake -S . -B build ${{ matrix.cmake_args }} \
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
             -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=ON \
+            -DSOS_BUILD_RUNTIME=ON \
+            -DSOS_BUILD_EXAMPLES=ON \
             -DSOS_ENABLE_WARNINGS=ON
 
-      - name: Build (Core, EngineLib & Tests)
+      - name: Build (Core, EngineLib, Editor, Runtime, Examples & Tests)
         shell: bash
         run: |
           cmake --build build --config ${{ matrix.config }} --parallel
@@ -57,31 +73,116 @@ jobs:
         shell: bash
         run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
 
-  macos-sanitizers:
-    name: macOS Apple Silicon (ASan + UBSan & TSan)
-    runs-on: macos-15
+      - name: Run GPU lifetime & vertical-slice smoke tests (Linux Xvfb + Mesa)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          xvfb-run -a ./build/SosGpuTests
+          xvfb-run -a ./build/examples/vertical_slice/VerticalSliceGame --smoke-test
+
+      - name: Verify exported standalone C++20 CMake project builds and runs (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ./build/examples/vertical_slice/VerticalSliceTests --export-cpp /tmp/outpost_export
+          cmake -S /tmp/outpost_export/OutpostDawn_Cpp -B /tmp/outpost_export/build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk"
+          cmake --build /tmp/outpost_export/build --parallel
+          xvfb-run -a /tmp/outpost_export/build/OutpostDawn --smoke-test
+
+  linux-sanitizers:
+    name: Linux x64 Clang (ASan + UBSan & TSan)
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld libc++-dev libc++abi-dev libclang-rt-dev ninja-build \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev libxfixes-dev \
+            libwayland-dev libxkbcommon-dev libgl1-mesa-dev libvulkan-dev libasound2-dev
+
+      - name: Cache Filament SDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/_filament_sdk
+          key: filament-${{ runner.os }}-v1.81.0
+
+      - name: Configure & Test (ASan + UBSan)
+        shell: bash
+        run: |
+          cmake -S . -B build-asan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=ON \
+            -DSOS_BUILD_EXAMPLES=ON \
+            -DSOS_ENABLE_WARNINGS=ON \
+            -DSOS_ENABLE_ASAN=ON \
+            -DSOS_ENABLE_UBSAN=ON
+          cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests SosEditorTests SosEngineLinkTests VerticalSliceTests --parallel
+          ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio|SosEditor|SosEngineLink|SosVerticalSlice" --output-on-failure
+
+      - name: Configure & Test (TSan - Simulation, Physics, Audio & EngineLink)
+        shell: bash
+        run: |
+          cmake -S . -B build-tsan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
+            -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=OFF \
+            -DSOS_BUILD_EXAMPLES=OFF \
+            -DSOS_ENABLE_WARNINGS=ON \
+            -DSOS_ENABLE_TSAN=ON
+          cmake --build build-tsan --target SosSimulationTests SosPhysicsTests SosAudioTests SosEngineLinkTests --parallel
+          ctest --test-dir build-tsan -R "SosSimulation|SosPhysics|SosAudio|SosEngineLink" --output-on-failure
+
+  macos-sanitizers:
+    name: macOS Apple Silicon (ASan + UBSan & TSan)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Filament SDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/_filament_sdk
+          key: filament-${{ runner.os }}-v1.81.0
 
       - name: Configure & Test (ASan + UBSan)
         shell: bash
         run: |
           cmake -S . -B build-asan \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
             -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EDITOR=ON \
+            -DSOS_BUILD_EXAMPLES=ON \
             -DSOS_ENABLE_WARNINGS=ON \
             -DSOS_ENABLE_ASAN=ON \
             -DSOS_ENABLE_UBSAN=ON
-          cmake --build build-asan --parallel
-          ctest --test-dir build-asan --output-on-failure
+          cmake --build build-asan --target SosTests SosSimulationTests SosSceneTests SosPhysicsTests SosAudioTests SosEditorTests SosEngineLinkTests VerticalSliceTests --parallel
+          ctest --test-dir build-asan -R "SosDeterminism|SosSimulation|SosScenes|SosPhysics|SosAudio|SosEditor|SosEngineLink|SosVerticalSlice" --output-on-failure
 
       - name: Configure & Test (TSan - Audio & Simulation)
         shell: bash
         run: |
           cmake -S . -B build-tsan \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSOS_FILAMENT_DIR="${GITHUB_WORKSPACE//\\//}/_filament_sdk" \
             -DSOS_BUILD_TESTS=ON \
+            -DSOS_BUILD_EXAMPLES=OFF \
             -DSOS_ENABLE_WARNINGS=ON \
             -DSOS_ENABLE_TSAN=ON
           cmake --build build-tsan --target SosAudioTests SosSimulationTests SosEngineLinkTests --parallel

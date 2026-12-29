@@ -35,11 +35,11 @@ Vec3 computeViewportDropPosition(const Scene &scene, const ViewportPicker &picke
     Vec3 pos{0.0, 0.0, 0.0};
     auto hit = picker.pick(scene, cam, localX, localY, vpFrame);
     if (hit.entityId != 0 && !hit.isIcon && hit.distance > 0.05 && hit.distance < 200.0) {
-        pos = r.origin + r.direction * hit.distance;
+        pos = r.origin + r.direction * float(hit.distance);
     } else if (std::abs(r.direction.y) > 1e-5) {
         double t = -r.origin.y / r.direction.y;
         if (t > 0.05 && t < 200.0)
-            pos = r.origin + r.direction * t;
+            pos = r.origin + r.direction * float(t);
         else
             pos = cam.pivot();
     } else {
@@ -56,17 +56,30 @@ std::uint64_t spawnModelAsset(Scene &scene, UndoStack &undo, EditorState &state,
                               const ProjectWorkspace &ws, AssetCache &assets,
                               std::string_view relPath, Vec3 spawnPos, std::uint64_t parentId) {
     auto fullPath = ws.resolvePath(relPath);
-    auto res = assets.model(fullPath);
-    if (!res || !res.value)
-        return 0;
+    std::string ext = AssetPaths::pathToUtf8(fullPath.extension());
+    for (char &c : ext)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
 
     std::string relNorm = ws.makeRelative(AssetPaths::pathToUtf8(fullPath));
     std::string name = AssetPaths::pathToUtf8(fullPath.stem());
     if (name.empty())
         name = "Model";
 
-    Entity &root = res.value->spawnInto(scene, name, spawnPos, relNorm);
-    std::uint64_t rootId = root.id;
+    Entity root;
+    if (ext == ".glb" || ext == ".gltf") {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(fullPath, ec))
+            return 0;
+        root = scene.spawn(name, spawnPos);
+        root.emplace<GltfModelComponent>(GltfModelComponent{relNorm, 0, true, true, 1.0f, 0.0f});
+    } else {
+        auto res = assets.model(fullPath);
+        if (!res || !res.value)
+            return 0;
+        root = res.value->spawnInto(scene, name, spawnPos, relNorm);
+    }
+
+    std::uint64_t rootId = root.uuid();
     if (parentId != 0 && scene.find(parentId)) {
         try {
             root.setParent(parentId);
@@ -93,7 +106,8 @@ std::uint64_t instantiatePrefabAsset(Scene &scene, UndoStack &undo, EditorState 
         SceneSerializer::instantiatePrefabFile(full, scene, parentId, spawnPos, opt);
     if (rootId == 0)
         return 0;
-    std::string name = scene.find(rootId) ? scene.find(rootId)->name : "Prefab";
+    Entity rootEnt = scene.find(rootId);
+    std::string name = rootEnt ? rootEnt.name() : "Prefab";
     std::string sub = SceneSerializer::serializeEntitySubtree(scene, rootId, ws.rootDir());
     if (state.mode == EditorMode::Edit) {
         undo.pushAlreadyExecuted(std::make_unique<CreateEntityCommand>(
@@ -106,10 +120,10 @@ std::uint64_t instantiatePrefabAsset(Scene &scene, UndoStack &undo, EditorState 
 
 std::string saveSelectionAsPrefab(const Scene &scene, const ProjectWorkspace &ws,
                                   std::uint64_t entityId, std::string_view customName) {
-    const Entity *e = scene.find(entityId);
+    Entity e = scene.find(entityId);
     if (!e || !ws.isOpen())
         return {};
-    std::string base = sanitizeName(customName.empty() ? std::string_view(e->name) : customName,
+    std::string base = sanitizeName(customName.empty() ? std::string_view(e.name()) : customName,
                                     "Prefab");
     std::string rel = ws.manifest().prefabsDir + "/" + base + ".sosprefab.json";
     if (!SceneSerializer::savePrefabFile(ws.resolveUtf8(rel), scene, entityId, ws.rootDir()))
@@ -145,12 +159,13 @@ std::string createMaterialAsset(const ProjectWorkspace &ws, std::string_view nam
 
 std::string saveEntityMaterialAsAsset(const Scene &scene, const ProjectWorkspace &ws,
                                       std::uint64_t entityId, std::string_view name) {
-    const Entity *e = scene.find(entityId);
-    if (!e || !e->mesh || !e->mesh->material || !ws.isOpen())
+    Entity e = scene.find(entityId);
+    const auto *mp = e.tryGet<MeshComponent>();
+    if (!e || !mp || !mp->material || !ws.isOpen())
         return {};
-    std::string base = sanitizeName(name.empty() ? (e->name + "_Mat") : std::string(name), "Mat");
+    std::string base = sanitizeName(name.empty() ? (e.name() + "_Mat") : std::string(name), "Mat");
     std::string rel = ws.manifest().materialsDir + "/" + base + ".sosmat.json";
-    MaterialAsset copy = *e->mesh->material;
+    MaterialAsset copy = *mp->material;
     copy.sourcePath = rel;
     if (!SceneSerializer::saveMaterialFile(ws.resolveUtf8(rel), copy, ws.rootDir()))
         return {};
@@ -160,16 +175,17 @@ std::string saveEntityMaterialAsAsset(const Scene &scene, const ProjectWorkspace
 bool applyMaterialAssetToEntity(Scene &scene, UndoStack &undo, EditorState &state,
                                 const ProjectWorkspace &ws, AssetCache &assets,
                                 std::uint64_t entityId, std::string_view relMatPath) {
-    Entity *e = scene.find(entityId);
-    if (!e || !e->mesh)
+    Entity e = scene.find(entityId);
+    auto *mp = e.tryGet<MeshComponent>();
+    if (!e || !mp)
         return false;
     auto opt = ws.serializeOptions(&assets, false);
     auto mat = SceneSerializer::loadMaterialFile(ws.resolveUtf8(relMatPath), opt);
     if (!mat)
         return false;
-    std::string before = SceneSerializer::serializeEntity(*e, ws.rootDir());
-    e->mesh->material = mat;
-    std::string after = SceneSerializer::serializeEntity(*e, ws.rootDir());
+    std::string before = SceneSerializer::serializeEntity(e, ws.rootDir());
+    mp->material = mat;
+    std::string after = SceneSerializer::serializeEntity(e, ws.rootDir());
     if (state.mode == EditorMode::Edit && before != after) {
         undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
             "Apply Material", entityId, std::move(before), std::move(after), opt));
@@ -181,12 +197,13 @@ bool assignTextureToMaterialSlot(Scene &scene, UndoStack &undo, EditorState &sta
                                  const ProjectWorkspace &ws, AssetCache &assets,
                                  std::uint64_t entityId, MaterialTextureSlot slot,
                                  std::string_view relTexPath) {
-    Entity *e = scene.find(entityId);
-    if (!e || !e->mesh)
+    Entity e = scene.find(entityId);
+    auto *mp = e.tryGet<MeshComponent>();
+    if (!e || !mp)
         return false;
-    std::string before = SceneSerializer::serializeEntity(*e, ws.rootDir());
-    auto mat = e->mesh->material ? std::make_shared<MaterialAsset>(*e->mesh->material)
-                                 : std::make_shared<MaterialAsset>();
+    std::string before = SceneSerializer::serializeEntity(e, ws.rootDir());
+    auto mat = mp->material ? std::make_shared<MaterialAsset>(*mp->material)
+                            : std::make_shared<MaterialAsset>();
     TextureImagePtr tex;
     if (!relTexPath.empty()) {
         const bool srgb =
@@ -210,8 +227,8 @@ bool assignTextureToMaterialSlot(Scene &scene, UndoStack &undo, EditorState &sta
     case MaterialTextureSlot::Ao: mat->customAo = tex; break;
     case MaterialTextureSlot::Emissive: mat->customEmissive = tex; break;
     }
-    e->mesh->material = mat;
-    std::string after = SceneSerializer::serializeEntity(*e, ws.rootDir());
+    mp->material = mat;
+    std::string after = SceneSerializer::serializeEntity(e, ws.rootDir());
     if (state.mode == EditorMode::Edit && before != after) {
         undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
             "Assign Texture", entityId, std::move(before), std::move(after),
@@ -223,26 +240,21 @@ bool assignTextureToMaterialSlot(Scene &scene, UndoStack &undo, EditorState &sta
 bool assignAudioToEntity(Scene &scene, UndoStack &undo, EditorState &state,
                          const ProjectWorkspace &ws, AssetCache &assets, std::uint64_t entityId,
                          std::string_view relAudioPath) {
-    Entity *e = scene.find(entityId);
+    Entity e = scene.find(entityId);
     if (!e)
         return false;
-    std::string before = SceneSerializer::serializeEntity(*e, ws.rootDir());
-    AudioClipPtr clip;
+    std::string before = SceneSerializer::serializeEntity(e, ws.rootDir());
     std::string relNorm;
     if (!relAudioPath.empty()) {
-        auto res = assets.sound(ws.resolvePath(relAudioPath));
-        if (!res || !res.value)
+        std::error_code ec;
+        if (!std::filesystem::exists(ws.resolvePath(relAudioPath), ec))
             return false;
         relNorm = ws.makeRelative(relAudioPath);
-        auto mut = std::const_pointer_cast<AudioClip>(res.value);
-        mut->sourcePath = relNorm;
-        clip = res.value;
     }
-    if (!e->audioSource)
-        e->audioSource = AudioSourceComponent{};
-    e->audioSource->clip = clip;
-    e->audioSource->clipPath = relNorm;
-    std::string after = SceneSerializer::serializeEntity(*e, ws.rootDir());
+    auto &as = e.has<AudioSourceComponent>() ? e.get<AudioSourceComponent>()
+                                             : e.emplace<AudioSourceComponent>();
+    as.clipPath = relNorm;
+    std::string after = SceneSerializer::serializeEntity(e, ws.rootDir());
     if (state.mode == EditorMode::Edit && before != after) {
         undo.pushAlreadyExecuted(std::make_unique<EntitySnapshotCommand>(
             "Assign Audio Clip", entityId, std::move(before), std::move(after),

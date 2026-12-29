@@ -1,9 +1,8 @@
 #include "editor/ProjectWorkspace.hpp"
 #include "assets/AssetPaths.hpp"
+#include "scene/JsonHelpers.hpp"
 #include <algorithm>
 #include <cctype>
-#include <fstream>
-#include <sstream>
 
 namespace sos::editor {
 namespace {
@@ -23,67 +22,6 @@ std::string sanitizeFileName(std::string_view raw) {
     if (out.empty())
         out = "SosProject";
     return out;
-}
-
-void writeJsonStr(std::ostringstream &out, std::string_view s) {
-    out << '"';
-    for (char c : s) {
-        if (c == '"' || c == '\\')
-            out << '\\';
-        out << c;
-    }
-    out << '"';
-}
-
-std::string extractJsonString(std::string_view text, std::string_view key,
-                              std::string_view fallback) {
-    std::string needle = "\"" + std::string(key) + "\"";
-    auto pos = text.find(needle);
-    if (pos == std::string_view::npos)
-        return std::string(fallback);
-    pos = text.find(':', pos + needle.size());
-    if (pos == std::string_view::npos)
-        return std::string(fallback);
-    pos = text.find('"', pos + 1);
-    if (pos == std::string_view::npos)
-        return std::string(fallback);
-    ++pos;
-    std::string out;
-    while (pos < text.size() && text[pos] != '"') {
-        if (text[pos] == '\\' && pos + 1 < text.size())
-            ++pos;
-        out.push_back(text[pos++]);
-    }
-    return out.empty() ? std::string(fallback) : out;
-}
-
-std::vector<std::string> extractJsonStringArray(std::string_view text, std::string_view key) {
-    std::vector<std::string> res;
-    std::string needle = "\"" + std::string(key) + "\"";
-    auto pos = text.find(needle);
-    if (pos == std::string_view::npos)
-        return res;
-    auto open = text.find('[', pos + needle.size());
-    auto close = open != std::string_view::npos ? text.find(']', open + 1) : std::string_view::npos;
-    if (open == std::string_view::npos || close == std::string_view::npos)
-        return res;
-    std::size_t i = open + 1;
-    while (i < close) {
-        auto q0 = text.find('"', i);
-        if (q0 == std::string_view::npos || q0 >= close)
-            break;
-        ++q0;
-        std::string item;
-        while (q0 < close && text[q0] != '"') {
-            if (text[q0] == '\\' && q0 + 1 < close)
-                ++q0;
-            item.push_back(text[q0++]);
-        }
-        if (!item.empty())
-            res.push_back(std::move(item));
-        i = q0 + 1;
-    }
-    return res;
 }
 
 void ensureProjectFolders(const std::filesystem::path &root) {
@@ -129,23 +67,21 @@ bool ProjectWorkspace::openProject(const std::string &sosprojFileUtf8) {
     if (!std::filesystem::is_regular_file(fp, ec) || ec)
         return false;
 
-    std::ifstream in(fp, std::ios::binary);
-    if (!in)
+    nlohmann::json doc;
+    if (!loadJsonFile(fp, doc) || !doc.is_object())
         return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    std::string text = ss.str();
 
     manifest_ = ProjectManifest{};
-    manifest_.name = extractJsonString(text, "name", AssetPaths::pathToUtf8(fp.stem()));
-    manifest_.engineVersion = extractJsonString(text, "engineVersion", "1.0");
-    manifest_.assetsDir = extractJsonString(text, "assetsDir", "Assets");
-    manifest_.scenesDir = extractJsonString(text, "scenesDir", "Scenes");
-    manifest_.prefabsDir = extractJsonString(text, "prefabsDir", "Prefabs");
-    manifest_.materialsDir = extractJsonString(text, "materialsDir", "Assets/Materials");
-    manifest_.uiDir = extractJsonString(text, "uiDir", "UI");
-    manifest_.startupScene = extractJsonString(text, "startupScene", "Scenes/Main.sos.json");
-    manifest_.recentScenes = extractJsonStringArray(text, "recentScenes");
+    manifest_.name = doc.value("name", AssetPaths::pathToUtf8(fp.stem()));
+    manifest_.engineVersion = doc.value("engineVersion", std::string("2.0"));
+    manifest_.assetsDir = doc.value("assetsDir", std::string("Assets"));
+    manifest_.scenesDir = doc.value("scenesDir", std::string("Scenes"));
+    manifest_.prefabsDir = doc.value("prefabsDir", std::string("Prefabs"));
+    manifest_.materialsDir = doc.value("materialsDir", std::string("Assets/Materials"));
+    manifest_.uiDir = doc.value("uiDir", std::string("UI"));
+    manifest_.startupScene = doc.value("startupScene", std::string("Scenes/Main.sos.json"));
+    if (doc.contains("recentScenes") && doc["recentScenes"].is_array())
+        manifest_.recentScenes = doc["recentScenes"].get<std::vector<std::string>>();
 
     auto root = fp.parent_path();
     ensureProjectFolders(root);
@@ -176,28 +112,18 @@ bool ProjectWorkspace::openFolder(const std::string &directoryUtf8) {
 bool ProjectWorkspace::saveManifest() const {
     if (projectFilePath_.empty())
         return false;
-    std::ostringstream out;
-    out << "{\n";
-    out << "  \"name\": "; writeJsonStr(out, manifest_.name); out << ",\n";
-    out << "  \"engineVersion\": "; writeJsonStr(out, manifest_.engineVersion); out << ",\n";
-    out << "  \"assetsDir\": "; writeJsonStr(out, manifest_.assetsDir); out << ",\n";
-    out << "  \"scenesDir\": "; writeJsonStr(out, manifest_.scenesDir); out << ",\n";
-    out << "  \"prefabsDir\": "; writeJsonStr(out, manifest_.prefabsDir); out << ",\n";
-    out << "  \"materialsDir\": "; writeJsonStr(out, manifest_.materialsDir); out << ",\n";
-    out << "  \"uiDir\": "; writeJsonStr(out, manifest_.uiDir); out << ",\n";
-    out << "  \"startupScene\": "; writeJsonStr(out, manifest_.startupScene); out << ",\n";
-    out << "  \"recentScenes\": [";
-    for (std::size_t i = 0; i < manifest_.recentScenes.size(); ++i) {
-        if (i > 0)
-            out << ", ";
-        writeJsonStr(out, manifest_.recentScenes[i]);
-    }
-    out << "]\n}\n";
-    std::ofstream f(AssetPaths::utf8ToPath(projectFilePath_), std::ios::binary | std::ios::trunc);
-    if (!f)
-        return false;
-    f << out.str();
-    return bool(f);
+    nlohmann::json doc = {
+        {"name", manifest_.name},
+        {"engineVersion", manifest_.engineVersion},
+        {"assetsDir", manifest_.assetsDir},
+        {"scenesDir", manifest_.scenesDir},
+        {"prefabsDir", manifest_.prefabsDir},
+        {"materialsDir", manifest_.materialsDir},
+        {"uiDir", manifest_.uiDir},
+        {"startupScene", manifest_.startupScene},
+        {"recentScenes", manifest_.recentScenes},
+    };
+    return saveJsonFile(AssetPaths::utf8ToPath(projectFilePath_), doc);
 }
 
 std::filesystem::path ProjectWorkspace::resolvePath(std::string_view relOrAbs) const {

@@ -1,7 +1,10 @@
 #include "EditorApp.hpp"
 #include "assets/AssetCache.hpp"
 #include "assets/AssetPaths.hpp"
-#include "audio/AudioDevice.hpp"
+#include "assets/FontAsset.hpp"
+#include "audio/AudioEngine.hpp"
+#include "core/Log.hpp"
+#include "core/Profile.hpp"
 #include "editor/AssetActions.hpp"
 #include "editor/AssetDatabase.hpp"
 #include "editor/DebugVisualizer.hpp"
@@ -16,26 +19,26 @@
 #include "editor/TerrainBrushTool.hpp"
 #include "editor/UndoStack.hpp"
 #include "editor/ViewportPicker.hpp"
-#include "game/WindowSurface.hpp"
-#include "input/RelativeMouse.hpp"
+#include "physics/JoltDebugDraw.hpp"
+#include "platform/SdlInput.hpp"
+#include "platform/SdlWindow.hpp"
 #include "render/DebugDraw.hpp"
+#include "render/FilamentHudRenderer.hpp"
+#include "render/FilamentRenderer.hpp"
 #include "render/FrameStats.hpp"
-#include "render/HudOverlay.hpp"
-#include "render/PresentPass.hpp"
-#include "render/RenderTarget.hpp"
-#include "render/Renderer.hpp"
 #include "scene/SceneSerializer.hpp"
 #include "scene/TimeOfDay.hpp"
-#include <SFML/Window/Clipboard.hpp>
-#include <SFML/Window/Event.hpp>
-#include <SFML/Window/Keyboard.hpp>
-#include <SFML/Window/Mouse.hpp>
-#include <SFML/Window/Window.hpp>
+#include <backend/PixelBufferDescriptor.h>
+#include <filament/Engine.h>
+#include <filament/Renderer.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace sos::editor {
 namespace {
@@ -65,100 +68,117 @@ void buildWorldGrid(DebugDraw &dbg, Vec3 camPos) {
 
 void buildSceneHelpers(DebugDraw &dbg, const Scene &scene, const EditorState &state,
                        const ViewportPicker &picker) {
-    for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
             continue;
-        const Entity &e = *ep;
         WorldTransform wt = scene.worldTransform(e, false);
-        const bool sel = (e.id == state.selectedId);
+        const bool sel = (e.id() == state.selectedId);
 
-        if (e.pointLight) {
-            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : e.pointLight->color;
+        if (const auto *pl = e.tryGet<PointLightComponent>()) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : pl->color;
             dbg.wireDiamond(wt.position, 0.28, col, 0.92f, sel);
             if (sel) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.pointLight->range, 32, col,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, pl->range, 32, col,
                                0.45f, false);
             }
         }
-        if (e.reflectionProbe) {
+        if (const auto *rp = e.tryGet<ReflectionProbeComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.35, 0.85, 0.96};
             dbg.wireDiamond(wt.position, 0.32, col, 0.92f, sel);
             if (sel) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.reflectionProbe->radius, 32,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, rp->radius, 32,
                                col, 0.40f, false);
             }
         }
-        if (e.audioSource) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.96, 0.62, 0.26};
             dbg.wireDiamond(wt.position, 0.24, col, 0.90f, sel);
-            if (sel && e.audioSource->spatial) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.audioSource->minDistance, 24,
+            if (sel && as->spatial) {
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, as->minDistance, 24,
                                col, 0.55f, false);
             }
         }
-        if (e.particles) {
+        if (e.has<ParticleEmitterComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{1.0, 0.52, 0.22};
             dbg.wireDiamond(wt.position, 0.22, col, 0.88f, sel);
         }
-        if (e.trail) {
+        if (e.has<TrailComponent>()) {
             Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : Vec3{0.32, 0.92, 1.0};
             dbg.wireDiamond(wt.position, 0.20, col, 0.88f, sel);
         }
-        if (sel && e.mesh && e.mesh->asset && !e.mesh->asset->empty()) {
-            auto [lo, hi] = picker.meshLocalBounds(*e.mesh->asset);
+        if (const auto *mc = e.tryGet<MeshComponent>();
+            sel && mc && mc->asset && !mc->asset->empty()) {
+            auto [lo, hi] = picker.meshLocalBounds(*mc->asset);
+            dbg.wireBox(wt, lo, hi, {0.98, 0.74, 0.26}, 0.85f, false);
+        } else if (const auto *gm = e.tryGet<GltfModelComponent>(); sel && gm) {
+            auto [lo, hi] = picker.gltfLocalBounds(gm->path);
             dbg.wireBox(wt, lo, hi, {0.98, 0.74, 0.26}, 0.85f, false);
         }
     }
 }
 
-Antialiasing resolveAa(Antialiasing req, int maxSamples) {
-    if (req == Antialiasing::Msaa4)
-        return maxSamples >= 4 ? Antialiasing::Msaa4
-                               : (maxSamples >= 2 ? Antialiasing::Msaa2 : Antialiasing::Off);
-    if (req == Antialiasing::Msaa2)
-        return maxSamples >= 2 ? Antialiasing::Msaa2 : Antialiasing::Off;
-    return req;
-}
-
 } // namespace
 
 int runEditorApp(const EditorLaunchOptions &options) {
-    sf::Window window(sf::VideoMode(options.width, options.height), "SOS Studio",
-                      sf::Style::Default,
-                      sf::ContextSettings(24, 0, 0, 3, 3, sf::ContextSettings::Core));
-    auto ctx = window.getSettings();
-    if (!window.isOpen() || !(ctx.attributeFlags & sf::ContextSettings::Core) ||
-        ctx.majorVersion * 10 + ctx.minorVersion < 33) {
-        throw std::runtime_error("OpenGL 3.3 Core context required for SOS Studio");
-    }
-    window.setKeyRepeatEnabled(true);
-    requestHighDpi(window, true);
-    window.setVerticalSyncEnabled(!options.smokeTest);
+    Log::init("SosEditor");
+    SdlWindow window("SOS Studio", options.width, options.height, false, true);
+    if (!window.isOpen())
+        throw std::runtime_error("SDL3 window initialization failed for SOS Studio");
+    setActiveDialogWindow(&window);
+    SdlInput input(window);
 
-    GlFunctions gl;
-    Renderer renderer(gl);
-    renderer.linearOutput = true;
-    RenderTarget hdrTarget(gl);
-    PresentPass present(gl);
-    HudOverlay hud(gl);
-    FrameStats stats(gl);
-    renderer.stats = &stats;
-    const int maxSamples = RenderTarget::maxSupportedSamples();
-    AudioDevice audioDevice(!options.smokeTest);
-    RelativeMouse relMouse(window);
+    auto resRoot = options.executablePath.empty()
+                       ? AssetPaths::resourceRoot()
+                       : AssetPaths::resourceRoot(AssetPaths::utf8ToPath(options.executablePath));
+    if (!std::filesystem::exists(resRoot / "materials" / "sos_standard_pbr.filamat")) {
+        auto cwd = std::filesystem::current_path();
+        if (std::filesystem::exists(cwd / "materials" / "sos_standard_pbr.filamat"))
+            resRoot = cwd;
+    }
+    PixelSize initWin = window.windowSize();
+    FilamentRendererConfig filCfg;
+    filCfg.nativeWindow = window.nativeWindowHandle();
+    filCfg.width = std::max(1u, initWin.x);
+    filCfg.height = std::max(1u, initWin.y);
+    filCfg.preferOpenGl = options.preferOpenGl;
+    filCfg.materialsDir = AssetPaths::pathToUtf8(resRoot / "materials");
+    FilamentRenderer renderer(filCfg);
+    if (!renderer.valid())
+        throw std::runtime_error("FilamentRenderer initialization failed for SOS Studio");
+
+    AudioEngine audioEngine(!options.smokeTest);
     bool pieMouseCaptured = false;
 
     auto setPieCapture = [&](bool cap) {
         if (pieMouseCaptured == cap)
             return;
         pieMouseCaptured = cap;
-        window.setMouseCursorVisible(!cap);
-        window.setMouseCursorGrabbed(cap);
-        relMouse.capture(cap);
+        window.setCursorVisible(!cap);
+        window.setRelativeMouseMode(cap);
     };
 
     EditorScene scene;
     EditorState state;
+    state.backendName = renderer.backendName();
+    state.gltfAnimationNames = [&renderer](const std::string &p) {
+        return renderer.gltfAnimationNames(p);
+    };
+    {
+        auto robotoPath = resRoot / "assets" / "fonts" / "Roboto-Regular.ttf";
+        if (!std::filesystem::exists(robotoPath)) {
+            auto cwdFont = std::filesystem::current_path() / "assets" / "fonts" / "Roboto-Regular.ttf";
+            if (std::filesystem::exists(cwdFont))
+                robotoPath = cwdFont;
+        }
+        if (auto f14 = FontLoader::load(robotoPath, 14.f))
+            state.uiFont = f14.value;
+        else
+            SOS_LOG_WARN("Roboto-Regular.ttf not found at " + AssetPaths::pathToUtf8(robotoPath));
+        if (auto f12 = FontLoader::load(robotoPath, 12.f))
+            state.uiFontSmall = f12.value;
+        if (auto f16 = FontLoader::load(robotoPath, 16.f))
+            state.uiFontBold = f16.value;
+    }
     UndoStack undo;
     EditorCamera editorCam;
     ViewportPicker picker;
@@ -203,7 +223,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
             activateWorkspace();
     }
 
-    scene.audio.attach(&audioDevice.mixer());
+    scene.audio.attach(&audioEngine);
     if (!options.openScenePath.empty()) {
         auto res = SceneSerializer::loadFile(options.openScenePath, scene, true,
                                              workspace.serializeOptions(&assetCache));
@@ -222,8 +242,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (options.smokeTest && workspace.isOpen()) {
             // Seed a prefab inside smoke workspace so Assets Window has Material + Prefab!
             for (const auto &ep : scene.entities()) {
-                if (ep->name == "Hero Cube") {
-                    AssetActions::saveSelectionAsPrefab(scene, workspace, ep->id, "HeroCube");
+                if (ep.name() == "Hero Cube") {
+                    AssetActions::saveSelectionAsPrefab(scene, workspace, ep.id(), "HeroCube");
                     break;
                 }
             }
@@ -361,128 +381,74 @@ int runEditorApp(const EditorLaunchOptions &options) {
         }
     };
 
-    sf::Clock frameClock;
-    sf::Clock clickClock;
-    float lastClickX = -999.f, lastClickY = -999.f;
+    InputMap pieInputMap = InputMap::defaults();
+    auto prevClock = std::chrono::steady_clock::now();
     float prevMouseX = 0.f, prevMouseY = 0.f;
     bool hasPrevMouse = false;
-    bool prevLmb = false, prevRmb = false, prevMmb = false;
+    bool prevUiWantsKey = false, prevUiWantsMouse = false;
     UiRect prevVpRect{265.f, 66.f, 840.f, 580.f};
     FrameSize prevVpFrame = FrameSize::make({840, 580}, {840, 580}, 1.f);
     unsigned smokeFrame = 0;
+    bool dumpIssued = false;
+    FrameStatsTracker frameStatsTracker;
 
     while (running && window.isOpen()) {
-        double dt = frameClock.restart().asSeconds();
-        if (options.smokeTest)
-            dt = 1.0 / 60.0;
-        dt = std::clamp(dt, 1e-4, 0.1);
+        SOS_PROFILE_FRAME();
+        SOS_PROFILE_SCOPE_N("EditorApp::frame");
+        auto nowClock = std::chrono::steady_clock::now();
+        double rawDt = std::chrono::duration<double>(nowClock - prevClock).count();
+        prevClock = nowClock;
+        double dt = options.smokeTest ? (1.0 / 60.0) : std::clamp(rawDt, 1e-4, 0.1);
         assetDb.update(float(dt));
 
-        UiInput uiIn{};
-        uiIn.dt = float(dt);
-        bool keyNew = false, keyOpen = false, keySave = false, keySaveAs = false;
-        bool keyUndo = false, keyRedo = false, keyDup = false, keyDel = false;
-        bool keyFocus = false, keyPlayToggle = false, keyPauseToggle = false;
-        bool keyToolQ = false, keyToolW = false, keyToolE = false, keyToolR = false;
-        bool keyToggleSpace = false, keyToggleSnap = false;
-        bool escapeRaw = false;
-
-        sf::Event ev{};
-        while (window.pollEvent(ev)) {
-            if (ev.type == sf::Event::Closed) {
-                requestGuarded(EditorState::PendingAction::ExitApp);
-            } else if (ev.type == sf::Event::LostFocus) {
-                setPieCapture(false);
-            } else if (ev.type == sf::Event::MouseWheelScrolled) {
-                if (ev.mouseWheelScroll.wheel == sf::Mouse::VerticalWheel)
-                    uiIn.scrollY += ev.mouseWheelScroll.delta;
-            } else if (ev.type == sf::Event::TextEntered) {
-                std::uint32_t u = ev.text.unicode;
-                if (u >= 0x20u && u <= 0x7Eu)
-                    uiIn.textEntered.push_back(char(u));
-            } else if (ev.type == sf::Event::KeyPressed) {
-                using K = sf::Keyboard;
-                const bool ctrl = ev.key.control || ev.key.system;
-                const bool shift = ev.key.shift;
-                if (ev.key.code == K::Escape) {
-                    escapeRaw = true;
-                    uiIn.keyEscape = true;
-                } else if (ev.key.code == K::Backspace) uiIn.keyBackspace = true;
-                else if (ev.key.code == K::Delete) { uiIn.keyDelete = true; keyDel = true; }
-                else if (ev.key.code == K::Enter) { uiIn.keyEnter = true; uiIn.navAccept = true; }
-                else if (ev.key.code == K::Tab) uiIn.keyTab = true;
-                else if (ev.key.code == K::Home) uiIn.keyHome = true;
-                else if (ev.key.code == K::End) uiIn.keyEnd = true;
-                else if (ev.key.code == K::Up) uiIn.navUp = true;
-                else if (ev.key.code == K::Down) uiIn.navDown = true;
-                else if (ev.key.code == K::Left) uiIn.navLeft = true;
-                else if (ev.key.code == K::Right) uiIn.navRight = true;
-                else if (ctrl && ev.key.code == K::C) uiIn.keyCopy = true;
-                else if (ctrl && ev.key.code == K::V) uiIn.keyPaste = true;
-                else if (ctrl && ev.key.code == K::A) uiIn.keySelectAll = true;
-                else if (ctrl && ev.key.code == K::N) keyNew = true;
-                else if (ctrl && ev.key.code == K::O) keyOpen = true;
-                else if (ctrl && shift && ev.key.code == K::S) keySaveAs = true;
-                else if (ctrl && ev.key.code == K::S) keySave = true;
-                else if (ctrl && shift && ev.key.code == K::Z) keyRedo = true;
-                else if (ctrl && ev.key.code == K::Z) keyUndo = true;
-                else if (ctrl && ev.key.code == K::Y) keyRedo = true;
-                else if (ctrl && ev.key.code == K::D) keyDup = true;
-                else if (ev.key.code == K::F5) keyPlayToggle = true;
-                else if (ev.key.code == K::F6) keyPauseToggle = true;
-                else if (!ctrl) {
-                    if (ev.key.code == K::Q) keyToolQ = true;
-                    else if (ev.key.code == K::W) keyToolW = true;
-                    else if (ev.key.code == K::E) keyToolE = true;
-                    else if (ev.key.code == K::R) keyToolR = true;
-                    else if (ev.key.code == K::X) keyToggleSpace = true;
-                    else if (ev.key.code == K::G) keyToggleSnap = true;
-                    else if (ev.key.code == K::F) keyFocus = true;
-                }
-            }
+        SdlFrameEvents sdlEv = input.poll(float(dt), pieMouseCaptured, prevUiWantsMouse,
+                                          prevUiWantsKey, &pieInputMap);
+        if (sdlEv.quitRequested)
+            requestGuarded(EditorState::PendingAction::ExitApp);
+        if (sdlEv.focusLost) {
+            setPieCapture(false);
+            if (gizmo.isDragging())
+                gizmo.cancelDrag(scene);
+            if (terrainTool.isStroking())
+                terrainTool.endStroke(scene, undo);
         }
 
-        auto winSz = window.getSize();
-        if (!winSz.x || !winSz.y) {
-            sf::sleep(sf::milliseconds(16));
+        PixelSize winSz = window.windowSize();
+        PixelSize hostDrawable = window.drawableSize();
+        if (window.isMinimized() || !winSz.x || !winSz.y || !hostDrawable.x || !hostDrawable.y) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }
-        auto mpos = sf::Mouse::getPosition(window);
-        bool lmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Left);
-        bool rmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Right);
-        bool mmb = window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Middle);
+        if (sdlEv.resized)
+            renderer.resizeSwapChain(hostDrawable.x, hostDrawable.y);
 
-        uiIn.windowWidth = float(winSz.x);
-        uiIn.windowHeight = float(winSz.y);
-        uiIn.mouseX = float(mpos.x);
-        uiIn.mouseY = float(mpos.y);
-        uiIn.mouseDown = lmb;
-        uiIn.mousePressed = lmb && !prevLmb;
-        uiIn.mouseReleased = !lmb && prevLmb;
-        uiIn.mouseRightDown = rmb;
-        uiIn.mouseRightPressed = rmb && !prevRmb;
-        uiIn.mouseRightReleased = !rmb && prevRmb;
-        uiIn.modShift = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift) ||
-                        sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
-        uiIn.modCtrl = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::RControl) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::LSystem) ||
-                       sf::Keyboard::isKeyPressed(sf::Keyboard::RSystem);
-        uiIn.modAlt = sf::Keyboard::isKeyPressed(sf::Keyboard::LAlt) ||
-                      sf::Keyboard::isKeyPressed(sf::Keyboard::RAlt);
-        if (uiIn.keyPaste)
-            uiIn.clipboardText = sf::Clipboard::getString().toAnsiString();
-        uiIn.onSetClipboard = [](std::string_view t) { sf::Clipboard::setString(std::string(t)); };
+        UiInput uiIn = sdlEv.ui;
+        const bool ctrl = uiIn.modCtrl;
+        const bool shift = uiIn.modShift;
+        const bool lmb = input.mouseDown(MouseButton::Left);
+        const bool rmb = input.mouseDown(MouseButton::Right);
+        const bool mmb = input.mouseDown(MouseButton::Middle);
 
-        if (uiIn.mousePressed) {
-            float dx = uiIn.mouseX - lastClickX;
-            float dy = uiIn.mouseY - lastClickY;
-            if (clickClock.getElapsedTime().asSeconds() <= 0.32f && dx * dx + dy * dy <= 25.f)
-                uiIn.mouseDoubleClick = true;
-            clickClock.restart();
-            lastClickX = uiIn.mouseX;
-            lastClickY = uiIn.mouseY;
-        }
+        bool keyNew = ctrl && input.keyPressed(KeyCode::N);
+        bool keyOpen = ctrl && input.keyPressed(KeyCode::O);
+        bool keySaveAs = ctrl && shift && input.keyPressed(KeyCode::S);
+        bool keySave = ctrl && !shift && input.keyPressed(KeyCode::S);
+        bool keyRedo = (ctrl && shift && input.keyPressed(KeyCode::Z)) ||
+                       (ctrl && input.keyPressed(KeyCode::Y));
+        bool keyUndo = ctrl && !shift && input.keyPressed(KeyCode::Z);
+        bool keyDup = ctrl && input.keyPressed(KeyCode::D);
+        bool keyDel = input.keyPressed(KeyCode::Delete);
+        bool keyPlayToggle = input.keyPressed(KeyCode::F5);
+        bool keyPauseToggle = input.keyPressed(KeyCode::F6);
+        bool keyToolQ = !ctrl && input.keyPressed(KeyCode::Q);
+        bool keyToolW = !ctrl && input.keyPressed(KeyCode::W);
+        bool keyToolE = !ctrl && input.keyPressed(KeyCode::E);
+        bool keyToolR = !ctrl && input.keyPressed(KeyCode::R);
+        bool keyToggleSpace = !ctrl && input.keyPressed(KeyCode::X);
+        bool keyToggleSnap = !ctrl && input.keyPressed(KeyCode::G);
+        bool keyFocus = !ctrl && input.keyPressed(KeyCode::F);
+        bool keyCycleShading = !ctrl && input.keyPressed(KeyCode::Z);
+        bool escapeRaw = sdlEv.escapePressed;
 
         if (!hasPrevMouse) {
             prevMouseX = uiIn.mouseX;
@@ -493,9 +459,6 @@ int runEditorApp(const EditorLaunchOptions &options) {
         float mouseDY = uiIn.mouseY - prevMouseY;
         prevMouseX = uiIn.mouseX;
         prevMouseY = uiIn.mouseY;
-        prevLmb = lmb;
-        prevRmb = rmb;
-        prevMmb = mmb;
 
         if (options.smokeTest) {
             if (smokeFrame == 10 && workspace.isOpen()) {
@@ -517,8 +480,10 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 scene.invalidateReflectionProbes();
                 EditorPanels::createEntity(scene, undo, state, CreateEntityKind::ParticleEmitter, 0,
                                            workspace.serializeOptions(&assetCache));
-                if (Entity *pe = scene.find(state.selectedId); pe && pe->particles)
-                    pe->particles->prewarm(0.5, pe->transform.position);
+                if (Entity pe = scene.find(state.selectedId)) {
+                    if (auto *pt = pe.tryGet<ParticleEmitterComponent>())
+                        pt->prewarm(0.5, pe.transform().position);
+                }
                 EditorPanels::createEntity(scene, undo, state, CreateEntityKind::Trail, 0,
                                            workspace.serializeOptions(&assetCache));
                 state.previewEffectsInEdit = true;
@@ -567,6 +532,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
 
         const bool uiWantsKey = ui.wantCaptureKeyboard() || ui.hasActiveModal();
         const bool uiWantsMouse = ui.wantsMouseAt(uiIn.mouseX, uiIn.mouseY) || ui.hasActiveDrag();
+        prevUiWantsKey = uiWantsKey;
+        prevUiWantsMouse = uiWantsMouse;
         const bool inViewport = prevVpRect.contains(uiIn.mouseX, uiIn.mouseY);
 
         if (escapeRaw && pieMouseCaptured)
@@ -579,11 +546,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
 
             if (state.centerMode == 0 && terrainBrush.enabled) {
                 if (inViewport && !uiWantsMouse) {
-                    const Entity *activeT =
+                    Entity activeT =
                         TerrainBrushTool::resolveActiveTerrain(scene, state.selectedId);
                     lastTerrainHit = TerrainBrushTool::hitTest(
                         scene, editorCam, vpLocalX, vpLocalY, prevVpFrame,
-                        activeT ? activeT->id : 0);
+                        activeT ? activeT.uuid() : 0);
                 }
                 if (terrainTool.isStroking()) {
                     if (uiIn.mouseDown && lastTerrainHit.hit) {
@@ -646,82 +613,103 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 camIn.dt = dt;
                 if (rmb && !uiWantsKey) {
                     camIn.moveForward =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::W)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::S));
+                        float(input.keyDown(KeyCode::W)) - float(input.keyDown(KeyCode::S));
                     camIn.moveRight =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::D)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::A));
+                        float(input.keyDown(KeyCode::D)) - float(input.keyDown(KeyCode::A));
                     camIn.moveUp =
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::E)) -
-                        float(sf::Keyboard::isKeyPressed(sf::Keyboard::Q));
+                        float(input.keyDown(KeyCode::E)) - float(input.keyDown(KeyCode::Q));
                 }
                 editorCam.update(camIn);
             }
             if (state.previewEffectsInEdit) {
-                Entity *orbitEnt =
+                Entity orbitEnt =
                     (state.previewTrailOrbit && state.selectedId) ? scene.find(state.selectedId)
-                                                                  : nullptr;
-                if (orbitEnt && orbitEnt->trail) {
-                    auto savedTrail = std::move(orbitEnt->trail);
-                    orbitEnt->trail.reset();
+                                                                  : Entity{};
+                if (orbitEnt && orbitEnt.has<TrailComponent>()) {
+                    TrailComponent savedTrail = std::move(orbitEnt.get<TrailComponent>());
+                    orbitEnt.remove<TrailComponent>();
                     scene.stepEffects(dt);
-                    orbitEnt->trail = std::move(savedTrail);
+                    auto &tr = orbitEnt.emplace<TrailComponent>(std::move(savedTrail));
                     state.trailOrbitAngle += dt * 3.2;
                     const double a = state.trailOrbitAngle;
                     Vec3 orbitOff{std::cos(a) * 1.4, std::sin(a * 2.0) * 0.45, std::sin(a) * 1.4};
-                    WorldTransform wt = scene.worldTransform(*orbitEnt, false);
-                    orbitEnt->trail->step(dt, wt.position + orbitOff);
+                    WorldTransform wt = scene.worldTransform(orbitEnt, false);
+                    tr.step(dt, wt.position + orbitOff);
                 } else {
                     scene.stepEffects(dt);
                 }
             }
             scene.audio.sync(scene, dt, false, &editorCam.camera());
-            renderer.advanceTime(dt);
         } else if (state.mode == EditorMode::Playing) {
             if (uiIn.mousePressed && inViewport && !uiWantsMouse) {
                 state.pieViewportFocused = true;
                 if (scene.rig.mode == CameraMode::FirstPerson)
                     setPieCapture(true);
             }
-            GameInput pieIn{};
+            GameInput pieIn = sdlEv.game;
             pieIn.width = std::max(1u, unsigned(std::lround(prevVpRect.w)));
             pieIn.height = std::max(1u, unsigned(std::lround(prevVpRect.h)));
             pieIn.mouseX = double(uiIn.mouseX - prevVpRect.x);
             pieIn.mouseY = double(uiIn.mouseY - prevVpRect.y);
-            pieIn.mouseLeft = {lmb, uiIn.mousePressed, uiIn.mouseReleased};
-            pieIn.mouseRight = {rmb, uiIn.mouseRightPressed, uiIn.mouseRightReleased};
-            pieIn.scrollY = double(uiIn.scrollY);
             pieIn.captured = pieMouseCaptured;
-            if (state.pieViewportFocused && !uiWantsKey) {
-                pieIn.movement.forward =
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::W)) -
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::S));
-                pieIn.movement.right =
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::D)) -
-                    double(sf::Keyboard::isKeyPressed(sf::Keyboard::A));
-                pieIn.movement.sprint = uiIn.modShift;
-                pieIn.jump = sf::Keyboard::isKeyPressed(sf::Keyboard::Space);
-                if (pieMouseCaptured) {
-                    auto d = relMouse.consume();
-                    pieIn.lookX = d.x;
-                    pieIn.lookY = d.y;
-                }
+            if (!state.pieViewportFocused || uiWantsKey) {
+                pieIn.movement = {};
+                pieIn.jump = false;
+                pieIn.lookX = 0.0;
+                pieIn.lookY = 0.0;
             }
             scene.tick(dt, pieIn);
-            renderer.advanceTime(dt);
             scene.audio.sync(scene, dt);
+            if (scene.takeRequestedQuit()) {
+                setPieCapture(false);
+                pie.stopPlay(scene, state);
+                state.toasts.push("Play Mode Stopped (Script Quit)", 2.f, {0.96, 0.68, 0.30});
+            } else if (auto reqScene = scene.takeRequestedScene()) {
+                std::string rel = *reqScene;
+                if (rel.find(".sos.json") == std::string::npos)
+                    rel += ".sos.json";
+                std::optional<std::filesystem::path> resolved;
+                if (workspace.isOpen()) {
+                    resolved = AssetPaths::resolveWithin(
+                        AssetPaths::utf8ToPath(workspace.rootDir()), rel);
+                    if (!resolved || !std::filesystem::is_regular_file(*resolved)) {
+                        resolved = AssetPaths::resolveWithin(
+                            AssetPaths::utf8ToPath(workspace.rootDir()), "Scenes/" + rel);
+                    }
+                }
+                if (resolved && std::filesystem::is_regular_file(*resolved)) {
+                    auto loadRes = SceneSerializer::loadFile(
+                        AssetPaths::pathToUtf8(*resolved), scene, true,
+                        workspace.serializeOptions(&assetCache, false));
+                    if (loadRes.ok) {
+                        if (workspace.isOpen())
+                            scene.audio.setAssetRoot(workspace.rootDir());
+                        state.toasts.push("PIE loaded scene: " + rel, 2.f);
+                    } else {
+                        state.log("PIE scene load failed: " + loadRes.error,
+                                  EditorState::LogEntry::Level::Error);
+                    }
+                } else {
+                    state.log("PIE requested scene not found within project: " + *reqScene,
+                              EditorState::LogEntry::Level::Warn);
+                }
+            }
         }
 
-        state.audioTelemetry = audioDevice.mixer().telemetry();
-        state.audioDeviceOpen = audioDevice.isOutputOpen();
+        state.audioTelemetry = audioEngine.telemetry();
+        state.audioDeviceOpen = audioEngine.isDeviceOpen();
 
         // --- Pass 1: Native SOS UI v2 Layout ---
         state.toasts.update(float(dt));
         HudCanvas canvas;
-        ui.beginFrame(canvas, uiIn);
-        auto actions = panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb,
+        auto actions = [&]() {
+            SOS_PROFILE_SCOPE_N("EditorApp::ui");
+            ui.beginFrame(canvas, uiIn);
+            auto res = panels.draw(ui, scene, state, undo, editorCam, &workspace, &assetDb,
                                    &assetCache, &terrainBrush);
-        ui.endFrame();
+            ui.endFrame();
+            return res;
+        }();
 
         // Dispatch shortcuts
         auto serOpt = workspace.serializeOptions(&assetCache);
@@ -853,17 +841,16 @@ int runEditorApp(const EditorLaunchOptions &options) {
             }
         }
         if (!actions.requestPreviewAudioPath.empty()) {
-            auto res = assetCache.sound(workspace.resolvePath(actions.requestPreviewAudioPath));
-            if (res && res.value) {
-                if (state.previewAudioHandle != 0)
-                    audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.01f);
-                state.previewAudioHandle =
-                    scene.audio.playOneShot(res.value, 0.85f, 1.f, AudioBus::Ui);
-                state.toasts.push("Playing: " + actions.requestPreviewAudioPath, 2.f);
-            }
+            std::string fullPath =
+                AssetPaths::pathToUtf8(workspace.resolvePath(actions.requestPreviewAudioPath));
+            if (state.previewAudioHandle != 0)
+                audioEngine.stopHandle(state.previewAudioHandle, 0.01f);
+            state.previewAudioHandle =
+                scene.audio.playOneShot(fullPath, 0.85f, 1.f, AudioBus::Ui);
+            state.toasts.push("Playing: " + actions.requestPreviewAudioPath, 2.f);
         }
         if (actions.requestStopAudioPreview && state.previewAudioHandle != 0) {
-            audioDevice.mixer().stopVoice(state.previewAudioHandle, 0.015f);
+            audioEngine.stopHandle(state.previewAudioHandle, 0.015f);
             state.previewAudioHandle = 0;
         }
         if (actions.requestImportAsset && workspace.isOpen()) {
@@ -942,13 +929,48 @@ int runEditorApp(const EditorLaunchOptions &options) {
             eOpt.height = kExpH[rIdx];
             eOpt.fullscreen = state.exportFullscreen;
             eOpt.antialiasing = state.antialiasing;
-            eOpt.runtimeBinaryPath = ProjectExporter::locateRuntimeBinary();
+            eOpt.runtimeBinaryPath = ProjectExporter::locateRuntimeBinary(options.executablePath);
             auto eRes = ProjectExporter::exportGame(workspace, eOpt, &scene, state.currentScenePath);
             if (eRes) {
-                state.toasts.push("Exported to " + eRes.outputPath, 3.5f, {0.22, 0.86, 0.62});
-                state.log("Exported game (" + std::to_string(eRes.filesCopied) + " files) -> " +
-                              eRes.outputPath,
-                          EditorState::LogEntry::Level::Success);
+                bool missingExe =
+                    (eOpt.mode == ExportMode::StandaloneApp && eRes.executablePath.empty());
+                bool hasFilamat = false;
+                if (eOpt.mode == ExportMode::StandaloneApp && !missingExe) {
+                    std::error_code ec;
+                    auto matDir = AssetPaths::utf8ToPath(eRes.outputPath) / "materials";
+                    if (std::filesystem::exists(matDir, ec) &&
+                        std::filesystem::is_directory(matDir, ec)) {
+                        for (auto it = std::filesystem::directory_iterator(matDir, ec);
+                             !ec && it != std::filesystem::directory_iterator();
+                             it.increment(ec)) {
+                            if (it->is_regular_file(ec) && it->path().extension() == ".filamat") {
+                                hasFilamat = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (missingExe) {
+                    state.toasts.push(
+                        "Exported assets only (SosRuntime binary missing; build SosRuntime)",
+                        4.f, {0.96, 0.68, 0.30});
+                    state.log("Exported StandaloneApp without runtime executable (SosRuntime "
+                              "missing) -> " +
+                                  eRes.outputPath,
+                              EditorState::LogEntry::Level::Warn);
+                } else if (eOpt.mode == ExportMode::StandaloneApp && !hasFilamat) {
+                    state.toasts.push(
+                        "Exported with warning: compiled .filamat shaders missing in materials/",
+                        4.f, {0.96, 0.68, 0.30});
+                    state.log("Exported StandaloneApp (" + std::to_string(eRes.filesCopied) +
+                                  " files) with missing .filamat shaders -> " + eRes.outputPath,
+                              EditorState::LogEntry::Level::Warn);
+                } else {
+                    state.toasts.push("Exported to " + eRes.outputPath, 3.5f, {0.22, 0.86, 0.62});
+                    state.log("Exported game (" + std::to_string(eRes.filesCopied) + " files) -> " +
+                                  eRes.outputPath,
+                              EditorState::LogEntry::Level::Success);
+                }
             } else {
                 state.toasts.push("Export failed: " + eRes.error, 4.f, {0.90, 0.26, 0.24});
                 state.log("Export failed: " + eRes.error, EditorState::LogEntry::Level::Error);
@@ -985,7 +1007,7 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 state.toasts.push("Play Mode Started", 2.f, {0.22, 0.86, 0.62});
             } else {
                 setPieCapture(false);
-                pie.stopPlay(scene, state, &audioDevice.mixer());
+                pie.stopPlay(scene, state);
                 state.toasts.push("Play Mode Stopped", 2.f, {0.96, 0.68, 0.30});
             }
         }
@@ -1000,10 +1022,14 @@ int runEditorApp(const EditorLaunchOptions &options) {
         if (actions.requestResetCamera)
             editorCam.reset();
         if (actions.requestBakeNavGrid) {
-            state.bakedNavGrid =
-                NavGrid::bakeFromScene(scene, {-40.0, 0.0, -40.0}, {40.0, 0.0, 40.0}, 1.0, 0.45);
+            state.bakedNavGrid = NavMesh::bakeFromScene(scene);
+            scene.navMesh = state.bakedNavGrid;
             state.showNavGridOverlay = true;
-            state.toasts.push("NavGrid baked (80m x 80m)", 2.f, {0.22, 0.86, 0.62});
+            state.toasts.push(state.bakedNavGrid ? "3D NavMesh baked (Recast/Detour)"
+                                                 : "NavMesh bake failed (no walkable geo)",
+                              2.5f,
+                              state.bakedNavGrid ? Vec3{0.22, 0.86, 0.62}
+                                                 : Vec3{0.92, 0.28, 0.24});
         }
         if (!actions.requestOpenUiDocPath.empty()) {
             auto full = workspace.resolvePath(actions.requestOpenUiDocPath);
@@ -1022,11 +1048,8 @@ int runEditorApp(const EditorLaunchOptions &options) {
             }
         }
 
-        // --- Pass 2: Offscreen Linear-HDR 3D Scene Viewport ---
-        stats.beginFrame();
-        PixelSize hostWindow{winSz.x, winSz.y};
-        PixelSize hostDrawable = drawablePixels(window);
-        FrameSize hostFrame = FrameSize::make(hostWindow, hostDrawable, 1.f);
+        // --- Pass 2: Offscreen Filament 3D Scene Viewport ---
+        FrameSize hostFrame = FrameSize::make(winSz, hostDrawable, 1.f);
 
         UiRect vp = actions.dock.center;
         prevVpRect = vp;
@@ -1041,6 +1064,11 @@ int runEditorApp(const EditorLaunchOptions &options) {
         const Camera &activeCam = inEdit ? editorCam.camera() : scene.rig.camera;
         const Projection &activeProj = inEdit ? editorCam.projection() : scene.rig.projection;
 
+        if (shortcutsAllowed && inEdit && keyCycleShading) {
+            state.shadingMode = ViewportShadingMode((int(state.shadingMode) + 1) % 4);
+            state.wireframe = (state.shadingMode == ViewportShadingMode::Wireframe);
+        }
+
         debugDraw.clear();
         if (inEdit) {
             if (state.showGrid)
@@ -1049,13 +1077,17 @@ int runEditorApp(const EditorLaunchOptions &options) {
             DebugOverlayFlags dbgFlags{state.showColliders,     state.showLightsOverlay,
                                        state.showAudioOverlay,  state.showProbesOverlay,
                                        state.showNavGridOverlay, state.showCameraFrustum};
-            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags,
-                                  state.bakedNavGrid ? &(*state.bakedNavGrid) : nullptr);
+            const NavMesh *activeNav =
+                scene.navMesh ? scene.navMesh.get() : state.bakedNavGrid.get();
+            DebugVisualizer::emit(debugDraw, scene, state, dbgFlags, activeNav);
+            if (state.showColliders && scene.physics)
+                scene.physics->drawDebug(debugDraw, activeCam.position);
             if (terrainBrush.enabled && lastTerrainHit.hit) {
-                if (const Entity *te = scene.find(lastTerrainHit.entityId);
-                    te && te->terrain && te->terrain->asset) {
-                    TerrainBrushTool::emitBrushRing(debugDraw, *te->terrain->asset,
-                                                    scene.worldTransform(*te, false).position,
+                Entity te = scene.find(lastTerrainHit.entityId);
+                const auto *ttc = te ? te.tryGet<TerrainComponent>() : nullptr;
+                if (ttc && ttc->asset) {
+                    TerrainBrushTool::emitBrushRing(debugDraw, *ttc->asset,
+                                                    scene.worldTransform(te, false).position,
                                                     lastTerrainHit.worldPos, terrainBrush);
                 }
             }
@@ -1063,84 +1095,109 @@ int runEditorApp(const EditorLaunchOptions &options) {
                 gizmo.emitDebug(debugDraw, scene, state, editorCam);
         }
 
-        Antialiasing activeAa = resolveAa(state.antialiasing, maxSamples);
-        hdrTarget.resize(vpFrame.scene, msaaSamples(activeAa), true);
-        hdrTarget.bind();
-        renderer.cleanup(8);
-        renderer.projectionOverride = inEdit ? &editorCam.projection() : nullptr;
-        renderer.debugDraw = inEdit ? &debugDraw : nullptr;
-        renderer.render(activeCam, {}, vpFrame, 3, state.wireframe, &scene);
+        filament::Texture *vpTex = renderer.renderSceneToTexture(
+            scene, activeCam, activeProj, vpFrame.scene.x, vpFrame.scene.y, float(dt),
+            state.shadingMode, inEdit ? &debugDraw : nullptr);
 
-        stats.begin(GpuPass::Present);
-        hdrTarget.resolve(scene.lighting.post.ambientOcclusion);
-        GLuint vpTex = present.runToTexture(hdrTarget, vpFrame, activeProj, scene.lighting.post,
-                                            activeAa == Antialiasing::Fxaa);
+        // --- Pass 3: Composite Docked Studio UI + Live Viewport Texture via FilamentHudRenderer ---
+        if (renderer.hud())
+            renderer.hud()->bindExternalTexture(1, vpTex);
 
-        // --- Pass 3: Composite Docked Studio UI + Live Viewport Texture to FBO 0 ---
-        gl.BindFramebuffer(DrawFramebuffer, 0);
-        glViewport(0, 0, GLsizei(hostFrame.drawable.x), GLsizei(hostFrame.drawable.y));
-        glDisable(GL_SCISSOR_TEST);
-        glClearColor(0.04f, 0.05f, 0.06f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        const bool wantDump = !dumpIssued && !options.dumpFramePath.empty() && options.smokeTest &&
+                              smokeFrame >= 5;
 
-        stats.begin(GpuPass::Hud);
-        hud.bindExternalTexture(1, vpTex);
-        hud.draw(canvas, hostFrame);
+        renderer.presentOverlay(
+            hostFrame,
+            [&](filament::View &ov, FilamentHudRenderer &hud) {
+                hud.draw(ov, canvas, hostFrame);
 
-        // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
-        if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
-            static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
-            PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
-            const float pad = 18.f;
-            float availW = std::max(16.f, vp.w - pad * 2.f);
-            float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
-            float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
-            float dstW = float(vRes.x) * scale;
-            float dstH = float(vRes.y) * scale;
-            float dstX = vp.x + (vp.w - dstW) * 0.5f;
-            float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
+                // Milestone 4.1: Strict virtual-resolution sandboxed UI Designer preview
+                if (state.centerMode == 1 && state.uiDoc && vp.w > 32.f && vp.h > 32.f) {
+                    static constexpr PixelSize kVirtRes[3] = {{1280, 720}, {1920, 1080}, {390, 844}};
+                    PixelSize vRes = kVirtRes[std::clamp(state.uiPreviewResIdx, 0, 2)];
+                    const float pad = 18.f;
+                    float availW = std::max(16.f, vp.w - pad * 2.f);
+                    float availH = std::max(16.f, vp.h - pad * 2.f - 28.f);
+                    float scale = std::min(availW / float(vRes.x), availH / float(vRes.y));
+                    float dstW = float(vRes.x) * scale;
+                    float dstH = float(vRes.y) * scale;
+                    float dstX = vp.x + (vp.w - dstW) * 0.5f;
+                    float dstY = vp.y + 34.f + (availH - dstH) * 0.5f;
 
-            UiInput pIn = uiIn;
-            pIn.windowWidth = float(vRes.x);
-            pIn.windowHeight = float(vRes.y);
-            pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
-            pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
-            if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
-                uiIn.mouseY > dstY + dstH) {
-                pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
-            }
-            HudCanvas previewCanvas;
-            previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16}, 1.f);
-            previewUi.beginFrame(previewCanvas, pIn);
-            state.uiDoc->draw(previewUi);
-            previewUi.endFrame();
-            hud.drawInRect(previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
-        }
+                    UiInput pIn = uiIn;
+                    pIn.windowWidth = float(vRes.x);
+                    pIn.windowHeight = float(vRes.y);
+                    pIn.mouseX = (uiIn.mouseX - dstX) / std::max(1e-4f, scale);
+                    pIn.mouseY = (uiIn.mouseY - dstY) / std::max(1e-4f, scale);
+                    if (uiIn.mouseX < dstX || uiIn.mouseX > dstX + dstW || uiIn.mouseY < dstY ||
+                        uiIn.mouseY > dstY + dstH) {
+                        pIn.mouseDown = pIn.mousePressed = pIn.mouseReleased = false;
+                    }
+                    HudCanvas previewCanvas;
+                    previewCanvas.rect(0.f, 0.f, float(vRes.x), float(vRes.y), {0.10, 0.12, 0.16},
+                                       1.f);
+                    previewUi.beginFrame(previewCanvas, pIn);
+                    state.uiDoc->draw(previewUi);
+                    previewUi.endFrame();
+                    hud.drawInRect(ov, previewCanvas, vRes, dstX, dstY, dstW, dstH, hostFrame);
+                }
+            },
+            wantDump ? std::function<void()>([&]() {
+                dumpIssued = true;
+                struct DumpCtx {
+                    std::vector<std::uint8_t> buf;
+                    std::uint32_t w, h;
+                    std::string path;
+                };
+                auto *ctx = new DumpCtx{
+                    std::vector<std::uint8_t>(std::size_t(hostFrame.drawable.x) *
+                                              hostFrame.drawable.y * 4),
+                    hostFrame.drawable.x, hostFrame.drawable.y, options.dumpFramePath};
+                filament::backend::PixelBufferDescriptor pbd(
+                    ctx->buf.data(), ctx->buf.size(), filament::backend::PixelDataFormat::RGBA,
+                    filament::backend::PixelDataType::UBYTE,
+                    [](void *, size_t, void *u) {
+                        auto *c = static_cast<DumpCtx *>(u);
+                        std::ofstream out(AssetPaths::utf8ToPath(c->path), std::ios::binary);
+                        if (out) {
+                            out << "P6\n" << c->w << " " << c->h << "\n255\n";
+                            for (std::size_t i = 0; i < std::size_t(c->w) * c->h; ++i) {
+                                out.write(reinterpret_cast<const char *>(c->buf.data() + i * 4), 3);
+                            }
+                        }
+                        delete c;
+                    },
+                    ctx);
+                renderer.renderer()->readPixels(0, 0, ctx->w, ctx->h, std::move(pbd));
+            })
+                     : std::function<void()>{});
 
-        stats.end();
-        window.display();
-        stats.endFrame(dt * 1000.0);
-
-        state.frameMs = float(stats.medianMs());
-        state.fps = state.frameMs > 0.1f ? (1000.f / state.frameMs) : 60.f;
-        state.drawCalls = stats.lastDrawCalls;
-        state.triangles = stats.lastRenderedTriangles;
+        auto rStats = renderer.lastStats();
+        auto fStats = frameStatsTracker.sample(rawDt * 1000.0);
+        state.drawCalls = rStats.drawCalls;
+        state.triangles = rStats.triangles;
+        state.frameMs = float(fStats.avgFrameMs > 0.0 ? fStats.avgFrameMs : fStats.frameMs);
+        state.fps = float(fStats.fps > 0.0 ? fStats.fps : 60.0);
 
         if (options.smokeTest) {
-            if (glGetError() != GL_NO_ERROR)
-                throw std::runtime_error("GL error during SosEditor smoke test");
             ++smokeFrame;
             if (smokeFrame >= 60) {
-                std::cout << "PASS SosEditor smoke test: 60 frames (M2 Assets + M3 Effects + M4 "
-                             "Terrain/DebugVis/UiDesigner + PIE), GL_NO_ERROR\n";
+                std::cout << "PASS SosEditor v2 smoke test: 60 frames (Filament + Jolt + SDL3 + "
+                             "Roboto + M2 Assets + M3 Effects + M4 Terrain/DebugVis/UiDesigner + "
+                             "PIE)\n";
                 break;
             }
         }
     }
 
     setPieCapture(false);
-    hud.clearExternalTextures();
-    present.releaseOutput();
+    setActiveDialogWindow(nullptr);
+    if (dumpIssued && renderer.engine())
+        renderer.engine()->flushAndWait();
+    if (renderer.hud())
+        renderer.hud()->clearExternalTextures();
+    renderer.shutdown();
+    Log::shutdown();
     if (!smokeTempDir.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(smokeTempDir, ec);

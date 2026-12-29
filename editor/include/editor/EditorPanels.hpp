@@ -26,7 +26,12 @@ enum class CreateEntityKind : std::uint8_t {
     ParticleEmitter,
     Trail,
     Terrain,
-    AudioSource
+    AudioSource,
+    GltfModel,
+    CharacterController,
+    NavAgent,
+    Camera,
+    Skybox
 };
 
 struct EditorPanelActions {
@@ -110,6 +115,15 @@ class EditorPanels {
     bool openScript_ = true;
     bool openCameraRig_ = true;
     bool openLighting_ = true;
+    bool openGltf_ = true;
+    bool openCharCtrl_ = true;
+    bool openNavAgent_ = true;
+    bool openCamera_ = true;
+    bool openSkybox_ = true;
+    bool openScriptProps_ = true;
+    bool openNavMesh_ = true;
+    std::string newScriptPropKey_;
+    std::string newScriptPropVal_;
 
     void drawMenuBar(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                      EditorPanelActions &act, const ProjectWorkspace *ws, AssetCache *assets);
@@ -120,14 +134,21 @@ class EditorPanels {
     void drawHierarchyNode(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                            std::uint64_t entityId, int depth, EditorPanelActions &act,
                            const ProjectWorkspace *ws, AssetCache *assets);
-    void drawViewportChrome(UiContext &ui, const EditorState &state, UiRect vpRect,
+    void drawViewportChrome(UiContext &ui, EditorState &state, UiRect vpRect,
                             EditorPanelActions &act);
     void drawInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                        const EditorCamera &edCam, UiRect bounds, EditorPanelActions &act,
                        const ProjectWorkspace *ws, AssetCache *assets);
-    void drawEntityInspector(UiContext &ui, Scene &scene, Entity &e, EditorState &state,
+    void drawEntityInspector(UiContext &ui, Scene &scene, Entity e, EditorState &state,
                              UndoStack &undo, EditorPanelActions &act, const ProjectWorkspace *ws,
                              AssetCache *assets);
+    void drawEntityPhysicsAndAiInspector(UiContext &ui, Scene &scene, Entity e, EditorState &state,
+                                         UndoStack &undo, const ProjectWorkspace *ws,
+                                         AssetCache *assets);
+    void drawEntityMediaAndScriptInspector(UiContext &ui, Scene &scene, Entity e,
+                                           EditorState &state, UndoStack &undo,
+                                           EditorPanelActions &act, const ProjectWorkspace *ws,
+                                           AssetCache *assets);
     void drawSceneInspector(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,
                             const EditorCamera &edCam);
     void drawBottomDock(UiContext &ui, Scene &scene, EditorState &state, UndoStack &undo,

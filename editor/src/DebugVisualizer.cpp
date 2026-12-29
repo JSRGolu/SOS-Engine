@@ -37,11 +37,11 @@ void drawSpotCone(DebugDraw &dbg, Vec3 apex, Vec3 dir, double range, float outer
     double sinA = std::sqrt(std::max(0.0, 1.0 - cosA * cosA));
     double baseDist = range * cosA;
     double baseRad = range * sinA;
-    Vec3 baseCenter = apex + d * baseDist;
+    Vec3 baseCenter = apex + d * float(baseDist);
     dbg.wireCircle(baseCenter, rx, ry, baseRad, 24, col, alpha, false);
     for (int i = 0; i < 4; ++i) {
         double a = double(i) * (pi * 0.5);
-        Vec3 rim = baseCenter + (rx * std::cos(a) + ry * std::sin(a)) * baseRad;
+        Vec3 rim = baseCenter + (rx * float(std::cos(a)) + ry * float(std::sin(a))) * float(baseRad);
         dbg.line(apex, rim, col, alpha, false);
     }
 }
@@ -59,9 +59,9 @@ void drawCameraFrustum(DebugDraw &dbg, const Camera &cam, const Projection &proj
     auto corners = [&](double dist) -> std::array<Vec3, 4> {
         double hh = dist * invF;
         double hw = hh * aspect;
-        Vec3 c = cam.position + fwd * dist;
-        return {c - right * hw + up * hh, c + right * hw + up * hh, c + right * hw - up * hh,
-                c - right * hw - up * hh};
+        Vec3 c = cam.position + fwd * float(dist);
+        return {c - right * float(hw) + up * float(hh), c + right * float(hw) + up * float(hh),
+                c + right * float(hw) - up * float(hh), c - right * float(hw) - up * float(hh)};
     };
     auto nc = corners(n);
     auto fc = corners(f);
@@ -76,60 +76,66 @@ void drawCameraFrustum(DebugDraw &dbg, const Camera &cam, const Projection &proj
 } // namespace
 
 void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState &state,
-                           const DebugOverlayFlags &flags, const NavGrid *navGrid) {
-    for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+                           const DebugOverlayFlags &flags, const NavMesh *navMesh) {
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
             continue;
-        const Entity &e = *ep;
-        const bool sel = (e.id == state.selectedId);
+        const bool sel = (e.uuid() == state.selectedId);
         WorldTransform wt = scene.worldTransform(e, false);
 
-        // 1. Accurate Physics Colliders from Entity::shape()
-        if (e.collider && (flags.showColliders || sel)) {
-            RigidBody rb = e.shape();
-            Vec3 col = e.collider->isTrigger ? Vec3{0.96, 0.72, 0.22} : Vec3{0.26, 0.92, 0.54};
+        // 1. Physics Colliders
+        if (const auto *collider = e.tryGet<ColliderComponent>();
+            collider && (flags.showColliders || sel)) {
+            Vec3 col = collider->isTrigger ? Vec3{0.96, 0.72, 0.22} : Vec3{0.26, 0.92, 0.54};
             float alpha = sel ? 0.92f : 0.55f;
-            if (rb.shape == Shape::Box) {
+            if (collider->shape == Shape::Box) {
                 WorldTransform boxWt{};
-                boxWt.position = rb.position;
-                rb.orientation.toBasis(boxWt.col0, boxWt.col1, boxWt.col2);
-                dbg.wireBox(boxWt, rb.half * -1.0, rb.half, col, alpha, false);
-            } else if (rb.shape == Shape::Sphere) {
-                drawWireSphere(dbg, rb.position, rb.radius, col, alpha, false);
+                boxWt.position = wt.position;
+                const auto &tr = e.transform();
+                Quat q = tr.orientation ? *tr.orientation : eulerToQuat(tr.rotation);
+                glm::mat3 m = glm::mat3_cast(glm::normalize(q));
+                boxWt.col0 = m[0];
+                boxWt.col1 = m[1];
+                boxWt.col2 = m[2];
+                dbg.wireBox(boxWt, collider->half * -1.0f, collider->half, col, alpha, false);
+            } else if (collider->shape == Shape::Sphere) {
+                drawWireSphere(dbg, wt.position, collider->radius, col, alpha, false);
             } else {
-                drawWireCapsule(dbg, rb.position, rb.radius, rb.segment, col, alpha, false);
+                drawWireCapsule(dbg, wt.position, collider->radius, collider->segment, col, alpha,
+                                false);
             }
         }
 
         // 2. Point & Spot Light ranges / cones
-        if (e.pointLight && (flags.showLights || sel)) {
-            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : e.pointLight->color;
-            if (e.pointLight->isSpot()) {
-                drawSpotCone(dbg, wt.position, e.pointLight->direction, e.pointLight->range,
-                             e.pointLight->outerConeCos, col, sel ? 0.75f : 0.35f);
+        if (const auto *pl = e.tryGet<PointLightComponent>(); pl && (flags.showLights || sel)) {
+            Vec3 col = sel ? Vec3{1.0, 0.92, 0.35} : pl->color;
+            if (pl->isSpot()) {
+                drawSpotCone(dbg, wt.position, pl->direction, pl->range,
+                             pl->outerConeCos, col, sel ? 0.75f : 0.35f);
             } else if (sel || flags.showLights) {
                 if (sel)
-                    drawWireSphere(dbg, wt.position, e.pointLight->range, col, 0.42f, false);
+                    drawWireSphere(dbg, wt.position, pl->range, col, 0.42f, false);
             }
         }
 
         // 3. Spatial Audio min/max attenuation spheres
-        if (e.audioSource && e.audioSource->spatial && (flags.showAudio || sel)) {
+        if (const auto *as = e.tryGet<AudioSourceComponent>();
+            as && as->spatial && (flags.showAudio || sel)) {
             Vec3 colMin{0.98, 0.68, 0.24};
             Vec3 colMax{0.96, 0.42, 0.22};
-            drawWireSphere(dbg, wt.position, e.audioSource->minDistance, colMin,
+            drawWireSphere(dbg, wt.position, as->minDistance, colMin,
                            sel ? 0.65f : 0.35f, false);
             if (sel || flags.showAudio) {
-                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, e.audioSource->maxDistance, 28,
+                dbg.wireCircle(wt.position, {1, 0, 0}, {0, 0, 1}, as->maxDistance, 28,
                                colMax, sel ? 0.40f : 0.22f, false);
             }
         }
 
         // 4. Reflection Probe influence bounds
-        if (e.reflectionProbe && (flags.showProbes || sel)) {
+        if (const auto *rp = e.tryGet<ReflectionProbeComponent>(); rp && (flags.showProbes || sel)) {
             Vec3 col{0.34, 0.86, 0.96};
             if (flags.showProbes)
-                drawWireSphere(dbg, wt.position, e.reflectionProbe->radius, col,
+                drawWireSphere(dbg, wt.position, rp->radius, col,
                                sel ? 0.50f : 0.24f, false);
         }
     }
@@ -139,40 +145,9 @@ void DebugVisualizer::emit(DebugDraw &dbg, const Scene &scene, const EditorState
         drawCameraFrustum(dbg, scene.rig.camera, scene.rig.projection, {0.82, 0.56, 0.98}, 0.75f);
     }
 
-    // 6. Baked NavGrid walkable / blocked cells
-    if (flags.showNavGrid && navGrid && navGrid->width() > 0 && navGrid->height() > 0) {
-        const double cs = navGrid->cellSize();
-        const double half = cs * 0.44;
-        // Find optional terrain height sampler for conforming NavGrid overlay
-        const TerrainAsset *ta = nullptr;
-        Vec3 tOrigin{};
-        for (const auto &ep : scene.entities()) {
-            if (ep->active() && ep->terrain && ep->terrain->asset && ep->terrain->asset->valid()) {
-                ta = ep->terrain->asset.get();
-                tOrigin = scene.worldTransform(*ep, false).position;
-                break;
-            }
-        }
-        const int step = std::max(1, (navGrid->width() * navGrid->height()) / 1600);
-        for (int gz = 0; gz < navGrid->height(); gz += step) {
-            for (int gx = 0; gx < navGrid->width(); gx += step) {
-                Vec3 c = navGrid->gridToWorld({gx, gz}, 0.08);
-                if (ta && ta->inLocalBounds(c.x - tOrigin.x, c.z - tOrigin.z))
-                    c.y = tOrigin.y + ta->sampleHeight(c.x - tOrigin.x, c.z - tOrigin.z) + 0.08;
-                bool walk = navGrid->isWalkable(gx, gz);
-                Vec3 col = walk ? Vec3{0.22, 0.86, 0.52} : Vec3{0.92, 0.26, 0.24};
-                float alpha = walk ? 0.35f : 0.65f;
-                Vec3 p0{c.x - half, c.y, c.z - half};
-                Vec3 p1{c.x + half, c.y, c.z - half};
-                Vec3 p2{c.x + half, c.y, c.z + half};
-                Vec3 p3{c.x - half, c.y, c.z + half};
-                dbg.line(p0, p1, col, alpha, false);
-                dbg.line(p1, p2, col, alpha, false);
-                dbg.line(p2, p3, col, alpha, false);
-                dbg.line(p3, p0, col, alpha, false);
-            }
-        }
-    }
+    // 6. Baked 3D Recast & Detour NavMesh overlay
+    if (flags.showNavGrid && navMesh && navMesh->valid())
+        navMesh->emitDebug(dbg);
 }
 
 } // namespace sos::editor

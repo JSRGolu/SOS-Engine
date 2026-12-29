@@ -1,47 +1,107 @@
 #pragma once
-#include "render/GlFunctions.hpp"
+
+#include "core/Profile.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
-namespace sos {
-enum class GpuPass { Shadow, Scene, Present, Hud, Count };
-/// CPU frame-time percentiles plus per-pass GPU times from double-buffered timer queries.
-/// Results are read a few frames late and only when available, so measuring never stalls.
-class FrameStats {
-    static constexpr std::size_t History = 240, Latency = 4, Passes = std::size_t(GpuPass::Count);
-    GlFunctions &gl;
-    std::array<double, History> cpu{};
-    std::size_t samples = 0, next = 0;
-    std::array<std::array<GLuint, Passes>, Latency> queries{};
-    std::array<std::array<bool, Passes>, Latency> pending{};
-    std::array<double, Passes> gpu{};
-    std::size_t slot = 0;
-    int active = -1;
-    double percentile(double) const;
+#include <cstdint>
 
-  public:
-    unsigned drawCalls = 0, lastDrawCalls = 0;
-    unsigned shadowDrawCalls = 0, lastShadowDrawCalls = 0;
-    unsigned instancedBatches = 0, lastInstancedBatches = 0;
-    unsigned renderedInstances = 0, lastRenderedInstances = 0;
-    unsigned renderedTriangles = 0, lastRenderedTriangles = 0;
-    unsigned culledEntities = 0, lastCulledEntities = 0;
-    unsigned culledChunks = 0, lastCulledChunks = 0;
-    std::size_t targetBytes = 0;
-    explicit FrameStats(GlFunctions &);
-    ~FrameStats();
-    FrameStats(const FrameStats &) = delete;
-    FrameStats &operator=(const FrameStats &) = delete;
-    /// Collects finished queries from earlier frames and starts a new frame.
-    void beginFrame();
-    /// Records this frame's CPU time in milliseconds.
-    void endFrame(double cpuMilliseconds);
-    /// Timer queries cannot nest. Starting a pass ends any pass still open.
-    void begin(GpuPass);
-    void end();
-    double medianMs() const { return percentile(.5); }
-    double p95Ms() const { return percentile(.95); }
-    /// Smoothed GPU time of a pass in milliseconds; 0 before the first result arrives.
-    double gpuMs(GpuPass p) const { return gpu[std::size_t(p)]; }
-    std::size_t sampleCount() const { return samples; }
+namespace sos {
+
+struct FrameStats {
+    double frameMs = 0.0;
+    double avgFrameMs = 0.0;
+    double fps = 0.0;
+    double simMs = 0.0;
+    double physicsMs = 0.0;
+    double navMs = 0.0;
+    double renderCpuMs = 0.0;
+    double uiMs = 0.0;
+    std::uint32_t drawCalls = 0;
+    std::uint32_t triangles = 0;
+    std::uint32_t entityCount = 0;
+    std::uint32_t renderRebuilds = 0;
+    std::uint32_t activeInstances = 0;
+    std::uint32_t activeParticles = 0;
+    std::uint32_t activeTrails = 0;
+    std::uint32_t activeAudioVoices = 0;
+    float audioPeakDb = -60.f;
 };
+
+/// Rolling 60-frame window & EMA tracker for FrameStats.
+class FrameStatsTracker {
+  public:
+    static constexpr std::size_t kWindowSize = 60;
+
+    void reset() {
+        samples_.fill(0.0);
+        head_ = 0;
+        count_ = 0;
+        sumMs_ = 0.0;
+        emaMs_ = 0.0;
+        hasEma_ = false;
+    }
+
+    double recordFrame(double frameMs) {
+        const double clamped = std::max(0.0, frameMs);
+        if (count_ == kWindowSize) {
+            sumMs_ -= samples_[head_];
+        } else {
+            ++count_;
+        }
+        samples_[head_] = clamped;
+        sumMs_ += clamped;
+        head_ = (head_ + 1) % kWindowSize;
+
+        constexpr double kAlpha = 2.0 / double(kWindowSize + 1);
+        if (!hasEma_) {
+            emaMs_ = clamped;
+            hasEma_ = true;
+        } else {
+            emaMs_ = emaMs_ + kAlpha * (clamped - emaMs_);
+        }
+        return averageFrameMs();
+    }
+
+    double averageFrameMs() const { return count_ > 0 ? (sumMs_ / double(count_)) : 0.0; }
+
+    double emaFrameMs() const { return emaMs_; }
+
+    double averageFps() const {
+        const double avg = averageFrameMs();
+        return avg > 1e-4 ? (1000.0 / avg) : 0.0;
+    }
+
+    std::size_t sampleCount() const { return count_; }
+
+    static void populateFromProfiler(FrameStats &stats,
+                                     const FrameProfiler &profiler = FrameProfiler::instance()) {
+        stats.simMs = profiler.scopeMs("Scene::tick");
+        stats.physicsMs = profiler.scopeMs("JoltWorld::step");
+        stats.navMs = profiler.scopeMs("NavMesh::updateCrowd");
+        const double hostRender = profiler.scopeMs("Filament::renderScene");
+        stats.renderCpuMs =
+            hostRender > 0.0 ? hostRender : profiler.scopeMs("Filament::renderSceneToTexture");
+        const double hostUi = profiler.scopeMs("GameHost::uiAndHud");
+        stats.uiMs = hostUi > 0.0 ? hostUi : profiler.scopeMs("EditorApp::ui");
+    }
+
+    FrameStats sample(double frameMs, const FrameProfiler &profiler = FrameProfiler::instance()) {
+        FrameStats s;
+        s.frameMs = std::max(0.0, frameMs);
+        s.avgFrameMs = recordFrame(s.frameMs);
+        s.fps = averageFps();
+        populateFromProfiler(s, profiler);
+        return s;
+    }
+
+  private:
+    std::array<double, kWindowSize> samples_{};
+    std::size_t head_ = 0;
+    std::size_t count_ = 0;
+    double sumMs_ = 0.0;
+    double emaMs_ = 0.0;
+    bool hasEma_ = false;
+};
+
 } // namespace sos

@@ -7,7 +7,7 @@
 
 namespace sos {
 
-/// Engine-owned keyboard key identifiers (independent of SFML so SosCore stays headless).
+/// Engine-owned keyboard key identifiers (independent of SDL3 so SosCore stays headless).
 enum class KeyCode : std::uint16_t {
     Unknown = 0,
     A, B, C, D, E, F, G, H, I, J, K, L, M,
@@ -102,7 +102,7 @@ inline Stick2D applyRadialDeadzone(double rawX, double rawY, float deadzone, flo
     return {rawX * invMag * scaled, rawY * invMag * scaled};
 }
 
-/// Normalizes SFML joystick trigger axes across XInput (0..100) and macOS/Linux HID (-100..+100).
+/// Normalizes gamepad trigger axes across XInput (0..100) and macOS/Linux HID (-100..+100).
 struct TriggerCalibrator {
     bool initialized = false;
     bool bipolar = false;

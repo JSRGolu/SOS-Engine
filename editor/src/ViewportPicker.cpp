@@ -1,4 +1,7 @@
 #include "editor/ViewportPicker.hpp"
+#include "assets/AssetPaths.hpp"
+#include "assets/ModelLoader.hpp"
+#include "scene/CharacterControllerComponent.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -53,9 +56,21 @@ bool rayTriangleDoubleSided(Vec3 orig, Vec3 dir, Vec3 a, Vec3 b, Vec3 c, double 
 }
 
 bool isHelperIconEntity(const Entity &e) {
-    if (e.pointLight || e.reflectionProbe || e.audioSource || e.particles || e.trail)
+    if (e.has<PointLightComponent>() || e.has<ReflectionProbeComponent>() ||
+        e.has<AudioSourceComponent>() || e.has<ParticleEmitterComponent>() ||
+        e.has<TrailComponent>())
         return true;
-    return !e.mesh && !e.skinnedMesh && !e.instancedMesh;
+    return !e.has<MeshComponent>() && !e.has<SkinnedMeshComponent>() &&
+           !e.has<InstancedMeshComponent>() && !e.has<GltfModelComponent>() &&
+           !e.has<CharacterControllerComponent>() && !e.has<TerrainComponent>();
+}
+
+std::pair<Vec3, Vec3> padLocalAabb(Vec3 lo, Vec3 hi) {
+    constexpr float kMinPad = 1e-3f;
+    if (hi.x - lo.x < kMinPad) { lo.x -= kMinPad; hi.x += kMinPad; }
+    if (hi.y - lo.y < kMinPad) { lo.y -= kMinPad; hi.y += kMinPad; }
+    if (hi.z - lo.z < kMinPad) { lo.z -= kMinPad; hi.z += kMinPad; }
+    return {lo, hi};
 }
 
 } // namespace
@@ -68,19 +83,34 @@ std::pair<Vec3, Vec3> ViewportPicker::meshLocalBounds(const Mesh &mesh) const {
         return {{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}};
     Vec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
     for (const auto &v : mesh) {
-        lo.x = std::min(lo.x, double(v.x));
-        lo.y = std::min(lo.y, double(v.y));
-        lo.z = std::min(lo.z, double(v.z));
-        hi.x = std::max(hi.x, double(v.x));
-        hi.y = std::max(hi.y, double(v.y));
-        hi.z = std::max(hi.z, double(v.z));
+        lo.x = std::min(lo.x, v.x);
+        lo.y = std::min(lo.y, v.y);
+        lo.z = std::min(lo.z, v.z);
+        hi.x = std::max(hi.x, v.x);
+        hi.y = std::max(hi.y, v.y);
+        hi.z = std::max(hi.z, v.z);
     }
-    constexpr double kMinPad = 1e-3;
-    if (hi.x - lo.x < kMinPad) { lo.x -= kMinPad; hi.x += kMinPad; }
-    if (hi.y - lo.y < kMinPad) { lo.y -= kMinPad; hi.y += kMinPad; }
-    if (hi.z - lo.z < kMinPad) { lo.z -= kMinPad; hi.z += kMinPad; }
-    localAabbCache_.emplace(&mesh, std::make_pair(lo, hi));
-    return {lo, hi};
+    auto padded = padLocalAabb(lo, hi);
+    localAabbCache_.emplace(&mesh, padded);
+    return padded;
+}
+
+std::pair<Vec3, Vec3> ViewportPicker::gltfLocalBounds(const std::string &path) const {
+    static constexpr std::pair<Vec3, Vec3> kFallback{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+    if (path.empty())
+        return kFallback;
+    if (auto it = gltfAabbCache_.find(path); it != gltfAabbCache_.end())
+        return it->second;
+
+    std::pair<Vec3, Vec3> bounds = kFallback;
+    if (auto geo = ModelLoader::extractGltfGeometry(path); geo && geo->valid) {
+        const Vec3 &bMin = geo->boundsMin;
+        const Vec3 &bMax = geo->boundsMax;
+        if (bMax.x > bMin.x || bMax.y > bMin.y || bMax.z > bMin.z)
+            bounds = padLocalAabb(bMin, bMax);
+    }
+    gltfAabbCache_.emplace(path, bounds);
+    return bounds;
 }
 
 PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, double localX,
@@ -95,10 +125,9 @@ PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, dou
     double bestIconDepth = kInf;
     constexpr float kIconRadiusPx = 15.f;
 
-    for (const auto &ep : scene.entities()) {
-        if (!ep->active())
+    for (const auto &e : scene.entities()) {
+        if (!e.active())
             continue;
-        const Entity &e = *ep;
         WorldTransform wt = scene.worldTransform(e, false);
 
         if (isHelperIconEntity(e)) {
@@ -109,25 +138,26 @@ PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, dou
                 if (dx * dx + dy * dy <= kIconRadiusPx * kIconRadiusPx &&
                     double(sp.depth) < bestIconDepth) {
                     bestIconDepth = double(sp.depth);
-                    bestIconId = e.id;
+                    bestIconId = e.uuid();
                 }
             }
         }
 
-        if (e.mesh && e.mesh->visible && e.mesh->asset && !e.mesh->asset->empty()) {
-            const Mesh &m = *e.mesh->asset;
+        if (const auto *mp = e.tryGet<MeshComponent>();
+            mp && mp->visible && mp->asset && !mp->asset->empty()) {
+            const Mesh &m = *mp->asset;
             auto [lo, hi] = meshLocalBounds(m);
-            Mat4 inv = wt.toMat4().inverseAffine();
+            Mat4 inv = inverseAffine(wt.toMat4());
             // Do NOT normalize dirL so parametric t equals exact world-space distance.
-            Vec3 origL = inv.transformPoint(r.origin);
-            Vec3 dirL = inv.transformVector(r.direction);
-            if (e.skinnedMesh) {
-                Vec3 mid = (lo + hi) * 0.5;
-                Vec3 half = (hi - lo) * (0.5 * 1.75);
+            Vec3 origL = transformPoint(inv, r.origin);
+            Vec3 dirL = transformVector(inv, r.direction);
+            if (e.has<SkinnedMeshComponent>()) {
+                Vec3 mid = (lo + hi) * 0.5f;
+                Vec3 half = (hi - lo) * float(0.5 * 1.75);
                 double boxT = 0.0;
                 if (raySlabAabb(origL, dirL, mid - half, mid + half, bestMeshT, boxT)) {
                     bestMeshT = boxT;
-                    bestMeshId = e.id;
+                    bestMeshId = e.uuid();
                 }
             } else {
                 double boxT = 0.0;
@@ -139,29 +169,63 @@ PickResult ViewportPicker::pick(const Scene &scene, const EditorCamera &cam, dou
                         double hitT = 0.0;
                         if (rayTriangleDoubleSided(origL, dirL, a, b, c, bestMeshT, hitT)) {
                             bestMeshT = hitT;
-                            bestMeshId = e.id;
+                            bestMeshId = e.uuid();
                         }
                     }
                 }
             }
+        } else if (const auto *gm = e.tryGet<GltfModelComponent>()) {
+            auto [lo, hi] = gltfLocalBounds(gm->path);
+            Mat4 inv = inverseAffine(wt.toMat4());
+            Vec3 origL = transformPoint(inv, r.origin);
+            Vec3 dirL = transformVector(inv, r.direction);
+            double boxT = 0.0;
+            if (raySlabAabb(origL, dirL, lo, hi, bestMeshT, boxT)) {
+                bestMeshT = boxT;
+                bestMeshId = e.uuid();
+            }
+        } else if (const auto *cc = e.tryGet<CharacterControllerComponent>()) {
+            const float rad = std::max(0.05f, cc->radius);
+            const float ht = std::max(rad * 2.f, cc->height);
+            Vec3 lo{-rad, 0.0f, -rad};
+            Vec3 hi{rad, ht, rad};
+            Mat4 inv = inverseAffine(wt.toMat4());
+            Vec3 origL = transformPoint(inv, r.origin);
+            Vec3 dirL = transformVector(inv, r.direction);
+            double boxT = 0.0;
+            if (raySlabAabb(origL, dirL, lo, hi, bestMeshT, boxT)) {
+                bestMeshT = boxT;
+                bestMeshId = e.uuid();
+            }
         }
 
-        if (e.instancedMesh && e.instancedMesh->visible && e.instancedMesh->asset &&
-            !e.instancedMesh->asset->empty()) {
-            auto [lo, hi] = meshLocalBounds(*e.instancedMesh->asset);
-            for (const auto &inst : e.instancedMesh->instances) {
+        if (const auto *tc = e.tryGet<TerrainComponent>();
+            tc && tc->visible && tc->asset && tc->asset->valid()) {
+            Ray localRay{r.origin - wt.position, r.direction};
+            if (auto h = tc->asset->raycastLocal(localRay, bestMeshT)) {
+                if (h->distance < bestMeshT) {
+                    bestMeshT = h->distance;
+                    bestMeshId = e.uuid();
+                }
+            }
+        }
+
+        if (const auto *imp = e.tryGet<InstancedMeshComponent>();
+            imp && imp->visible && imp->asset && !imp->asset->empty()) {
+            auto [lo, hi] = meshLocalBounds(*imp->asset);
+            for (const auto &inst : imp->instances) {
                 TransformComponent tc;
                 tc.position = inst.position;
                 tc.rotation = inst.rotation;
                 tc.scale = inst.scale;
                 WorldTransform iwt = WorldTransform::compose(wt, tc.toWorld());
-                Mat4 inv = iwt.toMat4().inverseAffine();
-                Vec3 origL = inv.transformPoint(r.origin);
-                Vec3 dirL = inv.transformVector(r.direction);
+                Mat4 inv = inverseAffine(iwt.toMat4());
+                Vec3 origL = transformPoint(inv, r.origin);
+                Vec3 dirL = transformVector(inv, r.direction);
                 double boxT = 0.0;
                 if (raySlabAabb(origL, dirL, lo, hi, bestMeshT, boxT)) {
                     bestMeshT = boxT;
-                    bestMeshId = e.id;
+                    bestMeshId = e.uuid();
                 }
             }
         }

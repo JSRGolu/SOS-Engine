@@ -60,7 +60,74 @@ std::unique_ptr<TerrainStrokeCommand> makeFullTerrainCommand(std::string label,
         after.holes);
 }
 
+bool foliageInstancesEqual(const std::vector<MeshInstance> &a,
+                           const std::vector<MeshInstance> &b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].position != b[i].position || a[i].rotation != b[i].rotation ||
+            a[i].scale != b[i].scale || a[i].tint != b[i].tint ||
+            a[i].emission != b[i].emission)
+            return false;
+    }
+    return true;
+}
+
+Entity findFoliageEntity(const Scene &scene, std::uint64_t preferredId = 0) {
+    if (preferredId != 0) {
+        Entity e = scene.find(preferredId);
+        if (e && e.active() && e.has<InstancedMeshComponent>())
+            return e;
+    }
+    for (const auto &ep : scene.entities()) {
+        if (ep.active() && ep.name() == "Terrain Foliage" && ep.has<InstancedMeshComponent>())
+            return ep;
+    }
+    return Entity{};
+}
+
 } // namespace
+
+FoliageStrokeCommand::FoliageStrokeCommand(std::string label, std::uint64_t entityId,
+                                           bool createdEntity, std::string createdEntityJson,
+                                           std::vector<MeshInstance> beforeInstances,
+                                           std::vector<MeshInstance> afterInstances)
+    : label_(std::move(label)), entityId_(entityId), createdEntity_(createdEntity),
+      createdEntityJson_(std::move(createdEntityJson)),
+      beforeInstances_(std::move(beforeInstances)),
+      afterInstances_(std::move(afterInstances)) {}
+
+void FoliageStrokeCommand::execute(Scene &scene) {
+    if (createdEntity_) {
+        if (!scene.find(entityId_) && !createdEntityJson_.empty()) {
+            SceneSerializeOptions opt;
+            opt.preserveIds = true;
+            SceneSerializer::deserializeEntitySubtree(createdEntityJson_, scene, 0, opt);
+        }
+    }
+    if (Entity e = scene.find(entityId_)) {
+        if (auto *im = e.tryGet<InstancedMeshComponent>()) {
+            im->instances = afterInstances_;
+            im->dirty = true;
+        }
+    }
+}
+
+void FoliageStrokeCommand::undo(Scene &scene) {
+    if (createdEntity_) {
+        if (Entity e = scene.find(entityId_)) {
+            e.destroy();
+            scene.flushDestroyed();
+        }
+        return;
+    }
+    if (Entity e = scene.find(entityId_)) {
+        if (auto *im = e.tryGet<InstancedMeshComponent>()) {
+            im->instances = beforeInstances_;
+            im->dirty = true;
+        }
+    }
+}
 
 TerrainStrokeCommand::TerrainStrokeCommand(std::string label, std::uint64_t entityId, int x0,
                                            int z0, int x1, int z1, int cx0, int cz0, int cx1,
@@ -78,10 +145,11 @@ TerrainStrokeCommand::TerrainStrokeCommand(std::string label, std::uint64_t enti
 void TerrainStrokeCommand::applyState(Scene &scene, const std::vector<float> &h,
                                       const std::vector<std::uint8_t> &s,
                                       const std::vector<std::uint8_t> &holes) const {
-    Entity *e = scene.find(entityId_);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(entityId_);
+    auto *terrain = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!terrain || !terrain->asset || !terrain->asset->valid())
         return;
-    auto &ta = *e->terrain->asset;
+    auto &ta = *terrain->asset;
     int rw = x1_ - x0_ + 1;
     int rh = z1_ - z0_ + 1;
     if (rw > 0 && rh > 0 && h.size() == std::size_t(rw) * std::size_t(rh) &&
@@ -106,30 +174,19 @@ void TerrainStrokeCommand::applyState(Scene &scene, const std::vector<float> &h,
     ta.markDirtyRect(x0_, z0_, x1_, z1_, true);
 }
 
-Entity *TerrainBrushTool::resolveActiveTerrain(Scene &scene, std::uint64_t selectedId) {
+Entity TerrainBrushTool::resolveActiveTerrain(const Scene &scene, std::uint64_t selectedId) {
     if (selectedId != 0) {
-        if (Entity *e = scene.find(selectedId);
-            e && e->active() && e->terrain && e->terrain->asset && e->terrain->asset->valid())
+        Entity e = scene.find(selectedId);
+        const auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+        if (e && e.active() && tc && tc->asset && tc->asset->valid())
             return e;
     }
     for (const auto &ep : scene.entities()) {
-        if (ep->active() && ep->terrain && ep->terrain->asset && ep->terrain->asset->valid())
-            return ep.get();
+        const auto *tc = ep.tryGet<TerrainComponent>();
+        if (ep.active() && tc && tc->asset && tc->asset->valid())
+            return ep;
     }
-    return nullptr;
-}
-
-const Entity *TerrainBrushTool::resolveActiveTerrain(const Scene &scene, std::uint64_t selectedId) {
-    if (selectedId != 0) {
-        if (const Entity *e = scene.find(selectedId);
-            e && e->active() && e->terrain && e->terrain->asset && e->terrain->asset->valid())
-            return e;
-    }
-    for (const auto &ep : scene.entities()) {
-        if (ep->active() && ep->terrain && ep->terrain->asset && ep->terrain->asset->valid())
-            return ep.get();
-    }
-    return nullptr;
+    return Entity{};
 }
 
 TerrainBrushHit TerrainBrushTool::hitTest(const Scene &scene, const EditorCamera &cam, double vpX,
@@ -140,16 +197,16 @@ TerrainBrushHit TerrainBrushTool::hitTest(const Scene &scene, const EditorCamera
     double bestT = 2000.0;
 
     auto testEntity = [&](const Entity &e) {
-        if (!e.active() || !e.terrain || !e.terrain->visible || !e.terrain->asset ||
-            !e.terrain->asset->valid())
+        const auto *tc = e.tryGet<TerrainComponent>();
+        if (!e.active() || !tc || !tc->visible || !tc->asset || !tc->asset->valid())
             return;
         Vec3 tOrigin = scene.worldTransform(e, false).position;
         Ray localRay{ray.origin - tOrigin, ray.direction};
-        if (auto h = e.terrain->asset->raycastLocal(localRay, bestT)) {
+        if (auto h = tc->asset->raycastLocal(localRay, bestT)) {
             if (h->distance < bestT) {
                 bestT = h->distance;
                 best.hit = true;
-                best.entityId = e.id;
+                best.entityId = e.uuid();
                 best.worldPos = h->localPoint + tOrigin;
                 best.worldNormal = h->localNormal;
             }
@@ -157,12 +214,12 @@ TerrainBrushHit TerrainBrushTool::hitTest(const Scene &scene, const EditorCamera
     };
 
     if (preferredTerrainId != 0) {
-        if (const Entity *pe = scene.find(preferredTerrainId))
-            testEntity(*pe);
+        if (Entity pe = scene.find(preferredTerrainId))
+            testEntity(pe);
     }
     if (!best.hit) {
         for (const auto &ep : scene.entities())
-            testEntity(*ep);
+            testEntity(ep);
     }
     return best;
 }
@@ -202,17 +259,38 @@ void TerrainBrushTool::expandDirty(int x0, int z0, int x1, int z1, int w, int h)
 
 bool TerrainBrushTool::beginStroke(Scene &scene, std::uint64_t terrainEntityId,
                                    const TerrainBrushSettings &cfg) {
-    Entity *e = scene.find(terrainEntityId);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(terrainEntityId);
+    const auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return false;
-    const auto &ta = *e->terrain->asset;
+    const auto &ta = *tc->asset;
     stroking_ = true;
+    foliageMode_ = (cfg.mode == TerrainBrushMode::FoliageScatter);
     strokeEntityId_ = terrainEntityId;
-    snapW_ = ta.width;
-    snapH_ = ta.height;
-    snapshotH_ = ta.heights;
-    snapshotS_ = ta.splats;
-    snapshotHoles_ = ta.holes;
+    if (foliageMode_) {
+        Entity folEnt = findFoliageEntity(scene);
+        if (folEnt) {
+            foliageExistedBefore_ = true;
+            foliageEntityId_ = folEnt.uuid();
+            snapshotFoliage_ = folEnt.get<InstancedMeshComponent>().instances;
+        } else {
+            foliageExistedBefore_ = false;
+            foliageEntityId_ = 0;
+            snapshotFoliage_.clear();
+        }
+        snapshotH_.clear();
+        snapshotS_.clear();
+        snapshotHoles_.clear();
+    } else {
+        foliageExistedBefore_ = false;
+        foliageEntityId_ = 0;
+        snapshotFoliage_.clear();
+        snapW_ = ta.width;
+        snapH_ = ta.height;
+        snapshotH_ = ta.heights;
+        snapshotS_ = ta.splats;
+        snapshotHoles_ = ta.holes;
+    }
     dirtyX0_ = 0;
     dirtyZ0_ = 0;
     dirtyX1_ = -1;
@@ -236,23 +314,25 @@ bool TerrainBrushTool::beginStroke(Scene &scene, std::uint64_t terrainEntityId,
 
 void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, Vec3 worldHit,
                                   double dt, bool shiftHeld, const TerrainBrushSettings &cfg) {
-    Entity *e = scene.find(terrainEntityId);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(terrainEntityId);
+    auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return;
-    auto &ta = *e->terrain->asset;
-    Vec3 tOrigin = scene.worldTransform(*e, false).position;
+    auto &ta = *tc->asset;
+    Vec3 tOrigin = scene.worldTransform(e, false).position;
 
     if (cfg.mode == TerrainBrushMode::FoliageScatter) {
         // Find or create the dedicated GPU-instanced Foliage entity
-        Entity *folEnt = nullptr;
+        Entity folEnt;
         for (const auto &ep : scene.entities()) {
-            if (ep->active() && ep->name == "Terrain Foliage" && ep->instancedMesh) {
-                folEnt = ep.get();
+            if (ep.active() && ep.name() == "Terrain Foliage" &&
+                ep.has<InstancedMeshComponent>()) {
+                folEnt = ep;
                 break;
             }
         }
         if (!folEnt && !shiftHeld) {
-            auto &fe = scene.spawn("Terrain Foliage", {0, 0, 0});
+            Entity fe = scene.spawn("Terrain Foliage", {0, 0, 0});
             InstancedMeshComponent im;
             if (cfg.foliageKind == 1) {
                 im.asset = PrimitiveFactory::createSphere();
@@ -264,13 +344,14 @@ void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, V
                 im.asset = PrimitiveFactory::createCylinder();
                 im.material = MaterialAsset::grass();
             }
-            fe.instancedMesh = std::move(im);
-            folEnt = &fe;
+            fe.emplace<InstancedMeshComponent>(std::move(im));
+            folEnt = fe;
         }
-        if (!folEnt || !folEnt->instancedMesh)
+        auto *folInst = folEnt ? folEnt.tryGet<InstancedMeshComponent>() : nullptr;
+        if (!folInst)
             return;
 
-        auto &instances = folEnt->instancedMesh->instances;
+        auto &instances = folInst->instances;
         if (shiftHeld) {
             // Erase foliage inside brush radius
             const double rSq = double(cfg.radius) * double(cfg.radius);
@@ -281,7 +362,7 @@ void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, V
                                                return dx * dx + dz * dz <= rSq;
                                            }),
                             instances.end());
-            folEnt->instancedMesh->dirty = true;
+            folInst->dirty = true;
             return;
         }
 
@@ -328,8 +409,8 @@ void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, V
             inst.scale = {sc * 0.55, sc * 1.15, sc * 0.55};
             inst.rotation = {0.0, nextRand() * 2.0 * pi, 0.0};
             if (cfg.foliageAlignNormal) {
-                inst.rotation.x = std::asin(std::clamp(n.z, -0.7, 0.7)) * 0.5;
-                inst.rotation.z = -std::asin(std::clamp(n.x, -0.7, 0.7)) * 0.5;
+                inst.rotation.x = float(std::asin(std::clamp(double(n.z), -0.7, 0.7)) * 0.5);
+                inst.rotation.z = float(-std::asin(std::clamp(double(n.x), -0.7, 0.7)) * 0.5);
             }
             double shade = 0.85 + nextRand() * 0.30;
             inst.tint = {shade, shade, shade};
@@ -337,7 +418,7 @@ void TerrainBrushTool::applyStamp(Scene &scene, std::uint64_t terrainEntityId, V
             added = true;
         }
         if (added)
-            folEnt->instancedMesh->dirty = true;
+            folInst->dirty = true;
         return;
     }
 
@@ -431,12 +512,33 @@ void TerrainBrushTool::endStroke(Scene &scene, UndoStack &undo) {
     if (!stroking_)
         return;
     stroking_ = false;
+    if (foliageMode_) {
+        foliageMode_ = false;
+        Entity folEnt = findFoliageEntity(scene, foliageEntityId_);
+        const auto *folInst = folEnt ? folEnt.tryGet<InstancedMeshComponent>() : nullptr;
+        if (folEnt && folInst) {
+            const bool createdNow = !foliageExistedBefore_;
+            if (createdNow || !foliageInstancesEqual(snapshotFoliage_, folInst->instances)) {
+                std::string createdJson =
+                    createdNow ? SceneSerializer::serializeEntitySubtree(scene, folEnt.uuid())
+                               : std::string{};
+                undo.pushAlreadyExecuted(std::make_unique<FoliageStrokeCommand>(
+                    strokeLabel_, folEnt.uuid(), createdNow, std::move(createdJson),
+                    std::move(snapshotFoliage_), folInst->instances));
+            }
+        }
+        snapshotFoliage_.clear();
+        foliageEntityId_ = 0;
+        foliageExistedBefore_ = false;
+        return;
+    }
     if (dirtyX1_ < dirtyX0_)
         return;
-    Entity *e = scene.find(strokeEntityId_);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(strokeEntityId_);
+    const auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return;
-    const auto &ta = *e->terrain->asset;
+    const auto &ta = *tc->asset;
     if (ta.width != snapW_ || ta.height != snapH_)
         return;
 
@@ -489,10 +591,11 @@ void TerrainBrushTool::endStroke(Scene &scene, UndoStack &undo) {
 
 bool TerrainBrushTool::fillLayer(Scene &scene, UndoStack &undo, std::uint64_t terrainEntityId,
                                  int layer) {
-    Entity *e = scene.find(terrainEntityId);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(terrainEntityId);
+    auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return false;
-    auto &ta = *e->terrain->asset;
+    auto &ta = *tc->asset;
     TerrainAsset before = ta;
     layer = std::clamp(layer, 0, 3);
     std::array<std::uint8_t, 4> w{0, 0, 0, 0};
@@ -508,10 +611,11 @@ bool TerrainBrushTool::fillLayer(Scene &scene, UndoStack &undo, std::uint64_t te
 bool TerrainBrushTool::autoPaintSlopes(Scene &scene, UndoStack &undo,
                                        std::uint64_t terrainEntityId, int cliffLayer,
                                        float slopeDegrees) {
-    Entity *e = scene.find(terrainEntityId);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(terrainEntityId);
+    auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return false;
-    auto &ta = *e->terrain->asset;
+    auto &ta = *tc->asset;
     TerrainAsset before = ta;
     const double cosThresh = std::cos(double(std::clamp(slopeDegrees, 5.f, 80.f)) * pi / 180.0);
     for (int z = 0; z < ta.height; ++z) {
@@ -533,10 +637,11 @@ bool TerrainBrushTool::autoPaintSlopes(Scene &scene, UndoStack &undo,
 bool TerrainBrushTool::autoPaintAltitude(Scene &scene, UndoStack &undo,
                                          std::uint64_t terrainEntityId, int lowLayer, int highLayer,
                                          float splitY) {
-    Entity *e = scene.find(terrainEntityId);
-    if (!e || !e->terrain || !e->terrain->asset || !e->terrain->asset->valid())
+    Entity e = scene.find(terrainEntityId);
+    auto *tc = e ? e.tryGet<TerrainComponent>() : nullptr;
+    if (!tc || !tc->asset || !tc->asset->valid())
         return false;
-    auto &ta = *e->terrain->asset;
+    auto &ta = *tc->asset;
     TerrainAsset before = ta;
     for (int z = 0; z < ta.height; ++z) {
         for (int x = 0; x < ta.width; ++x) {
@@ -556,16 +661,16 @@ bool TerrainBrushTool::autoPaintAltitude(Scene &scene, UndoStack &undo,
 
 std::uint64_t TerrainBrushTool::spawnWaterPlane(Scene &scene, UndoStack &undo, EditorState &state,
                                                 float waterY, float size) {
-    auto &e = scene.spawn("Water Plane", {0.0, double(waterY), 0.0});
-    e.transform.scale = {double(size), 1.0, double(size)};
+    Entity e = scene.spawn("Water Plane", {0.0, double(waterY), 0.0});
+    e.transform().scale = {double(size), 1.0, double(size)};
     MeshComponent mc;
     mc.asset = PrimitiveFactory::createPlane();
     mc.sourceTag = "plane";
     mc.material = MaterialAsset::water();
     mc.castsShadow = false;
-    e.mesh = std::move(mc);
+    e.emplace<MeshComponent>(std::move(mc));
 
-    std::uint64_t id = e.id;
+    std::uint64_t id = e.uuid();
     std::string sub = SceneSerializer::serializeEntitySubtree(scene, id);
     if (state.mode == EditorMode::Edit) {
         undo.pushAlreadyExecuted(

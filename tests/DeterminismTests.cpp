@@ -1,20 +1,55 @@
 #include "pcg/Compositor.hpp"
 #include "pcg/BiomeGenerator.hpp"
 #include "pcg/TemporalEngine.hpp"
-#include "physics/PhysicsEngine.hpp"
 #include "render/Camera.hpp"
 #include "world/ChunkStreamer.hpp"
 #include "core/FixedClock.hpp"
+#include "core/Profile.hpp"
 #include "core/ServiceLocator.hpp"
-#include "player/FirstPersonController.hpp"
-#include "physics/BodyPartition.hpp"
 #include "pcg/BiomeType.hpp"
+#include "render/FrameStats.hpp"
+#include "scene/BehaviorRegistry.hpp"
+#include "scene/CharacterControllerComponent.hpp"
+#include "scene/Entity.hpp"
+#include "scene/RigidBodyComponent.hpp"
+#include "scene/Scene.hpp"
 #include <bit>
 #include <chrono>
 #include <cstring>
 #include <iostream>
 #include <set>
+#include <string>
 #include <thread>
+
+// Verbatim JumpPad example from README.md (compiled and executed below to guarantee parity).
+class JumpPad final : public sos::Behavior {
+    float launchSpeed_ = 12.f;
+    std::string sfxPath_ = "assets/audio/jump.ogg";
+
+  public:
+    JumpPad() = default;
+    explicit JumpPad(const sos::BehaviorRegistry::PropertyMap &props) {
+        sos::PropertyBag bag{&props};
+        launchSpeed_ = bag.getFloat("launchSpeed", 12.f);
+        sfxPath_ = bag.getString("sfxPath", "assets/audio/jump.ogg");
+    }
+
+    void onTriggerEnter(sos::Entity *other) override {
+        if (!other || !other->valid())
+            return;
+        if (auto *cc = other->tryGet<sos::CharacterControllerComponent>()) {
+            cc->velocity.y = launchSpeed_;
+        } else if (auto *rb = other->tryGet<sos::RigidBodyComponent>()) {
+            rb->velocity.y = launchSpeed_;
+        }
+        if (!sfxPath_.empty()) {
+            scene().audio.playAt(sfxPath_, entity().transform().position, 0.85f);
+        }
+    }
+};
+SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS(
+    "JumpPad", JumpPad, {{"launchSpeed", "12.0"}, {"sfxPath", "assets/audio/jump.ogg"}});
+
 using namespace sos;
 namespace {
 void require(bool value, const char *message) {
@@ -160,87 +195,6 @@ void streaming() {
     require(bits(world.find({0, 0})->field, Compositor::build(next, {0, 0}, 0).field),
             "stale async result");
 }
-void physics() {
-    WorldState w;
-    for (int x = -1; x <= 0; ++x) {
-        for (int z = -1; z <= 0; ++z) {
-            w.publish(Compositor::build({}, {x, z}, 0));
-        }
-    }
-    PhysicsEngine p(w);
-    p.reset(RigidBody::player({0, 16, 0}));
-    for (int i = 0; i < 300; ++i) {
-        p.fixedUpdate(FixedClock::step);
-    }
-    auto initial = p.bodies()[0].position;
-    for (int i = 0; i < 180; ++i) {
-        p.fixedUpdate(FixedClock::step);
-        require(p.bodies()[0].grounded, "unstable ground contact");
-    }
-    require(length(p.bodies()[0].position - initial) < .02 && std::abs(initial.y - 5.9) < .02,
-            "capsule drift");
-    p.bodies()[0].velocity.y = 5.6;
-    p.fixedUpdate(FixedClock::step);
-    require(!p.bodies()[0].grounded && p.bodies()[0].position.y > initial.y, "jump blocked");
-    RigidBody a, b;
-    a.position = {1, 15, 1};
-    b.position = {2, 15, 1};
-    a.velocity = {3, 0, 0};
-    b.velocity = {-3, 0, 0};
-    p.reset(a);
-    require(p.spawn(b), "resident spawn rejected");
-    p.fixedUpdate(FixedClock::step);
-    require(p.bodies()[0].velocity.x < 0 && p.bodies()[1].velocity.x > 0,
-            "dynamic impulse missing");
-    b.shape = Shape::Box;
-    require(CollisionWorld::pair(a, b).has_value(), "box contact missing");
-}
-void caveContacts() {
-    WorldState world;
-    CollisionWorld collision(world);
-    bool ceiling = false, wall = false;
-    for (int z = -3; z <= 3 && !(ceiling && wall); ++z) {
-        for (int x = -3; x <= 3 && !(ceiling && wall); ++x) {
-            Coord coord{x, z};
-            world.publish(Compositor::build({}, coord, 1));
-            const auto &chunk = *world.find(coord);
-            for (const auto &box : chunk.structures) {
-                RigidBody probe;
-                probe.position = origin(coord) + box.center;
-                auto hit = collision.deepest(probe);
-                wall |= hit && hit->depth >= probe.radius;
-            }
-            auto mesh = MarchingCubes::extract(chunk, {});
-            for (size_t i = 0; i < mesh.size(); i += 3) {
-                auto v = mesh[i];
-                if (v.ny > -.75) {
-                    continue;
-                }
-                Vec3 center{};
-                for (int j = 0; j < 3; ++j) {
-                    auto a = mesh[i + j];
-                    center += Vec3{a.x, a.y, a.z} * (1. / 3);
-                }
-                if (center.x < 1 || center.x > Side - 1 || center.z < 1 || center.z > Side - 1 ||
-                    center.y > chunk.height(center.x, center.z) - 2) {
-                    continue;
-                }
-                center += origin(coord);
-                require(std::abs(collision.field(center).value()) < 1e-4,
-                        "mesh and collision field disagree");
-                RigidBody probe;
-                probe.radius = .25;
-                probe.position = center + Vec3{v.nx, v.ny, v.nz} * .08;
-                auto hit = collision.deepest(probe);
-                if (hit && hit->normal.y < -.6) {
-                    ceiling = true;
-                    break;
-                }
-            }
-        }
-    }
-    require(ceiling && wall, "missing subterranean ceiling or masonry contact");
-}
 void cameraBasis() {
     Camera c;
     c.look(50000, -50000);
@@ -248,8 +202,8 @@ void cameraBasis() {
             "upper pitch or yaw wrap");
     c.look(-60000, 100000);
     require(std::abs(c.pitch + 89 * pi / 180) < 1e-10, "lower pitch");
-    require(std::abs(length(c.forward()) - 1) < 1e-10 &&
-                std::abs(dot(c.right(), c.forward())) < 1e-10,
+    require(std::abs(length(c.forward()) - 1) < 1e-5 &&
+                std::abs(dot(c.right(), c.forward())) < 1e-5,
             "camera basis");
 }
 void epochs() {
@@ -322,18 +276,6 @@ void pooling() {
     c.coord = {1, 1};
     world.publish(c);
     require(world.find(c.coord)->field.data() == old, "resident pool discarded allocation");
-    PhysicsEngine physics(world);
-    physics.reset(RigidBody::player({35, 20, 35}));
-    RigidBody box;
-    box.shape = Shape::Box;
-    box.position = {36, 22, 36};
-    physics.spawn(box);
-    auto slot = &physics.bodies()[1];
-    physics.bodies()[1].position = {1000, 10, 1000};
-    physics.update(0);
-    require(physics.spawn(box) && &physics.bodies()[1] == slot &&
-                physics.bodies()[1].position == box.position,
-            "body slot not reset");
 }
 void dirtyFlags() {
     WorldState w;
@@ -373,84 +315,7 @@ void dirtyFlags() {
     until(2, 2);
     require(!w.find({})->dirtyMesh && !w.find({})->dirtyPhysics, "flags not acknowledged");
 }
-void partition() {
-    std::vector<RigidBody> bodies(4);
-    bodies[0].position = {-.1, 0, 0};
-    bodies[1].position = {.1, 0, 0};
-    bodies[2].position = {-.1, 100, 0};
-    bodies[3].position = {2000000, 0, -2000000};
-    auto pairs = BodyPartition::candidates(bodies);
-    require(pairs == std::vector<BodyPartition::Pair>{{0, 1}},
-            "multi-cell pair lost, duplicated or false positive");
-}
-void commandsAndStates() {
-    WorldState world;
-    for (int z = -1; z <= 0; ++z) {
-        for (int x = -1; x <= 0; ++x) {
-            world.publish(Compositor::build({}, {x, z}, 0));
-        }
-    }
-    PhysicsEngine physics(world);
-    FirstPersonController player(physics, world);
-    player.spawn();
-    struct Receiver : CommandReceiver {
-        FirstPersonController &p;
-        int epochs = 0, spawns = 0, seeds = 0;
-        explicit Receiver(FirstPersonController &player) : p(player) {}
-        void move(Movement m) override {
-            p.move(m);
-        }
-        void look(double x, double y) override {
-            p.camera.look(x, y);
-        }
-        void jump() override {
-            p.jump();
-        }
-        void toggleFly() override {
-            p.toggleFly();
-        }
-        void regenerateSeeds() override {
-            ++seeds;
-        }
-        void cycleEpoch() override {
-            ++epochs;
-        }
-        void spawnBody() override {
-            ++spawns;
-        }
-        void toggleWire() override {}
-        void applySeeds(Seeds) override {}
-    } receiver(player);
-    auto tick = [&] {
-        player.fixedUpdate(FixedClock::step);
-        physics.fixedUpdate(FixedClock::step);
-        player.afterPhysics();
-    };
-    for (int i = 0; i < 100; ++i) {
-        tick();
-    }
-    require(player.mode() == MotionMode::Grounded, "ground state");
-    JumpCommand{}.execute(receiver);
-    tick();
-    require(player.mode() == MotionMode::Airborne && player.body().velocity.y > 4,
-            "grounded jump transition");
-    JumpCommand{}.execute(receiver);
-    auto speed = player.body().velocity.y;
-    tick();
-    require(player.body().velocity.y < speed, "air jump");
-    ToggleFlyCommand{}.execute(receiver);
-    auto start = player.camera.position;
-    MoveCommand({1, 0, 0, true}).execute(receiver);
-    player.update(.1);
-    tick();
-    require(player.flying() && length(player.camera.position - start) > 2, "fly command or update");
-    ToggleFlyCommand{}.execute(receiver);
-    require(!player.flying(), "flight exit");
-    SpawnBodyCommand{}.execute(receiver);
-    RegenerateSeedsCommand{}.execute(receiver);
-    CycleEpochCommand{}.execute(receiver);
-    require(receiver.spawns == 1 && receiver.seeds == 1 && receiver.epochs == 1,
-            "command receiver mismatch");
+void fixedClockOnly() {
     FixedClock clock;
     int steps = 0;
     for (int i = 0; i < 120; ++i) {
@@ -478,6 +343,117 @@ void randomization() {
         }
     }
 }
+
+void frameProfilerAndStats() {
+    auto &prof = FrameProfiler::instance();
+    prof.reset();
+
+    SOS_PROFILE_FRAME();
+    {
+        SOS_PROFILE_SCOPE_N("Scene::tick");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    {
+        SOS_PROFILE_SCOPE_N("JoltWorld::step");
+        SOS_PROFILE_SCOPE_N("NavMesh::updateCrowd");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("Filament::renderScene");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("GameHost::uiAndHud");
+    }
+    {
+        SOS_PROFILE_SCOPE_N("Scene::tick");
+    }
+    SOS_PROFILE_FRAME();
+
+    require(prof.frameIndex() == 2, "expected 2 frame rotations");
+    require(prof.lastFrameMs() >= 0.5, "expected measured frame duration");
+    require(prof.scopeCalls("Scene::tick") == 2, "expected 2 Scene::tick calls");
+    require(prof.scopeCalls("JoltWorld::step") == 1, "expected 1 JoltWorld::step call");
+    require(prof.scopeMs("Scene::tick") >= 0.5, "expected non-zero Scene::tick ms");
+    require(prof.scopeMs("Missing::scope") == 0.0, "expected 0 for missing scope");
+    require(prof.lastFrameScopes().size() == 5, "expected 5 distinct scopes in snapshot");
+
+    FrameStatsTracker tracker;
+    for (int i = 0; i < 10; ++i)
+        tracker.recordFrame(10.0);
+    for (int i = 0; i < 60; ++i)
+        tracker.recordFrame(20.0);
+    require(tracker.sampleCount() == FrameStatsTracker::kWindowSize, "expected 60-sample window");
+    require(std::abs(tracker.averageFrameMs() - 20.0) < 1e-6, "expected rolling average of 20 ms");
+    require(std::abs(tracker.averageFps() - 50.0) < 1e-4, "expected 50 FPS");
+
+    FrameStats st = tracker.sample(16.0);
+    require(st.simMs >= 0.5, "FrameStatsTracker did not populate Scene::tick simMs");
+    require(st.physicsMs >= 0.0 && st.navMs >= 0.0 && st.renderCpuMs >= 0.0 && st.uiMs >= 0.0,
+            "FrameStatsTracker negative subsystem timing");
+
+    SOS_PROFILE_FRAME();
+    require(prof.lastFrameScopes().empty(), "expected empty scopes after idle frame");
+}
+
+struct MockAudioBackend final : public IAudioBackend {
+    int playAtCalls = 0;
+    std::string lastClip;
+    Vec3 lastPos{};
+
+    std::uint64_t playOneShot(std::string_view, float, float, AudioBus) override { return 1; }
+    std::uint64_t playAt(std::string_view path, const Vec3 &pos, float, float, float, float,
+                         AudioBus) override {
+        ++playAtCalls;
+        lastClip = std::string(path);
+        lastPos = pos;
+        return std::uint64_t(playAtCalls);
+    }
+    void playMusic(std::string_view, float, float) override {}
+    void stopMusic(float) override {}
+    void setMusicVolume(float) override {}
+    void setBusVolume(AudioBus, float) override {}
+    void setBusMuted(AudioBus, bool) override {}
+    void stopAll(float, bool) override {}
+    void sync(Scene &, double, bool, const Vec3 &, const Vec3 &, const Vec3 &) override {}
+};
+
+void readmeJumpPadExample() {
+    auto &reg = BehaviorRegistry::global();
+    require(reg.has("JumpPad"), "JumpPad not registered via SOS_REGISTER_BEHAVIOR_WITH_DEFAULTS");
+    auto defProps = reg.defaultProperties("JumpPad");
+    require(defProps["launchSpeed"] == "12.0", "JumpPad default launchSpeed mismatch");
+
+    struct TestScene final : public Scene {
+        void build() override {}
+    } scene;
+    MockAudioBackend mockAudio;
+    scene.audio.attach(&mockAudio);
+
+    Entity pad = scene.spawn("Pad", {0.f, 0.5f, 0.f});
+    pad.emplace<ColliderComponent>(ColliderComponent{
+        Shape::Box, {1.5f, 0.5f, 1.5f}, 0.5, 0.0, true, PhysicsLayer::Trigger, PhysicsLayer::All});
+    ScriptComponent sc;
+    sc.behaviorId = "JumpPad";
+    sc.properties["launchSpeed"] = "15.5";
+    pad.emplace<ScriptComponent>(std::move(sc));
+
+    Entity runner = scene.spawn("Runner", {-0.5f, 0.8f, 0.f});
+    CharacterControllerComponent cc;
+    cc.radius = 0.35f;
+    cc.height = 1.6f;
+    runner.emplace<CharacterControllerComponent>(cc);
+
+    Entity crate = scene.spawn("Crate", {0.6f, 0.8f, 0.f});
+    crate.emplace<ColliderComponent>(ColliderComponent{Shape::Box, {0.3f, 0.3f, 0.3f}});
+    crate.emplace<RigidBodyComponent>();
+
+    for (int i = 0; i < 12; ++i)
+        scene.tick(1.0 / 60.0, GameInput{});
+
+    require(mockAudio.playAtCalls >= 2, "JumpPad did not trigger spatial audio playAt");
+    require(mockAudio.lastClip == "assets/audio/jump.ogg", "JumpPad audio clip mismatch");
+    require(runner.transform().position.y > 1.2f, "JumpPad did not launch CharacterController");
+    require(crate.transform().position.y > 1.2f, "JumpPad did not launch RigidBody");
+}
 } // namespace
 int main() {
     try {
@@ -487,16 +463,15 @@ int main() {
                  {"four-biome coverage", biomes},
                  {"cross-epoch density and mesh seams", seams},
                  {"budgeted streaming, eviction and stale jobs", streaming},
-                 {"ground stability and dynamic impulses", physics},
-                 {"cave ceilings and ruin contacts", caveContacts},
                  {"camera basis and pitch limits", cameraBasis},
                  {"typed observer lifetime and frame-budgeted FIFO", notificationsAndQueue},
-                 {"chunk and body slot reuse", pooling},
+                 {"chunk slot reuse", pooling},
                  {"independent mesh and collider dirty flags", dirtyFlags},
-                 {"spatial partition boundary pairs", partition},
-                 {"commands, movement states and fixed clock", commandsAndStates},
+                 {"fixed clock cadence", fixedClockOnly},
                  {"temporal replay", epochs},
-                 {"all seeds randomized", randomization}}) {
+                 {"all seeds randomized", randomization},
+                 {"frame profiler and FrameStatsTracker", frameProfilerAndStats},
+                 {"README JumpPad compile and execution", readmeJumpPadExample}}) {
             test();
             std::cout << "PASS  " << name << '\n';
         }

@@ -1,3 +1,6 @@
+> [!WARNING] Archived v1 OpenGL 3.3 Legacy Baseline
+> This document records measurements from the legacy **v1 OpenGL 3.3 Core** renderer (2026-12-08) and is retained for historical reference only. For current **SOS Engine v2 (Google Filament / Jolt / Recast / miniaudio)** performance numbers, see [`docs/perf/baseline-v2.md`](baseline-v2.md).
+
 # v0.3 Milestone 1 — 10× Geometry Performance Baseline
 
 **Captured:** 2026-12-08  

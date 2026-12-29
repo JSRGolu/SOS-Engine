@@ -1,5 +1,5 @@
 #pragma once
-#include "ai/NavGrid.hpp"
+#include "ai/NavMesh.hpp"
 #include "editor/EditorState.hpp"
 #include "render/DebugDraw.hpp"
 #include "scene/Scene.hpp"
@@ -21,7 +21,7 @@ struct DebugOverlayFlags {
 class DebugVisualizer {
   public:
     static void emit(DebugDraw &dbg, const Scene &scene, const EditorState &state,
-                     const DebugOverlayFlags &flags, const NavGrid *navGrid = nullptr);
+                     const DebugOverlayFlags &flags, const NavMesh *navMesh = nullptr);
 };
 
 } // namespace sos::editor

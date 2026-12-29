@@ -1,5 +1,5 @@
 #pragma once
-#include "audio/AudioDsp.hpp"
+#include "audio/AudioTypes.hpp"
 #include "render/CameraRig.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneLighting.hpp"

@@ -26,7 +26,7 @@ struct ModelNode {
     std::string name;
     int parentIndex = -1; // -1 = child of spawned model root
     Vec3 position{}, scale{1, 1, 1};
-    Quat rotation = Quat::identity();
+    Quat rotation{1.f, 0.f, 0.f, 0.f};
     std::vector<int> subMeshes; // Indices into ModelAsset::subMeshes
 };
 
@@ -69,8 +69,8 @@ struct ModelAsset {
     /// Instantiates the model's node hierarchy, meshes, materials, skeletons and AnimationPlayer
     /// under a new root Entity in `scene`. Optional `assetTagPath` overrides `sourcePath` for
     /// project-relative `MeshComponent::sourceTag` round-trip serialization.
-    Entity &spawnInto(Scene &scene, std::string name, Vec3 position = {},
-                      std::string_view assetTagPath = {}) const;
+    Entity spawnInto(Scene &scene, std::string name, Vec3 position = {},
+                     std::string_view assetTagPath = {}) const;
 };
 using ModelAssetPtr = std::shared_ptr<const ModelAsset>;
 } // namespace sos

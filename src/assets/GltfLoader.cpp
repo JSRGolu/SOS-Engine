@@ -1,6 +1,7 @@
 #include "assets/AssetPaths.hpp"
 #include "assets/ModelLoader.hpp"
 #include "assets/TextureLoader.hpp"
+#include "scene/TransformComponent.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,10 +11,13 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <list>
 #include <map>
+#include <mutex>
 #include <new>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 namespace sos {
@@ -564,10 +568,10 @@ void decomposeMatrix(const std::array<double, 16> &m, Vec3 &pos, Quat &rot, Vec3
     if (det < 0.)
         sz = -sz;
     scale = {sx > 1e-8 ? sx : 1., sy > 1e-8 ? sy : 1., std::abs(sz) > 1e-8 ? sz : 1.};
-    Vec3 r0 = sx > 1e-8 ? c0 * (1. / sx) : Vec3{1, 0, 0};
-    Vec3 r1 = sy > 1e-8 ? c1 * (1. / sy) : Vec3{0, 1, 0};
-    Vec3 r2 = std::abs(sz) > 1e-8 ? c2 * (1. / sz) : Vec3{0, 0, 1};
-    rot = Quat::fromBasis(r0, r1, r2);
+    Vec3 r0 = sx > 1e-8 ? c0 * float(1.0 / sx) : Vec3{1, 0, 0};
+    Vec3 r1 = sy > 1e-8 ? c1 * float(1.0 / sy) : Vec3{0, 1, 0};
+    Vec3 r2 = std::abs(sz) > 1e-8 ? c2 * float(1.0 / sz) : Vec3{0, 0, 1};
+    rot = glm::quat_cast(glm::mat3(r0, r1, r2));
 }
 
 LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
@@ -633,8 +637,12 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
             if (const Json *et = mj.get("emissiveTexture")) {
                 if (const Json *idx = et->get("index")) {
                     m->customEmissive = doc.loadTexture(idx->asInt(-1), true);
-                    if (m->emissiveColor.x + m->emissiveColor.y + m->emissiveColor.z < 1e-4)
-                        m->emissiveColor = {1, 1, 1};
+                    if (m->customEmissive) {
+                        if (m->emissiveColor.x + m->emissiveColor.y + m->emissiveColor.z < 1e-4)
+                            m->emissiveColor = {1, 1, 1};
+                        if (m->emission <= 1e-4f)
+                            m->emission = 1.0f;
+                    }
                 }
             }
             if (const Json *ds = mj.get("doubleSided"))
@@ -835,7 +843,7 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                     bone.nodeIndex = jointsJ->asArr()[b].asInt(-1);
                     if (ibmV.valid() && b < ibmV.count && ibmV.compCount == 16) {
                         for (int k = 0; k < 16; ++k)
-                            bone.inverseBind.m[k] = ibmV.readFloat(b, k);
+                            bone.inverseBind[k / 4][k % 4] = ibmV.readFloat(b, k);
                     }
                 }
             }
@@ -861,9 +869,9 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                     node.position = {tJ->asArr()[0].asNum(0.), tJ->asArr()[1].asNum(0.),
                                      tJ->asArr()[2].asNum(0.)};
                 if (const Json *rJ = nj.get("rotation"); rJ && rJ->asArr().size() == 4)
-                    node.rotation = Quat::normalize(
-                        {rJ->asArr()[0].asNum(0.), rJ->asArr()[1].asNum(0.),
-                         rJ->asArr()[2].asNum(0.), rJ->asArr()[3].asNum(1.)});
+                    node.rotation = glm::normalize(Quat{
+                        float(rJ->asArr()[3].asNum(1.)), float(rJ->asArr()[0].asNum(0.)),
+                        float(rJ->asArr()[1].asNum(0.)), float(rJ->asArr()[2].asNum(0.))});
                 if (const Json *sJ = nj.get("scale"); sJ && sJ->asArr().size() == 3)
                     node.scale = {sJ->asArr()[0].asNum(1.), sJ->asArr()[1].asNum(1.),
                                   sJ->asArr()[2].asNum(1.)};
@@ -1024,8 +1032,9 @@ LoadResult<ModelAssetPtr> parseGltfDocument(GltfDoc &doc) {
                             continue;
                         std::size_t oi = outIndex(k);
                         nc.rotations.push_back(
-                            {t, Quat::normalize({outV.readFloat(oi, 0), outV.readFloat(oi, 1),
-                                                 outV.readFloat(oi, 2), outV.readFloat(oi, 3)})});
+                            {t, glm::normalize(Quat{
+                                    float(outV.readFloat(oi, 3)), float(outV.readFloat(oi, 0)),
+                                    float(outV.readFloat(oi, 1)), float(outV.readFloat(oi, 2))})});
                         clip.duration = std::max(clip.duration, t);
                     }
                     std::stable_sort(nc.rotations.begin(), nc.rotations.end(),
@@ -1175,4 +1184,378 @@ LoadResult<ModelAssetPtr> ModelLoader::loadGltf(const std::filesystem::path &pat
         return LoadResult<ModelAssetPtr>::failure("GltfLoader: out of memory");
     }
 }
+
+namespace {
+
+constexpr std::size_t kMaxExtractedGeometryCacheEntries = 64;
+
+struct ExtractedGeometryCache {
+    std::mutex mutex;
+    std::list<std::pair<std::string, std::shared_ptr<const GltfExtractedGeometry>>> lru;
+    std::unordered_map<std::string,
+                       std::list<std::pair<std::string, std::shared_ptr<const GltfExtractedGeometry>>>::iterator>
+        index;
+};
+
+ExtractedGeometryCache &geomCache() {
+    static ExtractedGeometryCache cache;
+    return cache;
+}
+
+std::string normalizeGeometryCacheKey(const std::string &path) {
+    if (path.empty())
+        return {};
+    std::filesystem::path fsPath = AssetPaths::utf8ToPath(path);
+    std::error_code ec;
+    auto canon = std::filesystem::weakly_canonical(fsPath, ec);
+    return AssetPaths::pathToUtf8(ec ? fsPath.lexically_normal() : canon);
+}
+
+bool loadBuffersOnly(GltfDoc &doc, std::vector<std::uint8_t> embeddedBin) {
+    if (const Json *bufsJ = doc.root.get("buffers")) {
+        const auto &arr = bufsJ->asArr();
+        doc.buffers.resize(arr.size());
+        for (std::size_t i = 0; i < arr.size(); ++i) {
+            const Json &bj = arr[i];
+            if (const Json *uriJ = bj.get("uri")) {
+                const std::string &uri = uriJ->asStr();
+                if (uri.rfind("data:", 0) == 0) {
+                    if (!decodeDataUri(uri, doc.buffers[i]))
+                        return false;
+                } else if (!uri.empty()) {
+                    auto safePath = AssetPaths::resolveWithin(doc.baseDir, uri, true);
+                    if (!safePath)
+                        return false;
+                    if (!readFileBytes(*safePath, doc.buffers[i]))
+                        return false;
+                }
+            } else if (i == 0 && !embeddedBin.empty()) {
+                doc.buffers[i] = std::move(embeddedBin);
+            }
+        }
+    }
+    return true;
+}
+
+std::shared_ptr<const GltfExtractedGeometry> extractGeometryFromDoc(const GltfDoc &doc) {
+    auto out = std::make_shared<GltfExtractedGeometry>();
+
+    struct RawPrim {
+        std::vector<Vec3> positions;
+        std::vector<std::uint32_t> indices;
+    };
+
+    std::size_t totalVerts = 0;
+    std::vector<std::vector<RawPrim>> meshPrims;
+    if (const Json *meshesJ = doc.root.get("meshes")) {
+        meshPrims.resize(meshesJ->asArr().size());
+        for (std::size_t mi = 0; mi < meshesJ->asArr().size(); ++mi) {
+            const Json *primsJ = meshesJ->asArr()[mi].get("primitives");
+            if (!primsJ)
+                continue;
+            for (const Json &pj : primsJ->asArr()) {
+                int mode = pj.get("mode") ? pj.get("mode")->asInt(4) : 4;
+                if (mode != 4)
+                    continue;
+                const Json *attrs = pj.get("attributes");
+                if (!attrs || !attrs->get("POSITION"))
+                    continue;
+                auto posV = doc.accessor(attrs->get("POSITION")->asInt(-1));
+                if (!posV.valid() || posV.compCount < 3)
+                    continue;
+                if (posV.count > kMaxGltfVertices || totalVerts + posV.count > kMaxGltfVertices)
+                    return out;
+
+                RawPrim prim;
+                prim.positions.resize(posV.count);
+                for (std::size_t vi = 0; vi < posV.count; ++vi) {
+                    prim.positions[vi] = {posV.readFloat(vi, 0), posV.readFloat(vi, 1),
+                                          posV.readFloat(vi, 2)};
+                }
+
+                if (const Json *idxJ = pj.get("indices")) {
+                    auto idxV = doc.accessor(idxJ->asInt(-1));
+                    if (!idxV.valid() || !idxV.isUnsignedInt())
+                        continue;
+                    if (idxV.count > kMaxGltfVertices)
+                        return out;
+                    prim.indices.reserve(idxV.count);
+                    for (std::size_t k = 0; k + 2 < idxV.count; k += 3) {
+                        std::uint32_t i0 = idxV.readUint(k);
+                        std::uint32_t i1 = idxV.readUint(k + 1);
+                        std::uint32_t i2 = idxV.readUint(k + 2);
+                        if (i0 < posV.count && i1 < posV.count && i2 < posV.count) {
+                            prim.indices.push_back(i0);
+                            prim.indices.push_back(i1);
+                            prim.indices.push_back(i2);
+                        }
+                    }
+                } else {
+                    prim.indices.reserve(posV.count);
+                    for (std::size_t k = 0; k + 2 < posV.count; k += 3) {
+                        prim.indices.push_back(std::uint32_t(k));
+                        prim.indices.push_back(std::uint32_t(k + 1));
+                        prim.indices.push_back(std::uint32_t(k + 2));
+                    }
+                }
+                if (prim.indices.size() < 3)
+                    continue;
+                totalVerts += posV.count;
+                meshPrims[mi].push_back(std::move(prim));
+            }
+        }
+    }
+
+    struct NodeXform {
+        Vec3 pos{0.f, 0.f, 0.f};
+        Quat rot{1.f, 0.f, 0.f, 0.f};
+        Vec3 scale{1.f, 1.f, 1.f};
+        int parent = -1;
+        int mesh = -1;
+    };
+
+    std::vector<NodeXform> nodes;
+    if (const Json *nodesJ = doc.root.get("nodes")) {
+        const auto &arr = nodesJ->asArr();
+        nodes.resize(arr.size());
+        for (std::size_t ni = 0; ni < arr.size(); ++ni) {
+            const Json &nj = arr[ni];
+            NodeXform &n = nodes[ni];
+            if (const Json *matJ = nj.get("matrix"); matJ && matJ->asArr().size() == 16) {
+                std::array<double, 16> m{};
+                for (int k = 0; k < 16; ++k)
+                    m[k] = matJ->asArr()[k].asNum(k % 5 == 0 ? 1. : 0.);
+                decomposeMatrix(m, n.pos, n.rot, n.scale);
+            } else {
+                if (const Json *tJ = nj.get("translation"); tJ && tJ->asArr().size() == 3)
+                    n.pos = {tJ->asArr()[0].asNum(0.), tJ->asArr()[1].asNum(0.),
+                             tJ->asArr()[2].asNum(0.)};
+                if (const Json *rJ = nj.get("rotation"); rJ && rJ->asArr().size() == 4)
+                    n.rot = glm::normalize(Quat{
+                        float(rJ->asArr()[3].asNum(1.)), float(rJ->asArr()[0].asNum(0.)),
+                        float(rJ->asArr()[1].asNum(0.)), float(rJ->asArr()[2].asNum(0.))});
+                if (const Json *sJ = nj.get("scale"); sJ && sJ->asArr().size() == 3)
+                    n.scale = {sJ->asArr()[0].asNum(1.), sJ->asArr()[1].asNum(1.),
+                               sJ->asArr()[2].asNum(1.)};
+            }
+            if (const Json *meshJ = nj.get("mesh"))
+                n.mesh = meshJ->asInt(-1);
+        }
+
+        for (std::size_t ni = 0; ni < arr.size(); ++ni) {
+            if (const Json *chJ = arr[ni].get("children")) {
+                for (const Json &c : chJ->asArr()) {
+                    int ci = c.asInt(-1);
+                    if (ci < 0 || std::size_t(ci) >= nodes.size())
+                        continue;
+                    if (std::size_t(ci) == ni || nodes[ci].parent >= 0)
+                        return out;
+                    nodes[ci].parent = int(ni);
+                }
+            }
+        }
+    }
+
+    bool anyBounds = false;
+    Vec3 lo{0.f, 0.f, 0.f};
+    Vec3 hi{0.f, 0.f, 0.f};
+    auto includeBound = [&](const Vec3 &p) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            return;
+        if (!anyBounds) {
+            lo = hi = p;
+            anyBounds = true;
+        } else {
+            lo.x = std::min(lo.x, p.x);
+            lo.y = std::min(lo.y, p.y);
+            lo.z = std::min(lo.z, p.z);
+            hi.x = std::max(hi.x, p.x);
+            hi.y = std::max(hi.y, p.y);
+            hi.z = std::max(hi.z, p.z);
+        }
+    };
+
+    auto appendMeshWithTransform = [&](std::size_t meshIdx, const WorldTransform &wt) -> bool {
+        if (meshIdx >= meshPrims.size())
+            return true;
+        for (const RawPrim &prim : meshPrims[meshIdx]) {
+            if (out->positions.size() + prim.positions.size() > kMaxGltfVertices ||
+                out->indices.size() + prim.indices.size() > kMaxGltfVertices) {
+                return false;
+            }
+            const std::uint32_t base = std::uint32_t(out->positions.size());
+            out->positions.reserve(out->positions.size() + prim.positions.size());
+            for (const Vec3 &lp : prim.positions)
+                out->positions.push_back(wt.transformPoint(lp));
+            out->indices.reserve(out->indices.size() + prim.indices.size());
+            for (std::uint32_t idx : prim.indices) {
+                std::uint32_t globalIdx = base + idx;
+                out->indices.push_back(globalIdx);
+                includeBound(out->positions[globalIdx]);
+            }
+        }
+        return true;
+    };
+
+    if (nodes.empty()) {
+        WorldTransform identity;
+        for (std::size_t mi = 0; mi < meshPrims.size(); ++mi) {
+            if (!appendMeshWithTransform(mi, identity))
+                return std::make_shared<GltfExtractedGeometry>();
+        }
+    } else {
+        std::vector<WorldTransform> world(nodes.size());
+        std::vector<std::uint8_t> color(nodes.size(), 0);
+        std::vector<std::size_t> chain;
+        for (std::size_t start = 0; start < nodes.size(); ++start) {
+            if (color[start] == 2)
+                continue;
+            chain.clear();
+            std::size_t cur = start;
+            while (true) {
+                if (color[cur] == 2)
+                    break;
+                if (color[cur] == 1)
+                    return std::make_shared<GltfExtractedGeometry>();
+                color[cur] = 1;
+                chain.push_back(cur);
+                if (chain.size() > kMaxGltfNodeDepth)
+                    return std::make_shared<GltfExtractedGeometry>();
+                int p = nodes[cur].parent;
+                if (p < 0 || std::size_t(p) >= nodes.size())
+                    break;
+                cur = std::size_t(p);
+            }
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+                std::size_t idx = *it;
+                TransformComponent tc;
+                tc.position = nodes[idx].pos;
+                tc.orientation = nodes[idx].rot;
+                tc.scale = nodes[idx].scale;
+                WorldTransform local = tc.toWorld();
+                int p = nodes[idx].parent;
+                if (p >= 0 && std::size_t(p) < nodes.size())
+                    world[idx] = WorldTransform::compose(world[std::size_t(p)], local);
+                else
+                    world[idx] = local;
+                color[idx] = 2;
+            }
+        }
+        for (std::size_t ni = 0; ni < nodes.size(); ++ni) {
+            if (nodes[ni].mesh >= 0) {
+                if (!appendMeshWithTransform(std::size_t(nodes[ni].mesh), world[ni]))
+                    return std::make_shared<GltfExtractedGeometry>();
+            }
+        }
+    }
+
+    if (!out->indices.empty() && anyBounds) {
+        out->boundsMin = lo;
+        out->boundsMax = hi;
+        out->valid = true;
+    }
+    return out;
+}
+
+std::shared_ptr<const GltfExtractedGeometry> extractGltfGeometryUncached(const std::filesystem::path &path) {
+    try {
+        std::vector<std::uint8_t> bytes;
+        if (!readFileBytes(path, bytes))
+            return std::make_shared<GltfExtractedGeometry>();
+
+        GltfDoc doc;
+        doc.baseDir = path.parent_path();
+        std::vector<std::uint8_t> embeddedBin;
+
+        if (bytes.size() >= 4 && readU32Le(bytes.data()) == 0x46546C67u) {
+            if (bytes.size() < 20)
+                return std::make_shared<GltfExtractedGeometry>();
+            if (readU32Le(bytes.data() + 4) != 2)
+                return std::make_shared<GltfExtractedGeometry>();
+            std::uint32_t totalLen = readU32Le(bytes.data() + 8);
+            if (totalLen < 12 || std::size_t(totalLen) > bytes.size())
+                return std::make_shared<GltfExtractedGeometry>();
+
+            std::string_view jsonChunk;
+            std::size_t off = 12;
+            while (std::size_t(totalLen) - off >= 8) {
+                std::uint32_t chunkLen = readU32Le(bytes.data() + off);
+                std::uint32_t chunkType = readU32Le(bytes.data() + off + 4);
+                off += 8;
+                if (std::size_t(chunkLen) > std::size_t(totalLen) - off)
+                    return std::make_shared<GltfExtractedGeometry>();
+                if (chunkType == 0x4E4F534Au && jsonChunk.empty()) {
+                    jsonChunk = std::string_view(reinterpret_cast<const char *>(bytes.data() + off),
+                                                 chunkLen);
+                } else if (chunkType == 0x004E4942u && embeddedBin.empty()) {
+                    embeddedBin.assign(bytes.data() + off, bytes.data() + off + chunkLen);
+                }
+                off += chunkLen;
+            }
+            if (jsonChunk.empty())
+                return std::make_shared<GltfExtractedGeometry>();
+            JsonParser parser{jsonChunk.data(), jsonChunk.data() + jsonChunk.size(), {}, 0};
+            if (!parser.parseValue(doc.root))
+                return std::make_shared<GltfExtractedGeometry>();
+        } else {
+            std::string_view jsonText(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+            if (jsonText.size() >= 3 && std::uint8_t(jsonText[0]) == 0xEF &&
+                std::uint8_t(jsonText[1]) == 0xBB && std::uint8_t(jsonText[2]) == 0xBF)
+                jsonText.remove_prefix(3);
+            JsonParser parser{jsonText.data(), jsonText.data() + jsonText.size(), {}, 0};
+            if (!parser.parseValue(doc.root))
+                return std::make_shared<GltfExtractedGeometry>();
+        }
+
+        if (!loadBuffersOnly(doc, std::move(embeddedBin)))
+            return std::make_shared<GltfExtractedGeometry>();
+
+        return extractGeometryFromDoc(doc);
+    } catch (const std::bad_alloc &) {
+        return std::make_shared<GltfExtractedGeometry>();
+    }
+}
+
+} // namespace
+
+std::shared_ptr<const GltfExtractedGeometry>
+ModelLoader::extractGltfGeometry(const std::string &path) {
+    if (path.empty())
+        return std::make_shared<GltfExtractedGeometry>();
+    const std::string key = normalizeGeometryCacheKey(path);
+    {
+        auto &cache = geomCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (auto it = cache.index.find(key); it != cache.index.end()) {
+            cache.lru.splice(cache.lru.begin(), cache.lru, it->second);
+            return it->second->second;
+        }
+    }
+
+    auto geom = extractGltfGeometryUncached(AssetPaths::utf8ToPath(path));
+
+    {
+        auto &cache = geomCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (auto it = cache.index.find(key); it != cache.index.end()) {
+            cache.lru.splice(cache.lru.begin(), cache.lru, it->second);
+            return it->second->second;
+        }
+        cache.lru.emplace_front(key, geom);
+        cache.index[key] = cache.lru.begin();
+        while (cache.lru.size() > kMaxExtractedGeometryCacheEntries) {
+            cache.index.erase(cache.lru.back().first);
+            cache.lru.pop_back();
+        }
+    }
+    return geom;
+}
+
+void ModelLoader::clearExtractedGeometryCache() {
+    auto &cache = geomCache();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.lru.clear();
+    cache.index.clear();
+}
+
 } // namespace sos

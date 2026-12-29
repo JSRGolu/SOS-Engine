@@ -12,7 +12,7 @@ void triangle(Mesh &mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 color, Vec3 outward) {
     }
     if (dot(n, outward) < 0) {
         std::swap(b, c);
-        n = n * (-1);
+        n = n * (-1.0f);
     }
     n = unit(n);
     for (auto p : {a, b, c}) {
@@ -106,29 +106,30 @@ void MarchingCubes::extractInto(Mesh &mesh, const Chunk &c, const Seeds &seeds) 
                     if (a > b) {
                         std::swap(a, b);
                     }
-                    return p[a] + (p[b] - p[a]) * (f[a] / (f[a] - f[b]));
+                    return p[a] + (p[b] - p[a]) * float(f[a] / (f[a] - f[b]));
                 };
                 auto emit = [&](Vec3 a, Vec3 b, Vec3 d, Vec3 air) {
                     Vec3 n = unit(cross(b - a, d - a));
                     if (dot(n, air) < 0) {
-                        n = n * (-1);
+                        n = n * (-1.0f);
                     }
-                    double snow = smooth(12, 27, (a.y + b.y + d.y) / 3) * smooth(.3, .9, n.y);
+                    double snow = smooth(12.0, 27.0, double(a.y + b.y + d.y) / 3.0) *
+                                  smooth(0.3, 0.9, double(n.y));
                     Vec3 color{};
                     for (unsigned i = 0; i < weights.size(); ++i) {
-                        color += biomeTypes()[i].surface(snow) * weights[i];
+                        color += biomeTypes()[i].surface(snow) * float(weights[i]);
                     }
-                    double cliff = .45 * (1 - smooth(.35, .8, n.y));
-                    color = color * (1 - cliff) + Vec3{.32, .34, .32} * cliff;
-                    double track = road * smooth(.5, .85, n.y);
-                    color = color * (1 - track) + Vec3{.6, .49, .33} * track;
+                    float cliff = float(0.45 * (1.0 - smooth(0.35, 0.8, double(n.y))));
+                    color = color * (1.f - cliff) + Vec3{.32f, .34f, .32f} * cliff;
+                    float track = float(road * smooth(0.5, 0.85, double(n.y)));
+                    color = color * (1.f - track) + Vec3{.6f, .49f, .33f} * track;
                     const auto first=mesh.size();
                     triangle(mesh, a, b, d, color, air);
                     for(auto i=first;i<mesh.size();++i) {
                         auto &v=mesh[i];
-                        Vec3 uv=(Vec3{v.x,v.y,v.z}-p[0])*(1./Step), g{};
+                        Vec3 uv=(Vec3{v.x,v.y,v.z}-p[0])*float(1.0/Step), g{};
                         for(int k=0;k<8;++k) {
-                            double w=(k&1 ? uv.x : 1-uv.x)*(k&2 ? uv.y : 1-uv.y)*(k&4 ? uv.z : 1-uv.z);
+                            float w=(k&1 ? uv.x : 1.f-uv.x)*(k&2 ? uv.y : 1.f-uv.y)*(k&4 ? uv.z : 1.f-uv.z);
                             g+=normals[k]*w;
                         }
                         g=unit(g,n);
