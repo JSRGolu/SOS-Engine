@@ -1,4 +1,4 @@
-# SOS Engine v2.0 (`v2-filament`)
+# SOS Engine v0.2
 
 **SOS Engine** is a cross-platform **C++20** 3D game engine and desktop studio IDE (**SOS Studio**) targeting **Windows**, **macOS**, and **Linux**.
 
